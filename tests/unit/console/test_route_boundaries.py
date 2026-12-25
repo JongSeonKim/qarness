@@ -20,11 +20,13 @@ _HTTP_IMPORTS = {
     'backend.common.http.install_cookie',
     'backend.common.response.contract_error.ContractError',
     'backend.common.response.openapi.OpenAPIResponses',
+    'backend.common.event_stream.EventStreamResponse',
     'backend.core.audit_cursor.CurrentAuditCursorSettings',
     'backend.core.conf.settings',
     'backend.core.sut_secrets.CurrentSutResolver',
     'backend.core.system_checks.CurrentSystemContext',
     'backend.middleware.concurrency_limit_middleware.ExternalIoRoute',
+    'backend.middleware.concurrency_limit_middleware.UncappedRoute',
 }
 _SECURITY_PREFIX = 'backend.app.user.security.'
 _SECURITY_DEPENDENCIES = {
@@ -39,6 +41,7 @@ _SECURITY_DEPENDENCIES = {
     'session.ReadActor',
     'session.RequireOrigin',
     'session.SystemReader',
+    'session.TabUserCheck',
     'session.UserManager',
     'session.authorize_project_read',
     'session.authorize_qa_read',

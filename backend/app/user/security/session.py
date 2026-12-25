@@ -44,6 +44,18 @@ def _refuse_other_tab_user(request: Request, account_id: UUID) -> None:
 RequireOrigin = Depends(_require_origin)
 
 
+def _tab_user_check(request: Request) -> Callable[[Principal], None]:
+    """Defer the tab check of a read that authenticates inside its own transaction."""
+
+    def check(actor: Principal) -> None:
+        _refuse_other_tab_user(request, actor.account.id)
+
+    return check
+
+
+TabUserCheck = Annotated['Callable[[Principal], None]', Depends(_tab_user_check)]
+
+
 async def _current_actor(request: Request, db: CurrentReadSession) -> Principal:
     """Authenticate a console read. Every full-session read passes here before permission and target checks."""
     actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME))

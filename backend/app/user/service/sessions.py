@@ -22,10 +22,36 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
 
 
+# A commit writing any of these may end a session or take a project away.
+ACCESS_TABLES = frozenset(
+    model.__tablename__
+    for model in (
+        user_model.Account,
+        user_model.AccountPermission,
+        user_model.AccountProject,
+        user_model.AccountRole,
+        user_model.RolePermission,
+        user_model.WebSession,
+    )
+)
+
+
 @dataclass(frozen=True, slots=True)
 class IssuedSession:
     token: str = field(repr=False)
     max_age: int
+
+
+@dataclass(frozen=True, slots=True)
+class LiveSession:
+    """A session that may still be served, and the projects it may read."""
+
+    account_id: UUID
+    reads_qa: bool
+    projects: frozenset[UUID] | None
+
+    def reads(self, project_id: UUID) -> bool:
+        return self.reads_qa and (self.projects is None or project_id in self.projects)
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,3 +214,15 @@ async def authorized_project_scope(db: AsyncSession, actor: Principal, project_i
     if scope is not None and project_id not in scope:
         raise ContractFailureError('NOT_FOUND')
     return scope
+
+
+async def live_sessions(db: AsyncSession, session_ids: list[UUID]) -> dict[UUID, LiveSession]:
+    """Check many sessions with one query. A session that is absent from the result has ended."""
+    rows = await sessions_crud.read_live_sessions(db, session_ids, permission='console.qa.read', now=now_utc())
+    found: dict[UUID, LiveSession] = {}
+    for session_id, account_id, role, reads_qa, projects in rows:
+        # The first row of a session is its strongest role, as at sign-in.
+        found.setdefault(
+            session_id, LiveSession(account_id, reads_qa, None if role == 'admin' else frozenset(projects))
+        )
+    return found

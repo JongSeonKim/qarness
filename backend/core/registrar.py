@@ -16,6 +16,7 @@ from starlette_context.plugins import RequestIdPlugin
 
 from backend import __version__
 from backend.app.console.service import environment
+from backend.app.console.service.stream import ChangeStreams
 from backend.app.router import include_routers
 from backend.app.system.service import install_guide
 from backend.common.control_connections import ControlConnections
@@ -24,6 +25,7 @@ from backend.common.lifespan import lifespan_manager
 from backend.common.log import set_custom_logfile, setup_logging
 from backend.common.recent_requests import RecentRequests
 from backend.common.response.response_schema import RequestValidationErrorResponse
+from backend.common.shutdown import on_exit_signal
 from backend.core import entry_gate, storage, sut_secrets, system_checks
 from backend.core import install_guide as guide_assets
 from backend.core.audit_cursor import AuditCursorSettings
@@ -60,7 +62,9 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None]:
     from backend.database.db import async_db_session, async_engine
 
     app.state.evidence_uploads.reset()
+    streams: ChangeStreams = app.state.change_streams
     task = asyncio.create_task(app.state.run_system_checks())
+    purge_task = asyncio.create_task(streams.purge_periodically())
     view_task = asyncio.create_task(
         environment.watch_views(async_db_session, review_dispatch_enabled=app.state.review_dispatch_enabled)
     )
@@ -80,9 +84,12 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None]:
         )
     )
     try:
-        yield
+        # The server waits for open responses before it ends the lifespan, so the signal has to close the streams.
+        with on_exit_signal(streams.shut_down):
+            yield
     finally:
-        for worker in (view_task, audit_task, task):
+        await streams.aclose()
+        for worker in (purge_task, view_task, audit_task, task):
             if worker is not None:
                 worker.cancel()
                 with suppress(asyncio.CancelledError):
@@ -167,6 +174,7 @@ def configure_app_state(
     app.state.system_context = SystemContext(checks, settings.DEPLOYMENT_CHANNEL)
     app.state.daemon_recent_requests = RecentRequests()
     app.state.control_connections = ControlConnections()
+    app.state.change_streams = ChangeStreams(async_db_session)
     app.state.review_dispatch_enabled = settings.REVIEW_DISPATCH_ENABLED
     app.state.person_tc_limit = settings.PERSON_TC_LIMIT
     app.state.run_system_checks = partial(

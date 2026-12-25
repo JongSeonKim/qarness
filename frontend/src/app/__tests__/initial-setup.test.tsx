@@ -43,7 +43,14 @@ const secondProject: ProjectView = {
 const server = setupServer(
   environmentHandler,
   http.get(endpoint('/projects/:projectId/execution-view'), () =>
-    HttpResponse.json<ExecutionView>({ screen: 'S4', rounds: [], canWriteRounds: true }),
+    HttpResponse.json<ExecutionView>({
+      cursor: 'cursor',
+      projectSeq: 0,
+      selfSeq: 0,
+      screen: 'S4',
+      rounds: [],
+      canWriteRounds: true,
+    }),
   ),
   http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
   http.get(endpoint('/me'), () => HttpResponse.json(person)),

@@ -59,7 +59,8 @@ class ExternalIoRoute:
 class UncappedRoute:
     """Route dependency marker leaving the endpoint outside every concurrency class.
 
-    For a page the browser opens itself, where a 503 JSON body would be the page.
+    For a page the browser opens itself, where a 503 JSON body would be the page, and for a stream that stays open
+    and is admitted against a limit of its own.
     Inspected at startup by ``collect_uncapped_paths``. No-op during request execution.
     """
 

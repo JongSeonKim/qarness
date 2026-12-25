@@ -150,7 +150,14 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
         assert_contract_error(await client.post(path + '/rounds', headers=headers, json=body), 403, 'SCOPE_DENIED')
         assert (await client.get(path + '/round-options', headers=headers)).json()['canWriteRounds'] is False
         empty = await client.get(path + '/execution-view?screen=S4&search=missing', headers=headers)
-        assert empty.json() == {'screen': 'S4', 'rounds': [], 'canWriteRounds': False}
+        assert empty.json() | {'cursor': None} == {
+            'screen': 'S4',
+            'rounds': [],
+            'canWriteRounds': False,
+            'cursor': None,
+            'projectSeq': 1,
+            'selfSeq': 0,
+        }
 
 
 async def test_profile_selection(project: UUID, administrator: UUID, isolated_db: Factory) -> None:

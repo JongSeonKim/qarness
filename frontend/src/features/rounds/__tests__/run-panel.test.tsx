@@ -100,6 +100,9 @@ function serve(
       const query = new URL(request.url).searchParams
       const screenName = query.get('screen') as 'S4' | 'S6' | 'S7'
       const view: ExecutionView = {
+        cursor: 'cursor',
+        projectSeq: 0,
+        selfSeq: 0,
         canWriteRounds: current.canWrite,
         screen: screenName,
         rounds: [round(current.attempts, current.phase)],
@@ -350,6 +353,9 @@ test('실행 상세만 404면 회차를 한 번 다시 읽어 되살리고, 거�
       }
       if (screenName === 'S6') roundReads += 1
       return HttpResponse.json<ExecutionView>({
+        cursor: 'cursor',
+        projectSeq: 0,
+        selfSeq: 0,
         canWriteRounds: false,
         screen: screenName,
         rounds: [round([aborted('timeout')])],
@@ -1342,6 +1348,9 @@ test('거절된 뒤 같은 시도에서 접수되면 이전 거절 안내를 지
 /** 접수하기 전의 시도를 담은 상세 응답이다. 접수 전에 보낸 조회가 늦게 받는다. */
 const before = (shown: Attempt, details: Partial<RunDetail> = {}) =>
   HttpResponse.json<ExecutionView>({
+    cursor: 'cursor',
+    projectSeq: 0,
+    selfSeq: 0,
     canWriteRounds: true,
     screen: 'S7',
     rounds: [round([shown])],

@@ -43,11 +43,17 @@ function views() {
     const params = new URL(request.url).searchParams
     if (params.get('screen') === 'S6')
       return HttpResponse.json<ExecutionView>({
+        cursor: 'cursor',
+        projectSeq: 0,
+        selfSeq: 0,
         canWriteRounds: true,
         screen: 'S6',
         rounds: [{ ...row, cases: [detailCase] }],
       })
     return HttpResponse.json<ExecutionView>({
+      cursor: 'cursor',
+      projectSeq: 0,
+      selfSeq: 0,
       canWriteRounds: true,
       screen: 'S4',
       rounds: params.get('search') === 'missing' ? [] : [row],
@@ -199,7 +205,14 @@ test('다른 프로젝트로 떠나면 늦은 생성 결과가 새 목록을 바
       return HttpResponse.json(created, { status: 201 })
     }),
     http.get(endpoint('/projects/' + projectB.id + '/execution-view'), () =>
-      HttpResponse.json<ExecutionView>({ canWriteRounds: true, screen: 'S4', rounds: [] }),
+      HttpResponse.json<ExecutionView>({
+        cursor: 'cursor',
+        projectSeq: 0,
+        selfSeq: 0,
+        canWriteRounds: true,
+        screen: 'S4',
+        rounds: [],
+      }),
     ),
   )
   const { input, router } = show('/rounds/new')
@@ -225,6 +238,9 @@ test('주소로 열 때 번호가 정확히 맞는 회차에서 TC가 없는 상
       if (query.get('screen') === 'S4') {
         calls.push(query.get('search') ?? '')
         return HttpResponse.json<ExecutionView>({
+          cursor: 'cursor',
+          projectSeq: 0,
+          selfSeq: 0,
           canWriteRounds: true,
           screen: 'S4',
           rounds: [{ ...row, roundNo: 112, roundId: item.id }, row],
@@ -232,6 +248,9 @@ test('주소로 열 때 번호가 정확히 맞는 회차에서 TC가 없는 상
       }
       calls.push(query.get('roundId') ?? '')
       return HttpResponse.json<ExecutionView>({
+        cursor: 'cursor',
+        projectSeq: 0,
+        selfSeq: 0,
         canWriteRounds: true,
         screen: 'S6',
         rounds: [{ ...row, createdByEmail: 'owner@example.org', cases: [], tcCount: 0 }],
@@ -251,7 +270,14 @@ test('조회에 실패한 뒤 재시도하면 읽기 전용 목록과 생성 제
   server.use(
     http.get(path + '/execution-view', (): Response =>
       available
-        ? HttpResponse.json<ExecutionView>({ canWriteRounds: false, screen: 'S4', rounds: [] })
+        ? HttpResponse.json<ExecutionView>({
+            cursor: 'cursor',
+            projectSeq: 0,
+            selfSeq: 0,
+            canWriteRounds: false,
+            screen: 'S4',
+            rounds: [],
+          })
         : HttpResponse.json<ContractError>(
             { code: 'UNAVAILABLE', reason: 'unavailable', retryable: true },
             { status: 503 },
@@ -428,6 +454,9 @@ test.each([
           if (failing) return refusal(failing.code, failing.status)
         }
         return HttpResponse.json<ExecutionView>({
+          cursor: 'cursor',
+          projectSeq: 0,
+          selfSeq: 0,
           canWriteRounds: true,
           screen,
           rounds: [{ ...row, cases: [detailCase] }],
@@ -656,6 +685,9 @@ test('본인이 후보에 없으면 직접 지정해야 하고 생성 후 기존
     http.get(path + '/execution-view', ({ request }) => {
       const detail = new URL(request.url).searchParams.get('screen') === 'S6'
       return HttpResponse.json<ExecutionView>({
+        cursor: 'cursor',
+        projectSeq: 0,
+        selfSeq: 0,
         canWriteRounds: true,
         screen: detail ? 'S6' : 'S4',
         rounds: detail ? [{ ...row, cases: [detailCase] }] : saved ? [row] : [],
@@ -701,6 +733,9 @@ test.each([401, 403, 429])(
       http.get(path + '/round-options', () => HttpResponse.json(data)),
       http.get(path + '/execution-view', ({ request }) =>
         HttpResponse.json<ExecutionView>({
+          cursor: 'cursor',
+          projectSeq: 0,
+          selfSeq: 0,
           screen: new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4',
           canWriteRounds: true,
           rounds: [
@@ -763,6 +798,9 @@ test('명단 충돌은 최신 담당자를 보여 주고 다시 저장해야 반
     http.get(path + '/round-options', () => HttpResponse.json({ ...data, assigneeCandidates: [...team, next] })),
     http.get(path + '/execution-view', ({ request }) =>
       HttpResponse.json<ExecutionView>({
+        cursor: 'cursor',
+        projectSeq: 0,
+        selfSeq: 0,
         screen: new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4',
         canWriteRounds: true,
         rounds: [
@@ -799,6 +837,9 @@ test('확정된 회차는 쓰기 권한보다 확정 사유를 먼저 설명한�
   server.use(
     http.get(path + '/execution-view', () =>
       HttpResponse.json<ExecutionView>({
+        cursor: 'cursor',
+        projectSeq: 0,
+        selfSeq: 0,
         screen: 'S6',
         canWriteRounds: false,
         rounds: [
@@ -877,6 +918,9 @@ test('사라진 TC는 선택에서 빼고 결과를 모르는 요청을 닫을 �
       const screen = new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4'
       reads.push(screen)
       return HttpResponse.json<ExecutionView>({
+        cursor: 'cursor',
+        projectSeq: 0,
+        selfSeq: 0,
         screen,
         canWriteRounds: true,
         rounds: [{ ...row, cases: [detailCase] }],
@@ -930,6 +974,9 @@ test('결과를 모르는 요청 후 선택을 바꾸고 닫아도 상세와 돌
       if (screen === 'S4') listReads++
       const cases = saved ? data.cases.map((entry) => ({ ...entry, attempts: [] })) : [detailCase]
       return HttpResponse.json<ExecutionView>({
+        cursor: 'cursor',
+        projectSeq: 0,
+        selfSeq: 0,
         screen,
         canWriteRounds: true,
         rounds: [{ ...row, cases, tcCount: cases.length }],

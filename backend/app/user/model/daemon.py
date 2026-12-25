@@ -34,6 +34,11 @@ class DaemonOwner(Base):
     setup_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # What the owner could see when the last change was recorded, so that a change is recorded once.
     view_digest: Mapped[bytes | None] = mapped_column(LargeBinary(32))
+    # The earliest time the view can change without a new report.
+    view_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The connection and session last signalled to the owner's runs.
+    announced_connection: Mapped[str | None] = mapped_column(Text)
+    announced_session_id: Mapped[str | None] = mapped_column(Text)
 
 
 class DaemonPairing(Base):

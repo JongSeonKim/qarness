@@ -2,7 +2,7 @@ from typing import TYPE_CHECKING
 
 from fastapi import APIRouter
 
-from backend.app.console.api.v1 import rounds
+from backend.app.console.api.v1 import events, rounds
 from backend.app.console.api.v1.accounts import author_keys, session, users
 from backend.app.console.api.v1.catalog import categories, permissions, projects, test_cases, tools
 from backend.app.console.api.v1.environment import daemon, pairings
@@ -37,4 +37,5 @@ def include_routers(app: FastAPI, *, responses: OpenAPIResponses) -> None:
         app.include_router(router, prefix=settings.console_api_path, tags=['콘솔 프로젝트·카탈로그'])
     app.include_router(decisions.router, prefix=settings.console_api_path, tags=['제안'])
     app.include_router(rounds.router, prefix=settings.console_api_path, tags=['회차'])
+    app.include_router(events.router, prefix=settings.console_api_path, tags=['회차'])
     app.include_router(_boundary, prefix=settings.console_api_path, tags=['콘솔 계정'])
