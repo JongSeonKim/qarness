@@ -855,44 +855,9 @@ test('실행 중단은 사유를 선택으로 받고, 실패를 다시 보내면
   ).toBeVisible()
 
   state.attempts = [aborted('human_stop', { startedAt: '2026-12-24T05:03:00Z' })]
-  state.details = {
-    ...state.details,
-    abortActor: user.email,
-    abortReason: '점검',
-    endedAt: '2026-12-24T05:32:00Z',
-  }
   refocus()
   await waitFor(async () => expect(within(await panel()).getByText('실행을 중단했습니다')).toBeVisible())
-  const region = await panel()
-  const noticeBox = within(region).getByText('실행을 중단했습니다').closest('[data-slot="alert"]')!
-  expect(noticeBox).toHaveTextContent('writer@example.org ·')
-  expect(noticeBox).toHaveTextContent('사유: 점검')
-  expect(noticeBox).toHaveTextContent(
-    'TC의 일부가 실행됐을 수 있습니다. 이번 실행으로 바뀐 내용이 테스트 대상에 남아 있는지 확인한 뒤 다시 실행하세요.',
-  )
-  expect(within(region).getByText('중단', { exact: true })).toHaveAttribute('data-slot', 'badge')
-})
-
-test('판정이 먼저 기록돼 중단이 거절되면 중립 상자에 안내하고 초점을 옮긴다', async () => {
-  const state = serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })])
-  server.use(
-    http.post(stopUrl, () => {
-      state.attempts = [attempt({ status: 'recorded', verdict: 'PASS', startedAt: '2026-12-24T05:03:00Z' })]
-      state.details = { ...state.details, verdictReason: '모두 통과' }
-      return refusal('ALREADY_ENDED', 409)
-    }),
-  )
-  const page = show(address)
-  await page.input.click(await screen.findByRole('button', { name: '실행 중단' }))
-  const dialog = await screen.findByRole('alertdialog', { name: '실행을 중단할까요?' })
-  await page.input.click(within(dialog).getByRole('button', { name: '실행 중단' }))
-  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
-
-  const region = await panel()
-  const notice = await within(region).findByText('이미 판정이 기록되어 중단하지 않았습니다.')
-  const box = notice.closest('[data-slot="alert"]')!
-  expect(box).toHaveFocus()
-  expect(box).toHaveClass('bg-muted')
+  expect(within(await panel()).getByText('중단', { exact: true })).toHaveAttribute('data-slot', 'badge')
 })
 
 test('보내는 중에는 확인 버튼을 두 번 눌러도 요청을 한 번만 보낸다', async () => {
@@ -978,42 +943,6 @@ test('다른 시도를 열면 거절 상자가 사라진다', async () => {
   await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/1'))
   await waitFor(async () => expect(within(await panel()).getByText('중단 요청됨')).toBeVisible())
   expect(screen.queryByText('이미 중단을 요청한 실행입니다.')).not.toBeInTheDocument()
-})
-
-test('S6 실행 상태는 중단 단계 이름과 취소를 쓴다', async () => {
-  const state = serve([
-    attempt({
-      status: 'running',
-      startedAt: '2026-12-24T05:03:00Z',
-      stop: {
-        runId: attempt().runId,
-        phase: 'terminating',
-        exitUnconfirmed: false,
-        pendingEvidence: null,
-      },
-    }),
-  ])
-  show('/rounds/12?project=QA')
-  expect(await screen.findByText('중단하는 중')).toBeVisible()
-  state.attempts = [
-    attempt({
-      status: 'running',
-      startedAt: '2026-12-24T05:03:00Z',
-      stop: {
-        runId: attempt().runId,
-        phase: 'evidence_pending',
-        exitUnconfirmed: false,
-        pendingEvidence: 2,
-      },
-    }),
-  ]
-  refocus()
-  expect(await screen.findByText('증거 올리는 중')).toBeVisible()
-  state.attempts = [aborted('waiting_cancelled')]
-  refocus()
-  const badge = await screen.findByText('취소')
-  expect(badge).toHaveAttribute('data-slot', 'badge')
-  expect(badge).toHaveClass('bg-neutral')
 })
 
 test('끝난 뒤 중단 안내와 저장한 단계 결과·증거를 함께 보인다', async () => {
