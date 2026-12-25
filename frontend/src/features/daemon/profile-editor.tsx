@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { SlidersHorizontalIcon } from 'lucide-react'
-import { type FormEvent, isValidElement, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { archiveProfile, createProfile, updateProfile } from '@/api/daemon'
@@ -88,9 +88,10 @@ interface Failure {
   conflict?: boolean
 }
 
-/** 빈 칸의 자리 글이 같은 말을 하는 사유다. 저장 버튼의 설명으로만 남긴다. */
-function EmptyField({ children }: { children: string }) {
-  return children
+interface BlockReason {
+  text: ReactNode
+  /** 빈 칸의 자리 글이 같은 말을 해, 저장 버튼의 설명으로만 남긴다. */
+  quiet?: boolean
 }
 
 export function ProfileEditor({
@@ -181,48 +182,51 @@ export function ProfileEditor({
   const effortInvalid = chosen !== undefined && !effortSupported(chosen, values.effort)
   const effortUnsupported = effortInvalid && values.effort !== undefined
 
-  function blockReason(): ReactNode {
-    if (!connected) return '실행 환경이 연결되면 저장할 수 있습니다.'
-    if (!provider) return <EmptyField>프로바이더를 먼저 고르세요.</EmptyField>
+  function blockReason(): BlockReason | null {
+    if (!connected) return { text: '실행 환경이 연결되면 저장할 수 있습니다.' }
+    if (!provider) return { text: '프로바이더를 먼저 고르세요.', quiet: true }
     if (!provider.enabled)
-      return (
-        <>
-          {label} 사용이 꺼져 있습니다.{' '}
-          <Link to="/environment/providers" search={{ provider: values.provider || undefined }} className={linkClass}>
-            프로바이더 열기
-          </Link>
-        </>
-      )
-    if (provider.installation === 'missing') return `PC에 ${label}를 설치하세요.`
-    if (provider.installation === 'unknown' || provider.login === 'unknown') return `${label} 지원 상태 확인 중입니다.`
+      return {
+        text: (
+          <>
+            {label} 사용이 꺼져 있습니다.{' '}
+            <Link to="/environment/providers" search={{ provider: values.provider || undefined }} className={linkClass}>
+              프로바이더 열기
+            </Link>
+          </>
+        ),
+      }
+    if (provider.installation === 'missing') return { text: `PC에 ${label}를 설치하세요.` }
+    if (provider.installation === 'unknown' || provider.login === 'unknown')
+      return { text: `${label} 지원 상태 확인 중입니다.` }
     if (provider.login === 'login_required')
-      return (
-        <>
-          {label}에 로그인하세요. {helpLink('login-required', '로그인 방법')}
-        </>
-      )
+      return {
+        text: (
+          <>
+            {label}에 로그인하세요. {helpLink('login-required', '로그인 방법')}
+          </>
+        ),
+      }
     if (roleBlocked) {
       const object = custom ? '실행과 검토를' : roleObjects[roles[0]!]
-      return `${label}는 ${object} 지원하지 않습니다. 다른 프로바이더를 고르세요.`
+      return { text: `${label}는 ${object} 지원하지 않습니다. 다른 프로바이더를 고르세요.` }
     }
     if (options.length === 0)
-      return (
-        <>
-          {values.model ? '저장된 모델을 사용할 수 없습니다.' : '고를 수 있는 모델이 없습니다.'}{' '}
-          {helpLink('model-unavailable', '모델 확인 방법')}
-        </>
-      )
-    if (!values.model) return <EmptyField>모델을 고르세요.</EmptyField>
-    if (!chosen) return '다른 모델을 선택하세요.'
-    if (effortInvalid) {
-      const text = '추론 강도를 고르세요.'
-      return effortUnsupported ? text : <EmptyField>{text}</EmptyField>
-    }
+      return {
+        text: (
+          <>
+            {values.model ? '저장된 모델을 사용할 수 없습니다.' : '고를 수 있는 모델이 없습니다.'}{' '}
+            {helpLink('model-unavailable', '모델 확인 방법')}
+          </>
+        ),
+      }
+    if (!values.model) return { text: '모델을 고르세요.', quiet: true }
+    if (!chosen) return { text: '다른 모델을 선택하세요.' }
+    if (effortInvalid) return { text: '추론 강도를 고르세요.', quiet: !effortUnsupported }
     return null
   }
   const reason = blockReason()
   const blocked = reason !== null
-  const unpicked = isValidElement(reason) && reason.type === EmptyField
   const handleKeyDown = useSaveShortcut(saving || blocked || gone)
 
   function close() {
@@ -585,8 +589,8 @@ export function ProfileEditor({
             </label>
           )}
           {reason !== null && (
-            <p id={reasonId} className={unpicked ? 'sr-only' : note}>
-              {reason}
+            <p id={reasonId} className={reason.quiet ? 'sr-only' : note}>
+              {reason.text}
             </p>
           )}
         </form>
