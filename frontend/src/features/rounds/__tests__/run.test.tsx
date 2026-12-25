@@ -894,6 +894,32 @@ test('창을 다시 읽어도 대상과 시도는 연 때의 값이고, 넣지 �
   expect(screen.getByText('1개 선택')).toBeVisible()
 })
 
+test('모두 거절되어 선택이 풀려도 이전 기준으로 범위를 잡지 않는다', async () => {
+  serve({ row: mixedRound })
+  receive((body) => {
+    const [item] = body.items
+    const error = { code: 'ATTEMPT_CHANGED', reason: 'ATTEMPT_CHANGED', retryable: false } as const
+    return json({ items: [{ tcId: item!.tcId, itemKey: item!.itemKey, state: 'rejected', error }] })
+  })
+  const page = await openRound()
+  const box = (name: string) => screen.getByRole('checkbox', { name })
+  const shiftClick = async (name: string) => {
+    await page.input.keyboard('{Shift>}')
+    await page.input.click(box(name))
+    await page.input.keyboard('{/Shift}')
+  }
+  await page.input.click(box('QA-001 로그인 검사'))
+  await shiftClick('QA-004 검색')
+  const dialog = await openRunDialog(page)
+  await page.input.click(within(dialog).getByRole('switch', { name: 'FAIL인 TC만' }))
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  expect(await screen.findByText('실행 1건을 대기열에 추가하지 못했습니다.')).toBeVisible()
+
+  await shiftClick('QA-002 로그아웃')
+  expect(box('QA-002 로그아웃')).toBeChecked()
+  expect(box('QA-004 검색')).not.toBeChecked()
+})
+
 test('「이 TC 실행」은 다른 TC의 선택을 바꾸지 않는다', async () => {
   serve({ row: mixedRound })
   server.use(

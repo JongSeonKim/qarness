@@ -108,10 +108,10 @@ export function RoundRuns({
   const cases = row.cases ?? []
   const selected = run.selected.filter((id) => cases.some((tc) => tc.tcId === id))
   const barShown = !finalized && (selected.length > 0 || !!run.pending)
-  // 표와 격자는 순서가 같아 기준을 함께 쓴다. 실행이 접수되면 기준을 지운다.
+  // 표와 격자는 순서가 같아 기준을 함께 쓴다. 실행 결과를 선택에 반영하면 기준을 지운다.
   const range = useRangeSelect(
     cases.map((tc) => tc.tcId),
-    [run.acceptedKey],
+    [run.settledKey],
   )
   /** 전체 선택이다. */
   const selectAll = finalized
