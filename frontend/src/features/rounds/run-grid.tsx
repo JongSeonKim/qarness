@@ -152,7 +152,7 @@ export function RunGrid({
                 key={index}
                 scope="col"
                 aria-label={`시도 ${index + 1}`}
-                className={`text-muted-foreground sticky top-0 z-[2] h-10 border-b pr-0.5 text-xs font-medium ${index ? 'pl-0.5' : 'pl-2.5'} ${cross === index + 1 ? 'bg-accent' : 'bg-card'}`}
+                className={`text-muted-foreground sticky top-0 z-[2] h-10 border-b pr-0.5 text-xs font-medium whitespace-nowrap ${index ? 'min-w-7 pl-0.5' : 'min-w-9 pl-2.5'} ${cross === index + 1 ? 'bg-accent' : 'bg-card'}`}
               >
                 #{index + 1}
               </th>
