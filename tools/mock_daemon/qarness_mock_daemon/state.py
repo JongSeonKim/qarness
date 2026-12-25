@@ -20,6 +20,9 @@ _BASE_DIR = '.qarness-mock-daemon'
 _STATE_FILE = 'state.json'
 _SCENE_FILE = 'scene'
 _LOCK_FILE = 'lock'
+_DAEMON_FILE = 'daemon.lock'
+_STATUS_FILE = 'status.json'
+_LOG_FILE = 'daemon.log'
 _PROFILE_PATTERN = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,57}$')
 
 
@@ -29,6 +32,9 @@ class ProfilePaths:
     state: Path
     scene: Path
     lock: Path
+    daemon: Path
+    status: Path
+    log: Path
 
 
 def validate_profile(profile: str) -> str:
@@ -46,6 +52,9 @@ def profile_paths(profile: str, *, home: Path | None = None) -> ProfilePaths:
         state=directory / _STATE_FILE,
         scene=directory / _SCENE_FILE,
         lock=directory / _LOCK_FILE,
+        daemon=directory / _DAEMON_FILE,
+        status=directory / _STATUS_FILE,
+        log=directory / _LOG_FILE,
     )
 
 
@@ -98,6 +107,19 @@ def load_state(paths: ProfilePaths) -> dict[str, Any]:
 
 def write_state(paths: ProfilePaths, state: dict[str, Any]) -> None:
     _atomic_write(paths, paths.state, json.dumps(state, ensure_ascii=False, indent=2) + '\n')
+
+
+def read_status(paths: ProfilePaths) -> dict[str, Any]:
+    """What the background daemon last said about itself; empty when it has said nothing readable."""
+    try:
+        parsed = json.loads(paths.status.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def write_status(paths: ProfilePaths, status: dict[str, Any]) -> None:
+    _atomic_write(paths, paths.status, json.dumps(status, ensure_ascii=False) + '\n')
 
 
 def persistent_device_id(paths: ProfilePaths, state: dict[str, Any]) -> str:
@@ -203,7 +225,7 @@ def write_scene(paths: ProfilePaths, scene: str) -> None:
 
 
 def reset_profile(paths: ProfilePaths) -> None:
-    for name in (_STATE_FILE, _SCENE_FILE):
+    for name in (_STATE_FILE, _SCENE_FILE, _STATUS_FILE):
         try:
             (paths.directory / name).unlink()
         except FileNotFoundError:
@@ -226,7 +248,7 @@ def _atomic_write(paths: ProfilePaths, target: Path, content: str) -> None:
             os.fsync(stream.fileno())
         os.replace(temporary, target)
         target.chmod(0o600)
-    except Exception:
+    except BaseException:
         try:
             os.unlink(temporary)
         except FileNotFoundError:
