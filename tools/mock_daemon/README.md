@@ -41,11 +41,11 @@ qarness-mock-daemon --version
 - 대조(`tasks.reconcile`)는 WebSocket에서 30초마다, HTTPS에서 5초마다 보내고, 배정 요청(`tasks.claim`)은
   연결 직후와 대조 뒤, 작업이 끝날 때마다 다시 보냅니다. 가진 작업이 2개보다 적으면 `limit=1`, 아니면
   `limit=0`입니다.
-- 대조에는 종료 확인(`termination_updates`)을 함께 실을 수 있지만 배정 요청에는 `limit`·`held_task_ids`·`held`만
-  싣습니다.
   받은 배정은 상태 파일에 저장하고, 자리가 있으면 곧바로 시작 허가(`tasks.start`)를 요청합니다. 자리는
   PC에 2개, 제공자마다 1개이며, 자리가 없는 작업은 `pc_full`·`provider_full` 대기를
   `tasks.progress`로 알리고 자리가 나면 시작합니다.
+- 대조에는 종료 확인(`termination_updates`)을 함께 실을 수 있지만 배정 요청에는 `limit`·`held_task_ids`·`held`만
+  싣습니다.
 - 시작 허가에 응답을 받지 못한 요청은 대조에서 서버가 본 적 없으면 같은 요청 ID로 다시 보내고,
   허가했으면 기동하지 않고 `grant_lost`로 끝냅니다. 거절당하면 그 사유로 끝냅니다(`tasks.result`,
   `termination=not_started`).
