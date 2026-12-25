@@ -14,6 +14,7 @@ import { makeRouter } from '@/app/router'
 import { connectedEnvironment, environmentHandler, workloadHandler } from '@/test/environment'
 import { helpHtml, helpHtmlWithInstallLink } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
+import { inboxHandler } from '@/test/inbox'
 import { setViewportWidth } from '@/test/setup'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -32,6 +33,7 @@ const admin: CurrentUser = {
 }
 
 const server = setupServer(
+  inboxHandler,
   workloadHandler,
   environmentHandler,
   http.get(endpoint('/me'), () => HttpResponse.json(admin)),

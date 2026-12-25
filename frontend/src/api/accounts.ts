@@ -115,7 +115,7 @@ export function isSessionFailure(error: unknown) {
 
 async function send(
   path: string,
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   body?: object,
   signal?: AbortSignal,
   idempotencyKey?: string,
@@ -164,7 +164,7 @@ async function send(
 
 export async function consoleRequest<T>(
   path: string,
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE',
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   body?: object,
   signal?: AbortSignal,
   idempotencyKey?: string,

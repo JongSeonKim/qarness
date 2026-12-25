@@ -13,6 +13,7 @@ import contract from '@/test/contracts/workload.json'
 import { connectedEnvironment, noWorkload } from '@/test/environment'
 import { environmentChanged, returnToTab, signal, streamPosition, streams } from '@/test/event-source'
 import { holdResponse } from '@/test/hold-response'
+import { inboxHandler } from '@/test/inbox'
 import { renderRoute as show } from '@/test/render-route'
 import { runAttempt, runDetail, runRound } from '@/test/runs'
 import { afterOneSecond, wait } from '@/test/wait'
@@ -89,6 +90,7 @@ function workload(request: Request) {
 }
 
 const msw = setupServer(
+  inboxHandler,
   http.get(endpoint('/me'), () => HttpResponse.json(user)),
   http.get(endpoint('/me/daemon'), () => HttpResponse.json(server.view)),
   http.get(endpoint('/me/workload'), ({ request }) => workload(request)),
@@ -169,6 +171,8 @@ describe('읽는 조회', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     const { input } = show('/account')
     await chip('실행 환경 · 슬롯 1/3')
+    // 칩의 이름은 PC 상태만으로도 보여, 첫 합계 읽기를 따로 기다린다.
+    await waitFor(() => expect(server.reads).toEqual(['summary']))
 
     server.reads = []
     changed('detail')

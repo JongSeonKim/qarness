@@ -3,16 +3,21 @@ import { type ReactNode } from 'react'
 import { isAccessDenied } from '@/api/accounts'
 import { useProject } from '@/app/project-context'
 import { useSession } from '@/app/session'
+import type { InboxOrigin } from '@/domain/inbox-return'
 import { Failure, Loading, Refusal, type Scope } from '@/features/rounds/screen'
 declare module '@tanstack/react-router' {
   interface HistoryState {
     roundId?: string
+    fromInbox?: InboxOrigin
   }
 }
 export function RoundScreen({
   split,
+  title = '회차',
   children,
 }: {
+  /** 프로젝트를 고르지 않았을 때의 화면 제목이다. 같은 방식으로 프로젝트를 고르는 화면이 함께 쓴다. */
+  title?: string
   /** 본문 여백 없이 남은 높이를 채우는 화면이다(회차 상세). */
   split?: boolean
   children: (scope: Scope) => ReactNode
@@ -28,7 +33,7 @@ export function RoundScreen({
   if (!project)
     return (
       <section className="stack">
-        <h1>회차</h1>
+        <h1>{title}</h1>
         <p>프로젝트를 선택하세요.</p>
       </section>
     )

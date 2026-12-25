@@ -1,6 +1,6 @@
 // S6의 회차 머리, 요약, 선택 도구줄, 접수 안내, 격자·표와 실행 상세(S7)를 둔다.
 import { useQueryClient } from '@tanstack/react-query'
-import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { useLocation, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { InboxIcon, X } from 'lucide-react'
 import {
   type ReactNode,
@@ -17,6 +17,7 @@ import type { detail, RoundDetailRow } from '@/api/rounds'
 import type { BatchResultItem } from '@/api/schema.gen'
 import { unknownValue } from '@/domain/environment'
 import { connectionNoticeId, useEnvironment } from '@/domain/environment-context'
+import { inboxLink } from '@/domain/inbox-return'
 import { useLive } from '@/domain/live-context'
 import { offlineButton } from '@/domain/offline-button'
 import { noChange } from '@/domain/round-messages'
@@ -222,7 +223,8 @@ export function RoundRuns({
     })
   }
 
-  const closePanel = () => void navigate(roundLink(row.roundNo))
+  const fromInbox = useLocation({ select: (location) => location.state.fromInbox })
+  const closePanel = () => void navigate(fromInbox ? inboxLink(fromInbox) : roundLink(row.roundNo))
   const panelOpen = !!shown
   // 메뉴와 창이 먼저 Esc를 받는다. 전체 화면을 나누어 보기로 돌린 다음 상세를 닫는다.
   const escape = useEffectEvent((event: KeyboardEvent) => {
@@ -446,6 +448,7 @@ export function RoundRuns({
               }
               toggleFull={() => setFull(!full)}
               close={closePanel}
+              toInbox={!!fromInbox}
               notices={
                 covering && (status || notice) ? (
                   <>

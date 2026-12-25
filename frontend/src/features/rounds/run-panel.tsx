@@ -59,6 +59,7 @@ export function RunPanel({
   changeTab,
   toggleFull,
   close,
+  toInbox,
   notices,
   canWriteRounds,
   execute,
@@ -78,6 +79,8 @@ export function RunPanel({
   changeTab: (tab: RunTab) => void
   toggleFull: () => void
   close: () => void
+  /** 받은 일에서 연 상세라 닫으면 그리로 돌아간다. */
+  toInbox: boolean
   /** 목록이 덮였을 때 목록 대신 보이는 접수 안내다. */
   notices: ReactNode
   canWriteRounds: boolean
@@ -222,7 +225,7 @@ export function RunPanel({
                 </IconButton>
               </FullButtonSlot>
             )}
-            <IconButton label="닫기 · 회차 표로 돌아가기" onClick={close}>
+            <IconButton label={toInbox ? '닫기 · 받은 일로 돌아가기' : '닫기 · 회차 표로 돌아가기'} onClick={close}>
               <X aria-hidden="true" />
             </IconButton>
           </div>

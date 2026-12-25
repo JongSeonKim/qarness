@@ -24,6 +24,7 @@ import { makeRouter } from '@/app/router'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
+import { inboxHandler } from '@/test/inbox'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const adminId = 'a3cfa240-84e3-4990-83e6-e9fb4f89d528'
@@ -49,6 +50,7 @@ const roster: User[] = [
   },
 ]
 const server = setupServer(
+  inboxHandler,
   workloadHandler,
   environmentHandler,
   http.get(endpoint('/projects'), () => HttpResponse.json([])),

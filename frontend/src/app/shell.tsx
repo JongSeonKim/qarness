@@ -27,6 +27,7 @@ import { useRef, useState } from 'react'
 
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { EnvironmentChip } from '@/app/environment-chip'
+import { InboxBadge } from '@/app/inbox-badge'
 import { ProjectProvider } from '@/app/project'
 import { useProject } from '@/app/project-context'
 import { useSession } from '@/app/session'
@@ -413,6 +414,7 @@ export function Shell({ user, pathname }: { user: CurrentUser; pathname: string 
                         {group.items.map((item) => (
                           <SidebarMenuItem key={item.to}>
                             <MenuLink item={item} current={isCurrent(pathname, item.to)} />
+                            {item.to === '/inbox' && <InboxBadge user={user.id} />}
                           </SidebarMenuItem>
                         ))}
                       </SidebarGroup>

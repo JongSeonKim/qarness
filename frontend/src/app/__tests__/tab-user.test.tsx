@@ -22,6 +22,7 @@ import { refusal } from '@/test/contract-error'
 import { connectedEnvironment, environmentHandler, workloadHandler } from '@/test/environment'
 import { helpHtml } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
+import { inboxHandler } from '@/test/inbox'
 import { renderRoute } from '@/test/render-route'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -51,7 +52,7 @@ const users: Record<AccountKey, CurrentUser> = {
     adminCounts: null,
   },
 }
-const server = setupServer(workloadHandler, environmentHandler)
+const server = setupServer(inboxHandler, workloadHandler, environmentHandler)
 
 let meState: AccountKey | 'none' | 'restricted' = 'none'
 let loginKey: AccountKey = 'A'

@@ -21,6 +21,7 @@ import type {
 import { makeRouter } from '@/app/router'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
+import { inboxHandler } from '@/test/inbox'
 import { waitForProjects } from '@/test/wait-for-projects'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -77,6 +78,7 @@ const decidedProposal: Proposal = {
   applied: null,
 }
 const server = setupServer(
+  inboxHandler,
   workloadHandler,
   environmentHandler,
   http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),

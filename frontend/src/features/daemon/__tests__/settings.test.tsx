@@ -12,6 +12,7 @@ import { owner as user } from '@/test/account'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment, workloadHandler } from '@/test/environment'
 import { environmentChanged } from '@/test/event-source'
+import { inboxHandler } from '@/test/inbox'
 import { renderRoute as show } from '@/test/render-route'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -63,6 +64,7 @@ const connected: EnvironmentView = {
 let view = connected
 let reads = 0
 const server = setupServer(
+  inboxHandler,
   workloadHandler,
   http.get(endpoint('/me'), () => HttpResponse.json(user)),
   http.get(endpoint('/me/daemon'), () => {

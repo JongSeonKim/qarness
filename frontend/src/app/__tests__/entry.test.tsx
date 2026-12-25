@@ -19,6 +19,7 @@ import type { ContractError, CurrentUser } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
+import { inboxHandler } from '@/test/inbox'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const admin: CurrentUser = {
@@ -30,7 +31,7 @@ const admin: CurrentUser = {
   accessibleProjects: [],
   adminCounts: { activeAdminCount: 1 },
 }
-const server = setupServer(workloadHandler, environmentHandler)
+const server = setupServer(inboxHandler, workloadHandler, environmentHandler)
 
 beforeAll(() => {
   vi.stubGlobal('scrollTo', vi.fn())

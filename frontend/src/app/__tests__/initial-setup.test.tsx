@@ -15,6 +15,7 @@ import { environmentHandler, noEnvironment, workloadHandler } from '@/test/envir
 import { streamPosition } from '@/test/event-source'
 import { helpHtml } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
+import { inboxHandler } from '@/test/inbox'
 import { waitForProjects } from '@/test/wait-for-projects'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -42,6 +43,7 @@ const secondProject: ProjectView = {
   tcCount: 0,
 }
 const server = setupServer(
+  inboxHandler,
   workloadHandler,
   environmentHandler,
   http.get(endpoint('/projects/:projectId/execution-view'), () =>

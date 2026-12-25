@@ -15,6 +15,7 @@ import { makeRouter } from '@/app/router'
 import { caseRunHandlers } from '@/test/case-runs'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
+import { inboxHandler } from '@/test/inbox'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const user: CurrentUser = {
@@ -122,6 +123,7 @@ const caseOutput = (item: CatalogItem): CaseDetail => ({
 })
 
 const server = setupServer(
+  inboxHandler,
   workloadHandler,
   ...caseRunHandlers,
   environmentHandler,
