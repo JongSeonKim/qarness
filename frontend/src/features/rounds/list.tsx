@@ -13,7 +13,7 @@ import { offlineButton } from '@/domain/offline-button'
 import { noWrite } from '@/domain/round-messages'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
-import { formatDateTime } from '@/ui/date-time'
+import { formatDateTime, formatRelative } from '@/ui/date-time'
 import { EmptyNotice } from '@/ui/empty-notice'
 import { EmptyValue } from '@/ui/empty-value'
 import { Input } from '@/ui/input'
@@ -23,13 +23,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { RoundAction } from './action'
 import { countLine, progressItems, verdictItems } from './round-counts'
 import { RoundRuns } from './round-runs'
+import { roundTitle } from './round-title'
 import { Failure, Loading, Refusal, type Scope } from './screen'
 import type { RoundFilter } from './search'
 import { useLockFocus } from './use-lock-focus'
 
-function title(row: RoundView) {
-  return [row.roundNo + '회차', row.name].filter(Boolean).join(' · ')
-}
 function Phase({ row }: { row: RoundView }) {
   if (row.phase === 'finalized') return <Badge variant="success">확정</Badge>
   if (row.phase === 'awaiting_review') return <Badge variant="neutral">실행 끝남</Badge>
@@ -39,16 +37,6 @@ function Phase({ row }: { row: RoundView }) {
       진행 중
     </span>
   )
-}
-function created(value: string) {
-  const minutes = Math.floor((Date.now() - Date.parse(value)) / 60000)
-  return minutes < 1
-    ? '방금 전'
-    : minutes < 60
-      ? minutes + '분 전'
-      : minutes < 1440
-        ? Math.floor(minutes / 60) + '시간 전'
-        : Math.floor(minutes / 1440) + '일 전'
 }
 const filterLabels: Record<RoundFilter, string> = { in_progress: '진행 중', awaiting_review: '실행 끝남' }
 
@@ -256,7 +244,7 @@ export function RoundList({
                   <TableRow key={row.roundId}>
                     <TableCell className="whitespace-normal">
                       <Link
-                        aria-label={title(row)}
+                        aria-label={roundTitle(row)}
                         className="inline-flex flex-wrap items-baseline gap-x-2 font-medium"
                         to="/rounds/$no"
                         params={{ no: String(row.roundNo) }}
@@ -288,7 +276,7 @@ export function RoundList({
                         aria-label={formatDateTime(row.createdAt)}
                         dateTime={row.createdAt}
                       >
-                        {created(row.createdAt)}
+                        {formatRelative(row.createdAt)}
                       </time>
                     </TableCell>
                   </TableRow>
