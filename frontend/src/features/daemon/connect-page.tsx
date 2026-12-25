@@ -517,7 +517,7 @@ function ProgressView({ view }: { view: ApprovalProgress }) {
     return (
       <>
         <StatusTitle>PC가 연결을 마무리하고 있습니다</StatusTitle>
-        <p className="[overflow-wrap:anywhere]">{view.name} · 따로 할 일은 없습니다.</p>
+        <p className="[overflow-wrap:anywhere]">{view.name}</p>
         {previous && <p>이전 PC {previous}은 아직 연결돼 있습니다. 새 PC의 연결이 끝나면 끊깁니다.</p>}
         {view.expiresAt && (
           <p className="text-muted-foreground text-xs leading-4">
