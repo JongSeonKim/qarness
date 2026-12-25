@@ -11,7 +11,7 @@ import { AccountError, isSessionFailure, tabUser } from '@/api/accounts'
 import { changeInbox, inboxKey, showMoreInbox } from '@/api/inbox'
 import type { InboxChange, InboxItem, ProjectView } from '@/api/schema.gen'
 import { useEnvironment } from '@/domain/environment-context'
-import { failedMessage, loginLostMessage } from '@/domain/failure-messages'
+import { loginLostMessage } from '@/domain/failure-messages'
 import { offlineButton } from '@/domain/offline-button'
 import { Button } from '@/ui/button'
 import { formatDateTime, formatRelative } from '@/ui/date-time'
@@ -45,12 +45,17 @@ function isSessionLost(error: unknown, user: string) {
 
 const isScopeDenied = (error: unknown) => error instanceof AccountError && error.code === 'SCOPE_DENIED'
 
-/** 바꾼 뒤의 안내와 되돌리는 값이다. */
-function moved(change: Mark): { message: string; undo: Mark } {
-  if (change.completed) return { message: '완료했습니다.', undo: { completed: false } }
+/** 바꾼 뒤와 바꾸지 못한 때의 안내, 되돌리는 값이다. */
+function moved(change: Mark): { message: string; failure: string; undo: Mark } {
+  if (change.completed)
+    return { message: '완료했습니다.', failure: '완료하지 못했습니다. 다시 시도하세요.', undo: { completed: false } }
   return change.snoozed
-    ? { message: '미뤘습니다.', undo: { snoozed: false } }
-    : { message: '미룸을 해제했습니다.', undo: { snoozed: true } }
+    ? { message: '미뤘습니다.', failure: '미루지 못했습니다. 다시 시도하세요.', undo: { snoozed: false } }
+    : {
+        message: '미룸을 해제했습니다.',
+        failure: '미룸을 해제하지 못했습니다. 다시 시도하세요.',
+        undo: { snoozed: true },
+      }
 }
 
 /** 그려진 뒤에 초점을 둘 곳이다. 상세 제목은 항목을 읽을 때까지 기다리고, 없는 행은 화면 제목이 대신한다. */
@@ -210,10 +215,10 @@ export function InboxScreen({
     done: () => void
     /** 그 항목을 더 바꿀 수 없다는 답을 받았다. */
     settled?: () => void
-    failed?: () => void
+    failed: () => void
   }
   /** 보냈으면 true다. 앞 요청의 답을 기다리는 동안과 화면을 벗어난 뒤에는 보내지 않는다. */
-  function send(id: string, change: Mark, { done, settled, failed = () => toast(failedMessage) }: Outcome) {
+  function send(id: string, change: Mark, { done, settled, failed }: Outcome) {
     if (!mounted.current || busy.current) return false
     if (tabUser() !== user) {
       loseSession()
@@ -252,27 +257,37 @@ export function InboxScreen({
   }
 
   function move(id: string, change: Mark) {
-    const { message, undo } = moved(change)
-    const offerUndo = (text: string) => {
+    const { message, failure, undo } = moved(change)
+    const offerUndo = (text: string, focused = false) => {
       dismissUndo()
-      undoToast.current = toast(text, { action: <UndoButton undo={restore} /> })
+      undoToast.current = toast(text, { action: <UndoButton undo={restore} focused={focused} /> })
     }
-    const restore = (): boolean =>
+    const restore = (button: HTMLElement, keyboard: boolean) => {
+      // 토스트는 안의 초점이 밖으로 나가면 들어오기 전 자리로 되돌린다. 먼저 빼 두어야 되돌린 행에 초점이 간다.
+      // 키보드로 누르면 실패할 수 있어 답이 올 때까지 둔다.
+      const release = () => button.blur()
+      if (!keyboard) release()
       send(id, undo, {
         done: () => {
+          release()
           dismissUndo()
           void reload().then(() => focusLater({ row: id }))
         },
-        settled: dismissUndo,
+        settled: () => {
+          release()
+          dismissUndo()
+        },
         // 안내는 하나만 보여, 따로 알리면 「되돌리기」를 가린 채 시간이 지난다.
-        failed: () => offerUndo(failedMessage),
+        failed: () => offerUndo('되돌리지 못했습니다. 다시 시도하세요.', document.activeElement === button),
       })
+    }
     send(id, change, {
       done: () => {
         offerUndo(message)
         if (opened.current === id) drop()
         void reload()
       },
+      failed: () => toast(failure),
     })
   }
 
@@ -590,24 +605,29 @@ function Detail({
 }
 
 /** 토스트의 「되돌리기」다. 연결이 끊기면 토스트를 남긴 채 막는다. */
-function UndoButton({ undo }: { undo: () => void }) {
+function UndoButton({
+  undo,
+  focused,
+}: {
+  undo: (button: HTMLElement, keyboard: boolean) => void
+  /** 다시 보인 안내라 누르던 초점을 이어 받는다. */
+  focused: boolean
+}) {
   const { disconnected } = useEnvironment()
-  const lock = disconnected ? offlineButton('outline') : undefined
+  const lock = disconnected ? offlineButton('ghost') : undefined
+  const button = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (focused) button.current?.focus()
+  }, [focused])
   return (
     <Button
+      ref={button}
       type="button"
-      variant="outline"
-      size="sm"
+      variant="ghost"
       {...lock}
-      className={cn('ml-auto shrink-0', lock?.className)}
-      onClick={
-        lock?.onClick ??
-        ((event) => {
-          // 토스트는 안의 초점이 밖으로 나가면 들어오기 전 자리로 되돌린다. 먼저 빼 두어야 되돌린 행에 초점이 간다.
-          event.currentTarget.blur()
-          undo()
-        })
-      }
+      className={cn('hover:bg-accent ml-auto shrink-0 rounded-md px-2', lock?.className)}
+      // 키보드로 누른 click은 detail이 0이다.
+      onClick={lock?.onClick ?? ((event) => undo(event.currentTarget, event.detail === 0))}
     >
       되돌리기
     </Button>

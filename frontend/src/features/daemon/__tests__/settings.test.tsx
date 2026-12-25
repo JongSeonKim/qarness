@@ -164,7 +164,9 @@ test('기본 프로필의 첫 저장은 설정만 보내고 같은 조회를 다
     expectedRevision: 0,
     value: { provider: 'codex', model: 'mock-exec', reasoningEffort: null },
   })
-  expect(await screen.findByText('저장했습니다.')).toBeInTheDocument()
+  // 시트의 「저장됨」만 보이고 토스트는 띄우지 않는다.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+  expect(screen.queryByText('저장했습니다.')).not.toBeInTheDocument()
   await input.click(panel.getByRole('button', { name: '닫기' }))
   const row = await screen.findByRole('link', { name: 'TC 실행 기본 프로필 편집' })
   expect(row).toHaveFocus()
@@ -566,7 +568,10 @@ test.each([
   changed()
   await waitFor(() => expect(reads).toBeGreaterThan(before))
   answer!()
-  expect(await screen.findByText('저장했습니다.')).toBeInTheDocument()
+  // 저장을 마치면 시트의 닫기가 풀린다.
+  await waitFor(() =>
+    expect(screen.getAllByRole('button', { name: '닫기' })[0]).toHaveAttribute('aria-disabled', 'false'),
+  )
 
   await input.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
