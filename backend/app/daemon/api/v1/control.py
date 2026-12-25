@@ -175,7 +175,7 @@ async def _consume_cancel_response(
         return False
     if not isinstance(frame, dict) or frame.get('op') != 'tasks.cancel' or 'ok' not in frame:
         return False
-    ack = connections.take_cancel_response(connection, frame)
-    if ack is not None:
-        await control_service.accept_cancel_ack(factory, token=token, ack=ack)
+    notice = connections.take_cancel_response(connection, frame)
+    if notice is not None:
+        await control_service.accept_cancel_ack(factory, token=token, notice=notice)
     return True

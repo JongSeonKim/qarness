@@ -1,19 +1,18 @@
 """Apply a person's request to cancel, stop or clean up a run, and record a PC's acknowledgement of a stop."""
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from backend.app.execution.crud import actions as actions_crud
 from backend.app.execution.crud import artifacts as artifacts_crud
 from backend.app.execution.crud import dispatch as dispatch_crud
 from backend.app.execution.crud import launches as launches_crud
 from backend.app.execution.domain import actions as action_rules
-from backend.app.execution.domain import stop as stop_rules
 from backend.app.execution.model import runs as run_model
 from backend.app.execution.service import rounds
 from backend.app.execution.service import runs as runs_service
 from backend.app.execution.service.dispatch import RunChange
-from backend.app.execution.service.launches import Changes, bump_rounds
+from backend.app.execution.service.launches import Changes, Ended, bump_rounds, end_runs
 from backend.common.control_connections import CancelNotice
 from backend.common.exception.contract_failure import ContractFailureError
 
@@ -21,6 +20,7 @@ if TYPE_CHECKING:
     from datetime import datetime
     from uuid import UUID
 
+    from backend.app.execution.model.dispatch import Assignment
     from backend.database import AsyncSession
 
 
@@ -49,10 +49,7 @@ class CancelResult:
 
 @dataclass(frozen=True, slots=True)
 class StopResult:
-    run_id: UUID
-    phase: stop_rules.StopPhase
-    exit_unconfirmed: bool
-    pending_evidence: int | None
+    display: runs_service.StopDisplay
     changes: Changes
     notice: CancelNotice | None
 
@@ -79,14 +76,19 @@ def _notice(found: Any, assignment: Any) -> CancelNotice | None:
     )
 
 
-async def cancel_waiting(
-    db: AsyncSession, run_id: UUID, *, expected_attempt_no: int, actor_id: UUID, now: datetime
-) -> CancelResult:
-    """End a waiting attempt, release its slot, keep its open offer, and tell the PC to cancel."""
+class _Locked(NamedTuple):
+    found: Any
+    run: run_model.Run
+    job: run_model.Job
+    assignment: Assignment | None
+
+
+async def _lock_target(db: AsyncSession, run_id: UUID, *, changes_round: bool) -> _Locked:
+    """Lock the round, the run, its TC work and the work's open offer, in that order, for a person's request."""
     initial = await actions_crud.target(db, run_id)
     if initial is None:
         raise ContractFailureError('NOT_FOUND')
-    await rounds.lock_for_request(db, initial.project_id, initial.round_id, changes_round=True)
+    await rounds.lock_for_request(db, initial.project_id, initial.round_id, changes_round=changes_round)
     found = await actions_crud.target(db, run_id)
     if found is None:
         raise ContractFailureError('NOT_FOUND')
@@ -94,7 +96,14 @@ async def cancel_waiting(
     assert run is not None
     job = await actions_crud.lock_job(db, found.job_id)
     assert job is not None
-    assignment = await actions_crud.lock_open_assignment(db, found.job_id)
+    return _Locked(found, run, job, await actions_crud.lock_open_assignment(db, found.job_id))
+
+
+async def cancel_waiting(
+    db: AsyncSession, run_id: UUID, *, expected_attempt_no: int, actor_id: UUID, now: datetime
+) -> CancelResult:
+    """End a waiting attempt, release its slot, keep its open offer, and tell the PC to cancel."""
+    found, run, job, assignment = await _lock_target(db, run_id, changes_round=True)
     outcome = action_rules.judge_action(
         'cancel', status=run.status, attempt_matches=run.attempt == expected_attempt_no, stop_requested=False
     )
@@ -102,17 +111,9 @@ async def cancel_waiting(
         raise ContractFailureError(outcome)
     if assignment is not None:
         await dispatch_crud.release_occupancy(db, job.id, assignment.no, now)
-    version = await launches_crud.abort_run(
-        db, run.id, cause='waiting_cancelled', now=now, actor_id=actor_id, reason=None
-    )
-    await dispatch_crud.set_job(db, job.id, state='terminal', wait_reason=None)
-    round_changes = await bump_rounds(db, found.requester_id, [(found.round_id, found.project_id)], now)
-    return CancelResult(
-        run_id=run.id,
-        ended_at=now,
-        changes=Changes(round_changes, [RunChange(found.project_id, run.id, version)]),
-        notice=_notice(found, assignment),
-    )
+    ended = Ended(job.id, run.id, found.round_id, found.project_id)
+    changes = await end_runs(db, found.requester_id, [ended], cause='waiting_cancelled', now=now, actor_id=actor_id)
+    return CancelResult(run_id=run.id, ended_at=now, changes=changes, notice=_notice(found, assignment))
 
 
 async def request_stop(
@@ -126,18 +127,7 @@ async def request_stop(
     now: datetime,
 ) -> StopResult:
     """Save a person's stop request for a running attempt and show its first stop view."""
-    initial = await actions_crud.target(db, run_id)
-    if initial is None:
-        raise ContractFailureError('NOT_FOUND')
-    await rounds.lock_for_request(db, initial.project_id, initial.round_id, changes_round=False)
-    found = await actions_crud.target(db, run_id)
-    if found is None:
-        raise ContractFailureError('NOT_FOUND')
-    run = await actions_crud.lock_run(db, run_id)
-    assert run is not None
-    job = await actions_crud.lock_job(db, found.job_id)
-    assert job is not None
-    assignment = await actions_crud.lock_open_assignment(db, found.job_id)
+    found, run, job, assignment = await _lock_target(db, run_id, changes_round=False)
     existing = await actions_crud.lock_stop(db, run.id)
     outcome = action_rules.judge_action(
         'stop',
@@ -167,10 +157,7 @@ async def request_stop(
     )
     assert display is not None
     return StopResult(
-        run_id=run.id,
-        phase=display.phase,
-        exit_unconfirmed=display.exit_unconfirmed,
-        pending_evidence=display.pending_evidence,
+        display=display,
         changes=Changes(runs=[RunChange(found.project_id, run.id, version)]),
         notice=_notice(found, assignment),
     )
@@ -190,18 +177,7 @@ async def record_cleanup(
 
     The PC's own slot is not touched. Evidence registered by now is what the run keeps.
     """
-    initial = await actions_crud.target(db, run_id)
-    if initial is None:
-        raise ContractFailureError('NOT_FOUND')
-    await rounds.lock_for_request(db, initial.project_id, initial.round_id, changes_round=True)
-    found = await actions_crud.target(db, run_id)
-    if found is None:
-        raise ContractFailureError('NOT_FOUND')
-    run = await actions_crud.lock_run(db, run_id)
-    assert run is not None
-    job = await actions_crud.lock_job(db, found.job_id)
-    assert job is not None
-    assignment = await actions_crud.lock_open_assignment(db, found.job_id)
+    found, run, job, assignment = await _lock_target(db, run_id, changes_round=True)
     _, termination = await actions_crud.launch_state(db, job.id)
     outcome = action_rules.judge_action(
         'cleanup',
@@ -213,7 +189,6 @@ async def record_cleanup(
     if outcome != 'accept':
         raise ContractFailureError(outcome)
     if assignment is not None:
-        await dispatch_crud.release_occupancy(db, job.id, assignment.no, now)
         await dispatch_crud.close_assignment(db, job.id, assignment.no, now, closed_by='server')
     preserved = await artifacts_crud.count_evidence(db, run.id)
     # Already over for the next attempt when the PC confirmed the exit or its registration ended.
@@ -267,8 +242,7 @@ async def acknowledge_stop(
     stop = await actions_crud.lock_stop(db, run.id)
     if stop is None or stop.received_at is not None:
         return Changes()
-    if not await actions_crud.record_stop_received(db, run.id, now):
-        return Changes()
+    await actions_crud.record_stop_received(db, run.id, now)
     if run.status != 'running':
         return Changes()
     version = await dispatch_crud.bump_run(db, run.id)

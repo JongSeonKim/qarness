@@ -6,7 +6,7 @@ whose end was confirmed keeps a seal even when it ends without a verdict.
 """
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from backend.app.execution.crud import artifacts as artifacts_crud
 from backend.app.execution.crud import dispatch as dispatch_crud
@@ -76,12 +76,45 @@ class Taken:
     judged: Judged | None
 
 
+def ran_of(found: Any) -> Ran:
+    """The launch of an offer read together with its launch, run and stop request."""
+    assert found.launch_id is not None
+    return Ran(
+        job_id=found.job_id,
+        assignment_no=found.no,
+        run_id=found.run_id,
+        requester_id=found.requester_id,
+        launch_id=found.launch_id,
+        cli_version=found.cli_version,
+        profile_id=found.profile_id,
+        requested_model=found.requested_model,
+        stop_requested=found.stop_run_id is not None,
+        stop_actor_id=found.stop_actor_id,
+        stop_reason=found.stop_reason,
+    )
+
+
 def _applied_revision(config_version: str | None, profile_id: UUID) -> int | None:
     """The revision in ``{profile}:{revision}``, if the PC applied the profile it was asked to."""
     profile, _, revision = (config_version or '').rpartition(':')
     if profile != str(profile_id) or not (revision.isascii() and revision.isdigit()) or len(revision) > 9:
         return None
     return int(revision) or None
+
+
+async def _observe(
+    db: AsyncSession, ran: Ran, *, applied_config_version: str | None, observed_model: str | None
+) -> None:
+    await results_crud.insert_observation(
+        db,
+        result_model.ModelObservation(
+            launch_id=ran.launch_id,
+            cli_version=ran.cli_version,
+            applied_revision=_applied_revision(applied_config_version, ran.profile_id),
+            observed_model=observed_model,
+            source='unknown' if observed_model is None else 'provider_event',
+        ),
+    )
 
 
 async def seal_items(db: AsyncSession, ran: Ran) -> tuple[list[dict[str, object]], bytes]:
@@ -165,16 +198,7 @@ async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> 
         observed_model = None
     stored_model = evidence.mask_text(observed_model) if observed_model is not None else None
     steps = await _check_output(db, ran, spec, None if foreign else report.output)
-    await results_crud.insert_observation(
-        db,
-        result_model.ModelObservation(
-            launch_id=ran.launch_id,
-            cli_version=ran.cli_version,
-            applied_revision=_applied_revision(report.applied_config_version, ran.profile_id),
-            observed_model=stored_model,
-            source='unknown' if observed_model is None else 'provider_event',
-        ),
-    )
+    await _observe(db, ran, applied_config_version=report.applied_config_version, observed_model=stored_model)
     files: list[result_model.Artifact] = []
     for step in steps or ():
         # The PC says one text per step: what it saw, or for a step it did not run why not.
@@ -226,16 +250,7 @@ async def take_unconfirmed(db: AsyncSession, ran: Ran, report: Report) -> int:
 
     The run stays running, its slot held and the offer open until a later confirmation ends it.
     """
-    await results_crud.insert_observation(
-        db,
-        result_model.ModelObservation(
-            launch_id=ran.launch_id,
-            cli_version=ran.cli_version,
-            applied_revision=_applied_revision(report.applied_config_version, ran.profile_id),
-            observed_model=None,
-            source='unknown',
-        ),
-    )
+    await _observe(db, ran, applied_config_version=report.applied_config_version, observed_model=None)
     return await dispatch_crud.bump_run(db, ran.run_id)
 
 
@@ -243,15 +258,7 @@ async def conclude_files(
     db: AsyncSession, ran: Ran, result: dict[str, object], *, assigned_provider: str, now: datetime
 ) -> Taken:
     """Conclude a run once every file its stored valid result lists is settled."""
-    output = result.get('output')
-    parsed = output if isinstance(output, dict) else {}
-    verdict = cast('rules.Verdict | None', parsed.get('verdict'))
-    summary = parsed.get('summary') if isinstance(parsed.get('summary'), str) else ''
-    valid = (
-        parsed.get('format') == 'qarness.exec-result/1'
-        and verdict in ('PASS', 'FAIL', 'BLOCKED', 'INCONCLUSIVE')
-        and bool(summary)
-    )
+    verdict, summary = rules.stored_answer(result)
     observed = result.get('observed_model')
     reason = result.get('reason')
     judgment = rules.judge(
@@ -262,8 +269,8 @@ async def conclude_files(
         requested_model=ran.requested_model,
         state=str(result.get('state') or ''),
         reason=reason if isinstance(reason, str) else None,
-        valid_output=valid,
-        verdict=verdict if valid else None,
-        summary=summary if isinstance(summary, str) else '',
+        valid_output=verdict is not None,
+        verdict=verdict,
+        summary=summary,
     )
     return await _conclude(db, ran, judgment, now=now)

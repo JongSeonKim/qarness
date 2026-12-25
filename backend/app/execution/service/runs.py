@@ -426,13 +426,6 @@ class StopDisplay:
     pending_evidence: int | None
 
 
-def _termination(result: dict[str, object] | None) -> str | None:
-    if not isinstance(result, dict):
-        return None
-    termination = result.get('termination')
-    return termination if isinstance(termination, str) else None
-
-
 def stop_display(
     *,
     run_id: UUID,
@@ -443,7 +436,6 @@ def stop_display(
     connection: str,
     termination: str | None,
     pending_count: int,
-    later_confirmed: bool = False,
 ) -> StopDisplay | None:
     """The stop view of one attempt, or nothing when no stop was requested."""
     if not stop_requested:
@@ -456,14 +448,14 @@ def stop_display(
             received=received,
             connection=connection,
             termination=termination,
-            later_confirmed=later_confirmed,
+            later_confirmed=False,
         ),
         exit_unconfirmed=stop_rules.exit_unconfirmed(
             run_status=run_status,
             granted=granted,
             connection=connection,
             termination=termination,
-            later_confirmed=later_confirmed,
+            later_confirmed=False,
         ),
         pending_evidence=stop_rules.pending_evidence(
             run_ended=ended,
@@ -515,12 +507,10 @@ def cleanup_denial_for_record(record: Record, connection: str, *, can_write: boo
 
 
 def pending_evidence_for_record(record: Record) -> int | None:
-    if record.run_status in ('recorded', 'aborted'):
-        return 0
     return stop_rules.pending_evidence(
-        run_ended=False,
+        run_ended=record.run_status in ('recorded', 'aborted'),
         stop_requested=record.stop_requested,
-        has_result=_termination(record.stored_result) is not None,
+        has_result=results.reported_termination(record.stored_result) is not None,
         count=record.pending_evidence,
     )
 
@@ -546,16 +536,6 @@ def stopping_cause_for_record(record: Record) -> str | None:
     if record.run_status != 'running' or not record.stop_requested or record.stored_result is None:
         return None
     result = record.stored_result
-    output = result.get('output')
-    parsed = output if isinstance(output, dict) else {}
-    verdict = parsed.get('verdict')
-    summary = parsed.get('summary')
-    valid = (
-        parsed.get('format') == 'qarness.exec-result/1'
-        and verdict in ('PASS', 'FAIL', 'BLOCKED', 'INCONCLUSIVE')
-        and isinstance(summary, str)
-        and bool(summary)
-    )
     state = result.get('state')
     reason = result.get('reason')
     producer = result.get('producer')
@@ -568,5 +548,5 @@ def stopping_cause_for_record(record: Record) -> str | None:
         observed_model=observed_model if isinstance(observed_model, str) else None,
         requested_model=record.requested_model,
         exit_confirmed=record.exit_state == 'confirmed',
-        valid_output=valid,
+        valid_output=results.stored_answer(result)[0] is not None,
     )

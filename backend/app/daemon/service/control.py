@@ -69,7 +69,7 @@ if TYPE_CHECKING:
 
     from backend.app.daemon.domain.control import ControlOutcome, ControlTransport
     from backend.app.user.service.daemon import LockedControlCredential
-    from backend.common.control_connections import CancelAck
+    from backend.common.control_connections import CancelNotice
     from backend.common.recent_requests import RecentRequests
     from backend.core.evidence_uploads import EvidenceUploads
     from backend.database import AsyncSession
@@ -210,20 +210,10 @@ async def authenticate_websocket(
     return credential
 
 
-async def accept_cancel_ack(factory: SessionFactory, *, token: object, ack: CancelAck) -> None:
+async def accept_cancel_ack(factory: SessionFactory, *, token: object, notice: CancelNotice) -> None:
     """Apply one tasks.cancel response frame; the connection is gone on failure, so only log the type."""
     try:
-        await run_actions.acknowledge_cancel(
-            factory,
-            token=token,
-            device_id=ack.device_id,
-            device_epoch=ack.generation,
-            owner_id=ack.owner_id,
-            generation=ack.generation,
-            job_id=ack.job_id,
-            run_id=ack.run_id,
-            assignment_no=ack.assignment_no,
-        )
+        await run_actions.acknowledge_cancel(factory, token=token, notice=notice)
     except Exception as exc:
         log.warning('A tasks.cancel acknowledgement was not applied: {}', type(exc).__name__)
 

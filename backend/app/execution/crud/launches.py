@@ -63,11 +63,9 @@ def _offer_columns() -> tuple[InstrumentedAttribute | Label, ...]:
     )
 
 
-def offer_query(
-    *columns: InstrumentedAttribute | Label, owner_id: UUID, generation: int, job_id: UUID, run_id: UUID, no: int
-) -> Select:
-    """``columns`` of one TC run offered to this generation of the owner's PC, with its job, run and round."""
-    query = (
+def _generation_offers(*columns: InstrumentedAttribute | Label, owner_id: UUID, generation: int) -> Select:
+    """``columns`` of the TC runs offered to this generation of the owner's PC, with their jobs, runs and rounds."""
+    return (
         select(*columns)
         .select_from(Job)
         .join(Assignment, Assignment.job_id == Job.id)
@@ -77,13 +75,16 @@ def offer_query(
         .join(Round, Round.id == RoundCase.round_id)
         .outerjoin(Stop, Stop.run_id == Run.id)
         .outerjoin(Closure, Closure.run_id == Run.id)
-        .where(
-            Job.owner_id == owner_id,
-            Job.id == job_id,
-            Job.run_id == run_id,
-            Job.role == 'tc',
-            Assignment.generation == generation,
-        )
+        .where(Job.owner_id == owner_id, Job.role == 'tc', Assignment.generation == generation)
+    )
+
+
+def offer_query(
+    *columns: InstrumentedAttribute | Label, owner_id: UUID, generation: int, job_id: UUID, run_id: UUID, no: int
+) -> Select:
+    """``columns`` of one TC run offered to this generation of the owner's PC, with its job, run and round."""
+    query = _generation_offers(*columns, owner_id=owner_id, generation=generation).where(
+        Job.id == job_id, Job.run_id == run_id
     )
     if no > _LAST_ASSIGNMENT_NO:
         return query.where(false())
@@ -111,21 +112,8 @@ async def offers(
     if not pairs:
         return []
     query = (
-        select(*_offer_columns())
-        .select_from(Job)
-        .join(Assignment, Assignment.job_id == Job.id)
-        .outerjoin(Launch, (Launch.job_id == Assignment.job_id) & (Launch.assignment_no == Assignment.no))
-        .join(Run, Run.id == Job.run_id)
-        .join(RoundCase, RoundCase.id == Run.case_id)
-        .join(Round, Round.id == RoundCase.round_id)
-        .outerjoin(Stop, Stop.run_id == Run.id)
-        .outerjoin(Closure, Closure.run_id == Run.id)
-        .where(
-            Job.owner_id == owner_id,
-            Job.role == 'tc',
-            Assignment.generation == generation,
-            tuple_(Job.id, Job.run_id, Assignment.no).in_(pairs),
-        )
+        _generation_offers(*_offer_columns(), owner_id=owner_id, generation=generation)
+        .where(tuple_(Job.id, Job.run_id, Assignment.no).in_(pairs))
         .order_by(Job.queue_no)
     )
     return (await db.execute(query)).all()

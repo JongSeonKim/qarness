@@ -78,7 +78,7 @@ def _attempt(item: runs.Attempt, reading: _Reading) -> Attempt:
             assigned=item.offered,
             job_reason=item.wait_reason,
             offer_reason=item.offer_wait_reason,
-            connected=link is not None and link.connection == 'connected',
+            connected=connection == 'connected',
         )
         if reason is not None:
             # The work of a TC never waits for the reasons only a review has.
@@ -133,7 +133,7 @@ async def _detail(
         exit_unconfirmed=runs.exit_unconfirmed_for_record(record, connection),
         device_name=offer.device_name if offer else None,
         launch_id=record.launch_id,
-        daemon_connection=link.connection if link else 'none',
+        daemon_connection=connection,
         last_seen_at=link.last_seen_at if link else None,
         active_step_id=None,
         cleanup_allowed=denial is None,

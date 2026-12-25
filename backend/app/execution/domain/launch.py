@@ -48,15 +48,13 @@ def judge_start(request: StartRequest) -> StartOutcome:
     if not request.same_specification:
         return 'spec_conflict'
     previous = request.previous
-    if previous is not None:
-        if previous.denial is not None:
-            return previous.denial
-        if request.cancel_requested:
-            return 'canceled'
-        repeated = previous.request_id == request.request_id and not request.reported
-        return 'granted' if repeated else 'already_granted'
+    if previous is not None and previous.denial is not None:
+        return previous.denial
     if request.cancel_requested:
         return 'canceled'
+    if previous is not None:
+        repeated = previous.request_id == request.request_id and not request.reported
+        return 'granted' if repeated else 'already_granted'
     if not request.capable:
         return 'capability_missing'
     return 'granted' if request.permitted else 'not_permitted'
