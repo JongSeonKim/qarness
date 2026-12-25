@@ -64,3 +64,16 @@ test('폼을 초기화하면 다시 가린다', async () => {
   await input.click(screen.getByRole('button', { name: '초기화' }))
   expect(screen.getByLabelText('새 암호')).toHaveAttribute('type', 'password')
 })
+
+test.each(['readOnly', 'disabled'] as const)('입력칸이 %s면 보기 버튼은 잠기고 초점을 잃지 않는다', async (lock) => {
+  const { rerender } = render(<PasswordField label="새 암호" />)
+  const button = screen.getByRole('button', { name: '새 암호 보기' })
+  button.focus()
+
+  rerender(<PasswordField label="새 암호" {...{ [lock]: true }} />)
+  await userEvent.click(button)
+
+  expect(button).toHaveAttribute('aria-disabled', 'true')
+  expect(button).toHaveFocus()
+  expect(screen.getByLabelText('새 암호')).toHaveAttribute('type', 'password')
+})

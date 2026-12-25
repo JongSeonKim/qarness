@@ -1,4 +1,4 @@
-import { type ChangeEvent, type FormEvent, useEffect, useRef, useState } from 'react'
+import { type ChangeEvent, type FormEvent, useRef, useState } from 'react'
 
 import { AccountError, changePassword } from '@/api/accounts'
 import { accountCardClass, cardTitleClass } from '@/features/accounts/account-card'
@@ -38,18 +38,6 @@ export function PasswordForm({
   const newInput = useRef<HTMLInputElement>(null)
   const confirmInput = useRef<HTMLInputElement>(null)
   const submitButton = useRef<HTMLButtonElement>(null)
-  // 보내는 동안 비활성인 칸에는 초점을 둘 수 없어 다시 열린 뒤에 옮긴다.
-  const errorTarget = useRef<HTMLInputElement | null>(null)
-  const focusedOnSubmit = useRef<Element | null>(null)
-
-  useEffect(() => {
-    if (pending) return
-    const lost = document.activeElement === document.body ? focusedOnSubmit.current : null
-    const target = errorTarget.current ?? lost
-    errorTarget.current = null
-    focusedOnSubmit.current = null
-    if (target instanceof HTMLElement) target.focus()
-  }, [pending])
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -77,7 +65,6 @@ export function PasswordForm({
     if (!restricted) {
       pendingRef.current = true
     }
-    focusedOnSubmit.current = document.activeElement
     setPending(true)
     try {
       await changePassword(restricted ? { newPassword } : { newPassword, currentPassword })
@@ -107,17 +94,17 @@ export function PasswordForm({
       if (error instanceof AccountError && error.code === 'INVALID_PAYLOAD') {
         if (!restricted && Array.from(currentPassword).length > 1024) {
           setCurrentError('암호는 1,024자까지 입력할 수 있습니다.')
-          errorTarget.current = currentInput.current
+          currentInput.current?.focus()
         } else {
           setNewError('암호 규칙을 확인하고 이전 암호와 다른 값을 입력하세요.')
-          errorTarget.current = newInput.current
+          newInput.current?.focus()
         }
       } else if (error instanceof AccountError && error.code === 'INVALID_CREDENTIALS') {
         if (restricted) {
           setFeedback('현재 암호가 올바르지 않습니다.')
         } else {
           setCurrentError('현재 암호가 올바르지 않습니다.')
-          errorTarget.current = currentInput.current
+          currentInput.current?.focus()
         }
       } else if (error instanceof AccountError && error.code === 'RATE_LIMITED') {
         setFeedback(`암호 확인 시도가 너무 많습니다. ${error.retryAfter}초 후 다시 시도하세요.`)
@@ -176,7 +163,7 @@ export function PasswordForm({
               aria-invalid={currentError ? true : undefined}
               aria-describedby={currentError ? 'current-error' : undefined}
               required
-              disabled={pending}
+              readOnly={pending}
               onChange={currentChanged}
             />
             {currentError && (
@@ -196,7 +183,7 @@ export function PasswordForm({
             aria-invalid={newError ? true : undefined}
             aria-describedby={newError ? 'password-rules password-error' : 'password-rules'}
             required
-            disabled={pending}
+            readOnly={pending}
             onChange={newChanged}
           />
           <p className="text-muted-foreground text-xs leading-4" id="password-rules">
@@ -215,7 +202,7 @@ export function PasswordForm({
             name="confirm"
             autoComplete="new-password"
             required
-            disabled={pending}
+            readOnly={pending}
             aria-invalid={confirmError ? true : undefined}
             aria-describedby={confirmError ? 'confirm-error' : undefined}
             onChange={confirmChanged}

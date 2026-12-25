@@ -3,6 +3,7 @@ import * as React from 'react'
 import { flushSync } from 'react-dom'
 
 import { Button } from '@/ui/button'
+import { lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 
 /** 칸 밖의 보기 버튼으로 글자를 확인하는 암호 칸. 폼을 보내거나 초기화하면 다시 가린다. */
@@ -28,6 +29,8 @@ export function PasswordField({
     }
   }, [])
 
+  // 잠긴 동안에도 초점을 잃지 않도록 버튼은 disabled 대신 aria-disabled로 잠근다.
+  const locked = props.readOnly === true || props.disabled === true
   const Icon = visible ? EyeOff : Eye
   return (
     <div ref={root} className="grid gap-2">
@@ -47,8 +50,11 @@ export function PasswordField({
           size="icon"
           aria-label={`${label} ${visible ? '숨기기' : '보기'}`}
           aria-controls={id}
-          disabled={props.disabled}
-          onClick={() => setVisible(!visible)}
+          aria-disabled={locked}
+          className={lockedButtonClass}
+          onClick={() => {
+            if (!locked) setVisible(!visible)
+          }}
         >
           <Icon aria-hidden />
         </Button>

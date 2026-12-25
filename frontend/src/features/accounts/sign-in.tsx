@@ -113,7 +113,7 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
               name="password"
               autoComplete="current-password"
               required
-              disabled={pending}
+              readOnly={pending}
             />
             <Button disabled={pending}>로그인</Button>
             <p className="text-muted-foreground text-xs leading-4">암호를 잊었으면 관리자에게 문의하세요.</p>
