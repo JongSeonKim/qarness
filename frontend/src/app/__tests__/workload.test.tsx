@@ -177,6 +177,7 @@ describe('읽는 조회', () => {
 
     server.jobs = [job(1)]
     changed('summary')
+    await wait(1_000)
     expect(await chip('실행 환경 · 슬롯 1/3 · 대기 1')).toBeVisible()
     expect(server.reads).toEqual(['summary'])
 
@@ -715,6 +716,7 @@ describe('긴 목록', () => {
     server.jobs = server.jobs.filter((item) => item.jobId !== 'job-5')
     server.reads = []
     changed('summary')
+    await wait(1_000)
     await waitFor(() => expect(row('TC-6 · 작업 6')).toHaveFocus())
     expect(server.reads).toEqual(['jobs'])
     expect(rows()).toHaveLength(50)
