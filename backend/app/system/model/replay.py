@@ -1,4 +1,4 @@
-from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
+from uuid import UUID
 
 from sqlalchemy import (
     CheckConstraint,

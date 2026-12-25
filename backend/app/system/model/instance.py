@@ -1,5 +1,5 @@
 from datetime import UTC, datetime
-from uuid import UUID  # ruff:ignore[typing-only-standard-library-import] - inferred ORM types need runtime lookup
+from uuid import UUID
 
 from sqlalchemy import Boolean, CheckConstraint, DateTime, Index, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB

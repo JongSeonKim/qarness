@@ -1,5 +1,5 @@
-from datetime import datetime  # ruff:ignore[typing-only-standard-library-import]
-from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
+from datetime import datetime
+from uuid import UUID
 
 from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, LargeBinary, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
