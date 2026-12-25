@@ -1,5 +1,5 @@
 // 시도의 상태 이름이다. 서버가 보낸 값을 그대로 옮기며 다시 판정하지 않는다.
-import type { Attempt, RunAbortCause, StopView } from '@/api/schema.gen'
+import type { Attempt, RunAbortCause, StopView, VerdictCode } from '@/api/schema.gen'
 
 export type AttemptState =
   | 'waiting'
@@ -26,6 +26,13 @@ export const stateLabels: Record<AttemptState, string> = {
   not_started: '시작 못 함',
   cancelled: '취소',
   aborted: '중단',
+}
+
+export const verdictLabels: Record<VerdictCode, string> = {
+  PASS: 'PASS',
+  FAIL: 'FAIL',
+  BLOCKED: 'BLOCKED',
+  INCONCLUSIVE: 'UNCLEAR',
 }
 
 /** 실행이 끝났는지 확인하지 못했거나 PC와 끊겨 사람이 손대야 한다. */

@@ -4,15 +4,14 @@ import { CircleCheck, Clock, Play, Square, TriangleAlert } from 'lucide-react'
 import type { Attempt, VerdictCode } from '@/api/schema.gen'
 import { Badge } from '@/ui/badge'
 
-import { type AttemptState, attemptState, stateLabels } from './attempt-state'
+import { type AttemptState, attemptState, stateLabels, verdictLabels } from './attempt-state'
 
 interface Mark {
   icon: typeof Clock
   tone: string
-  filled?: boolean
 }
 
-const stopping: Mark = { icon: Square, tone: 'text-link', filled: true }
+const stopping: Mark = { icon: Square, tone: 'text-link' }
 
 const progress: Partial<Record<AttemptState, Mark>> = {
   waiting: { icon: Clock, tone: 'text-muted-foreground' },
@@ -31,7 +30,7 @@ export function StateMark({ state }: { state: AttemptState }) {
   const Icon = mark.icon
   return (
     <span className={`inline-flex items-center gap-1 text-xs leading-4 font-medium whitespace-nowrap ${mark.tone}`}>
-      <Icon className="size-3.5" aria-hidden="true" fill={mark.filled ? 'currentColor' : 'none'} />
+      <Icon className="size-3.5" aria-hidden="true" />
       {stateLabels[state]}
     </span>
   )
@@ -52,14 +51,8 @@ export function ActionLine({ text }: { text: string }) {
   )
 }
 
-const verdicts = {
-  PASS: { label: 'PASS', variant: 'success' },
-  FAIL: { label: 'FAIL', variant: 'danger' },
-  BLOCKED: { label: 'BLOCKED', variant: 'neutral' },
-  INCONCLUSIVE: { label: 'UNCLEAR', variant: 'inconclusive' },
-} as const
+const verdictTones = { PASS: 'success', FAIL: 'danger', BLOCKED: 'neutral', INCONCLUSIVE: 'inconclusive' } as const
 
 export function VerdictMark({ verdict }: { verdict: VerdictCode }) {
-  const { label, variant } = verdicts[verdict]
-  return <Badge variant={variant}>{label}</Badge>
+  return <Badge variant={verdictTones[verdict]}>{verdictLabels[verdict]}</Badge>
 }
