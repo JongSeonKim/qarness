@@ -15,7 +15,7 @@ import { environmentChanged, returnToTab, signal, streamPosition, streams } from
 import { holdResponse } from '@/test/hold-response'
 import { renderRoute as show } from '@/test/render-route'
 import { runAttempt, runDetail, runRound } from '@/test/runs'
-import { wait } from '@/test/wait'
+import { afterOneSecond, wait } from '@/test/wait'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const project: ProjectView = { id: '11111111-1111-4111-8111-111111111111', key: 'QA', name: '웹 검사', tcCount: 1 }
@@ -178,7 +178,8 @@ describe('읽는 조회', () => {
     server.jobs = [job(1)]
     changed('summary')
     await wait(1_000)
-    expect(await chip('실행 환경 · 슬롯 1/3 · 대기 1')).toBeVisible()
+    const waiting = await screen.findByRole('button', { name: '실행 환경 · 슬롯 1/3 · 대기 1' }, afterOneSecond)
+    expect(waiting).toBeVisible()
     expect(server.reads).toEqual(['summary'])
 
     await input.click(await chip(/^실행 환경 · 슬롯 /))
@@ -717,7 +718,7 @@ describe('긴 목록', () => {
     server.reads = []
     changed('summary')
     await wait(1_000)
-    await waitFor(() => expect(row('TC-6 · 작업 6')).toHaveFocus())
+    await waitFor(() => expect(row('TC-6 · 작업 6')).toHaveFocus(), afterOneSecond)
     expect(server.reads).toEqual(['jobs'])
     expect(rows()).toHaveLength(50)
     expect(list.getByRole('button', { name: '접기' })).toBeVisible()

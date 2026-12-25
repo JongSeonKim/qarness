@@ -20,7 +20,7 @@ import {
 import { signal, streams } from '@/test/event-source'
 import { holdResponse } from '@/test/hold-response'
 import { runAttempt } from '@/test/runs'
-import { wait } from '@/test/wait'
+import { afterOneSecond, wait } from '@/test/wait'
 import { waitForProjects } from '@/test/wait-for-projects'
 import { formatDate, formatShortDateTime } from '@/ui/date-time'
 
@@ -384,7 +384,7 @@ test('새 실행이 생겨 다시 읽어도 보던 행이 사라지거나 겹치
   state.seq = 1
   runChanged(1)
   await wait(1_000)
-  await waitFor(() => expect(roundNames()).toEqual(range(54, 4)))
+  await waitFor(() => expect(roundNames()).toEqual(range(54, 4)), afterOneSecond)
 
   await input.click(screen.getByRole('button', { name: '더 보기' }))
   await waitFor(() => expect(roundNames()).toEqual(range(54, 1)))
@@ -394,11 +394,11 @@ test('새 실행이 생겨 다시 읽어도 보던 행이 사라지거나 겹치
   state.reads = []
   runChanged(2)
   await wait(1_000)
-  await waitFor(() => expect(roundNames()).toEqual(range(56, 1)))
+  await waitFor(() => expect(roundNames()).toEqual(range(56, 1)), afterOneSecond)
   expect(state.reads).toEqual([null, '7'])
 })
 
-/** 다음 쪽을 붙든 채 「더 보기」를 누르고, 신호로 다시 읽을 간격을 넘긴 뒤 놓고, 한 번 더 읽을 간격을 흘린다. */
+/** 다음 쪽을 붙든 채 「더 보기」를 누르고, 신호로 다시 읽을 간격을 넘긴 뒤 놓고, 한 번 더 읽을 1초를 흘린다. 이어지는 확인에는 `afterOneSecond`를 쓴다. */
 async function changeWhileReadingOlder(
   state: ReturnType<typeof historyServer>,
   input: Awaited<ReturnType<typeof openHistory>>['input'],
@@ -428,13 +428,13 @@ test('더 보기를 읽는 동안 새 실행이 생겨도 사이의 행이 빠�
   state.seq = 1
   runChanged(1)
   await wait(1_000)
-  await waitFor(() => expect(roundNames()).toEqual(range(102, 52)))
+  await waitFor(() => expect(roundNames()).toEqual(range(102, 52)), afterOneSecond)
 
   await changeWhileReadingOlder(state, input, '3', () => {
     state.last = 104
   })
 
-  await waitFor(() => expect(roundNames()).toEqual(range(104, 2)))
+  await waitFor(() => expect(roundNames()).toEqual(range(104, 2)), afterOneSecond)
 })
 
 test('더 보기를 읽는 동안 끝난 실행은 옛 상태로 남지 않는다', async () => {
@@ -448,7 +448,7 @@ test('더 보기를 읽는 동안 끝난 실행은 옛 상태로 남지 않는�
   await changeWhileReadingOlder(state, input, '51', () => state.running.clear())
 
   const result = () => within(screen.getByRole('link', { name: '50회차' }).closest('tr')!).getAllByRole('cell')[3]
-  await waitFor(() => expect(result()).toHaveTextContent('PASS'))
+  await waitFor(() => expect(result()).toHaveTextContent('PASS'), afterOneSecond)
 })
 
 test('다음 쪽의 커서가 거절되면 첫 쪽부터 한 번 다시 읽고, 또 거절되면 실패로 보인다', async () => {
@@ -496,7 +496,7 @@ test('접근을 잃었다가 되찾으면 앞서 실패한 「더 보기」는 �
   state.seq = 1
   runChanged(1)
   await wait(1_000)
-  await screen.findByText('실행 이력을 불러오지 못했습니다.')
+  await screen.findByText('실행 이력을 불러오지 못했습니다.', undefined, afterOneSecond)
 
   state.revoked = false
   await input.click(screen.getByRole('button', { name: '다시 시도' }))
