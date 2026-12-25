@@ -288,12 +288,6 @@ function CatalogItems({
               </SelectField>
             </div>
           )}
-          <p
-            role="status"
-            className="text-muted-foreground ml-auto flex h-8 items-center text-xs leading-4 tabular-nums"
-          >
-            {conditionsActive ? `${filtered.length} / ${total}개` : `${total}개`}
-          </p>
         </div>
         {kind === 'tc' && filterNotice && (
           <p role="status" className="text-muted-foreground text-sm leading-5">
@@ -394,7 +388,19 @@ function CatalogItems({
       className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
     >
       <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1 id={catalogListTitleId}>{title}</h1>
+        <div className="flex items-baseline gap-2">
+          <h1 id={catalogListTitleId}>{title}</h1>
+          {hasItems && (
+            <>
+              <span aria-hidden="true" className="text-muted-foreground text-lg leading-7 tabular-nums">
+                {conditionsActive ? `${filtered.length} / ${total}` : total}
+              </span>
+              <p role="status" className="sr-only">
+                {`${kind === 'tc' ? 'TC' : 'Tool'} ${total}개${conditionsActive ? ` 중 ${filtered.length}개` : ''}`}
+              </p>
+            </>
+          )}
+        </div>
         {hasItems && createLink('ml-auto')}
       </div>
       <CatalogProjectNotices

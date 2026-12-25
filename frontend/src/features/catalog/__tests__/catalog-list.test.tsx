@@ -232,7 +232,7 @@ test('TC 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝트
   expect(time.tagName).toBe('TIME')
   expect(time).toHaveAttribute('dateTime', rowItem.updatedAt)
   expect(time).toHaveAttribute('title', `${updatedAt.getFullYear()}. 12. 14. 12:00:00`)
-  expect(screen.getByText('1개')).toBeVisible()
+  expect(screen.getByText('TC 1개')).toBeVisible()
 
   await input.click(link)
   expect(await screen.findByRole('heading', { name: rowItem.name, level: 1 })).toBeVisible()
@@ -263,7 +263,7 @@ test('Tool 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝�
   }
   expect(within(row!).getByText(rowTool.purpose)).toBeVisible()
   expect(within(row!).getByText('0')).toBeVisible()
-  expect(screen.getByText('1개')).toBeVisible()
+  expect(screen.getByText('Tool 1개')).toBeVisible()
 
   await input.click(link)
   expect(await screen.findByRole('heading', { name: rowTool.name, level: 1 })).toBeVisible()
@@ -314,7 +314,7 @@ test('참조 Tool이 없는 TC와 여러 도구를 쓴 TC, 다른 해 수정일�
   const shortBadge = within(linkedRow!).getByText(shortTool.name)
   expect(longBadge.compareDocumentPosition(shortBadge) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(within(linkedRow!).getByText('12. 14.')).toBeVisible()
-  expect(screen.getByText('2개')).toBeVisible()
+  expect(screen.getByText('TC 2개')).toBeVisible()
 
   const nav = screen.getByRole('navigation', { name: '사이드바' })
   await input.click(within(nav).getByRole('link', { name: 'Tool' }))

@@ -356,7 +356,7 @@ test('TC 목록에서 상세를 열고 참조 Tool을 거쳐 Tool 상세의 걸�
   await input.click(related.getByRole('link', { name: 'TC 목록에서 모두 보기' }))
 
   expect(await screen.findByRole('combobox', { name: '참조 Tool' })).toHaveTextContent(toolItem.name)
-  expect(screen.getByRole('status')).toHaveTextContent('5 / 5개')
+  expect(screen.getByRole('status')).toHaveTextContent('TC 5개 중 5개')
   await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
   expect(searchParams(router).get('project')).toBe(project.key)
   expect(searchParams(router).get('tool')).toBe(toolId)
