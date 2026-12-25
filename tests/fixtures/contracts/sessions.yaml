@@ -1,4 +1,4 @@
-# qarness-bmad 997d0a9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# qarness-bmad fb82dd6 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 me_access:
   - [full, 200, null]
   - [password_change, 403, PASSWORD_CHANGE_REQUIRED]
@@ -28,3 +28,18 @@ tab_reads:
   - [password_change, mismatch, true, 403, PASSWORD_CHANGE_REQUIRED]
   - [none, match, true, 401, SESSION_EXPIRED]
   - [none, missing, true, 401, SESSION_EXPIRED]
+# 콘솔 요청의 검사 순서. 한 요청이 여러 검사에 함께 걸릴 때의 답이다. [요청, 실패하는 검사, HTTP, 오류 코드]
+request_checks:
+  - [write, [origin, session, tab_user, permission, format, target], 403, ORIGIN_MISMATCH]
+  - [write, [session, format], 401, SESSION_EXPIRED]
+  - [write, [restricted, format], 403, PASSWORD_CHANGE_REQUIRED]
+  - [write, [tab_user, format], 403, FORBIDDEN]
+  - [write, [permission, format], 403, FORBIDDEN]
+  - [write, [permission, target], 403, FORBIDDEN]
+  - [write, [format, target], 422, INVALID_PAYLOAD]
+  - [write, [target], 404, NOT_FOUND]
+  - [read, [session, format], 401, SESSION_EXPIRED]
+  - [read, [tab_user, permission, format], 401, SESSION_EXPIRED]
+  - [read, [permission, format, target], 403, FORBIDDEN]
+  - [read, [format, target], 422, INVALID_PAYLOAD]
+  - [read, [target], 404, NOT_FOUND]

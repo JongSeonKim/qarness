@@ -1,12 +1,15 @@
 import re
 
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 import pytest
+import yaml
 
 from sqlalchemy import select
 
@@ -17,9 +20,11 @@ from backend.app.console.schema import catalog as payloads
 from backend.app.console.service import projects, test_cases, tools, user_access, user_management
 from backend.app.system.model import Audit
 from backend.app.user.model import Account, AccountPermission, AccountProject, AccountRole, WebSession
+from backend.app.user.security import session
 from backend.app.user.service import add_human, sessions
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.core import registrar
+from backend.database.db import open_request_session
 from tests.support.catalog_contract import CASES, schema_adapter
 from tests.support.console_accounts import (
     API,
@@ -30,12 +35,17 @@ from tests.support.console_accounts import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import AsyncGenerator
+
     import httpx
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 pytestmark = pytest.mark.integration
 
+_REQUEST_CHECKS = yaml.safe_load(
+    (Path(__file__).parents[2] / 'fixtures/contracts/sessions.yaml').read_text(encoding='utf-8')
+)['request_checks']
 _TARGET = {'name': 'shop', 'url': 'https://qa.example.org'}
 _TOOL = {'name': 'Inspect', 'purpose': 'Inspect layout', 'requiresBrowserSession': True, 'bodyMarkdown': 'Open it.'}
 _STEP = {'title': 'Open', 'bodyMarkdown': 'Open the page.'}
@@ -708,29 +718,33 @@ async def test_admin_catalog_list_rejects_missing_project(
     assert_contract_error(response, 404, 'NOT_FOUND')
 
 
+_QA = ('console.qa.read', 'console.qa.write')
+# Every console write with a path ID and the permissions its contract names. Personal writes need none.
 _UUID_WRITE_PATHS = [
-    (row[0], row[2]) for row in CASES['catalog_routes'] if row[0].startswith(('POST ', 'PUT ')) and '{' in row[0]
+    (row[0], row[2], (row[1],))
+    for row in CASES['catalog_routes']
+    if row[0].startswith(('POST ', 'PUT ')) and '{' in row[0]
 ] + [
-    ('POST C/users/{id}/temporary-password', None),
-    ('POST C/users/{id}/disable', None),
-    ('POST C/users/{id}/reactivate', None),
-    ('PATCH C/projects/{projectId}/inbox/{id}', 'InboxChange'),
-    ('POST C/proposals/{id}/decision', 'ProposalDecision'),
-    ('POST C/projects/{projectId}/rounds', 'RoundCreate'),
-    ('POST C/rounds/{id}/cases', 'AddCases'),
-    ('PUT C/rounds/{id}/assignees', 'ReplaceAssignees'),
-    ('POST C/rounds/{id}/runs', 'Batch'),
-    ('PUT C/rounds/{id}/my-profiles/{role}', 'ChooseProfile'),
-    ('POST C/runs/{runId}/cancel', 'CancelWaiting'),
-    ('POST C/runs/{runId}/stop', 'Reason'),
-    ('POST C/runs/{runId}/cleanup', 'Reason'),
-    ('PUT C/me/daemon/profiles/{id}', 'UpdateProfile'),
-    ('POST C/me/daemon/profiles/{id}/archive', 'ArchiveProfile'),
+    ('POST C/users/{id}/temporary-password', None, ('console.user.manage',)),
+    ('POST C/users/{id}/disable', None, ('console.user.manage',)),
+    ('POST C/users/{id}/reactivate', None, ('console.user.manage',)),
+    ('PATCH C/projects/{projectId}/inbox/{id}', 'InboxChange', ('console.qa.read',)),
+    ('POST C/proposals/{id}/decision', 'ProposalDecision', ('console.qa.write',)),
+    ('POST C/projects/{projectId}/rounds', 'RoundCreate', _QA),
+    ('POST C/rounds/{id}/cases', 'AddCases', _QA),
+    ('PUT C/rounds/{id}/assignees', 'ReplaceAssignees', _QA),
+    ('POST C/rounds/{id}/runs', 'Batch', _QA),
+    ('PUT C/rounds/{id}/my-profiles/{role}', 'ChooseProfile', _QA),
+    ('POST C/runs/{runId}/cancel', 'CancelWaiting', _QA),
+    ('POST C/runs/{runId}/stop', 'Reason', _QA),
+    ('POST C/runs/{runId}/cleanup', 'Reason', _QA),
+    ('PUT C/me/daemon/profiles/{id}', 'UpdateProfile', ()),
+    ('POST C/me/daemon/profiles/{id}/archive', 'ArchiveProfile', ()),
 ]
 _OPAQUE_WRITE_PATHS = [
-    ('POST C/daemon/pairings/{id}/approve', 'Approval'),
-    ('POST C/daemon/pairings/{id}/cancel', None),
-    ('PUT C/me/daemon/providers/{id}', 'ProviderChange'),
+    ('POST C/daemon/pairings/{id}/approve', 'Approval', ()),
+    ('POST C/daemon/pairings/{id}/cancel', None, ()),
+    ('PUT C/me/daemon/providers/{id}', 'ProviderChange', ()),
 ]
 _WRITE_PATHS = [*_UUID_WRITE_PATHS, *_OPAQUE_WRITE_PATHS]
 
@@ -747,60 +761,133 @@ def test_write_path_validation_vectors_cover_registered_routes() -> None:
     }
     vectors = {
         (method, re.sub(r'{[^}]+}', '{}', API + path))
-        for operation, _ in _WRITE_PATHS
+        for operation, *_ in _WRITE_PATHS
         for method, path in [operation.split(' C', 1)]
     }
     assert vectors == paths
 
 
-@pytest.mark.parametrize(('operation', 'input_schema'), _UUID_WRITE_PATHS)
-async def test_write_path_validation_before_session_authentication(
+@pytest.mark.parametrize(('operation', 'input_schema'), [row[:2] for row in _UUID_WRITE_PATHS])
+async def test_write_checks_the_session_before_the_path_format(
     setup: CatalogSetup, operation: str, input_schema: str | None
 ) -> None:
-    """An invalid value in any typed path slot must return 422 before the missing session returns 401."""
+    """An invalid value in any typed path slot returns 401 without a session and 422 with one."""
     method, url, body = setup.request(operation, input_schema)
     if input_schema is None:
         body = {'expectedVersion': 1}
-    headers = ORIGIN_HEADER | (
-        {'Idempotency-Key': 'validate-path'}
-        if input_schema
-        in (
-            'ProposalDecision',
-            'RoundCreate',
-            'AddCases',
-            'ReplaceAssignees',
-            'Batch',
-            'ChooseProfile',
-            'CancelWaiting',
-            'Reason',
-            'UpdateProfile',
-            'ArchiveProfile',
-        )
-        else {}
-    )
     parts = url.split('/')
     ids = {setup.project_id, setup.tool_id, setup.case_id, setup.category_id, str(setup.member_id), 'tc'}
     path_slots = [index for index, part in enumerate(parts) if part in ids]
     assert len(path_slots) == len(re.findall(r'{[^}]+}', operation))
+    signed_in = setup.admin | {'Idempotency-Key': 'validate-path'}
     async with client_for_console() as client:
-        assert_contract_error(await client.request(method, url, headers=headers, json=body), 401, 'SESSION_EXPIRED')
-        for index, part in enumerate(parts):
-            if part in ids:
-                malformed = '/'.join([*parts[:index], 'not-a-uuid', *parts[index + 1 :]])
-                result = await client.request(method, malformed, headers=headers, json=body)
-                assert_contract_error(result, 422, 'INVALID_PAYLOAD')
+        for index in path_slots:
+            malformed = '/'.join([*parts[:index], 'not-a-uuid', *parts[index + 1 :]])
+            refused = await client.request(method, malformed, headers=ORIGIN_HEADER, json=body)
+            assert_contract_error(refused, 401, 'SESSION_EXPIRED')
+            invalid = await client.request(method, malformed, headers=signed_in, json=body)
+            assert_contract_error(invalid, 422, 'INVALID_PAYLOAD')
 
 
-@pytest.mark.parametrize(('operation', 'input_schema'), _OPAQUE_WRITE_PATHS)
-async def test_opaque_write_path_defers_id_validation_until_authentication(
+@pytest.mark.parametrize(
+    ('operation', 'input_schema', 'permission'),
+    [(operation, schema, code) for operation, schema, codes in _WRITE_PATHS for code in codes],
+)
+async def test_write_declares_and_rechecks_its_permission(
+    setup: CatalogSetup,
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    operation: str,
+    input_schema: str | None,
+    permission: str,
+) -> None:
+    """Losing the permission stops a write both before its body is read and after the route has let it in."""
+
+    @asynccontextmanager
+    async def revoke_once_authorized(factory: async_sessionmaker[AsyncSession]) -> AsyncGenerator[AsyncSession]:
+        async with open_request_session(factory) as db:
+            yield db
+        async with isolated_db.begin() as db:
+            db.add(AccountPermission(account_id=administrator, code=permission, effect='deny'))
+
+    method, url, body = setup.request(operation, input_schema)
+    headers = setup.admin | {'Idempotency-Key': 'permission'}
+    async with client_for_console() as client:
+        with monkeypatch.context() as patch:
+            patch.setattr(session, 'open_request_session', revoke_once_authorized)
+            late = await client.request(method, url, headers=headers, json=body or {'expectedVersion': 1})
+        assert_contract_error(late, 403, 'FORBIDDEN')
+        async with isolated_db() as db:
+            assert await db.get(AccountPermission, (administrator, permission)), 'The route has to let the write in'
+        assert_contract_error(await client.request(method, url, headers=headers, json={}), 403, 'FORBIDDEN')
+
+
+# A write and a read of each way to authorize: in a session of its own or in the snapshot the route answers from.
+_CHECKED_ROUTES = {
+    'write': [
+        ('PUT C/projects/{projectId}/test-cases/{id}', 'CaseChange', 'console.qa.write'),
+        ('POST C/projects/{projectId}/rounds', 'RoundCreate', 'console.qa.write'),
+    ],
+    'read': [
+        ('GET C/projects/{projectId}/test-cases/{id}', None, 'console.qa.read'),
+        ('GET C/runs/{projectId}/evidence/{id}', None, 'console.qa.read'),
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ('operation', 'input_schema', 'permission', 'failing', 'status', 'code'),
+    [
+        pytest.param(*route, failing, status, code, id=f'{route[0]}-{"+".join(failing)}')
+        for kind, failing, status, code in _REQUEST_CHECKS
+        for route in _CHECKED_ROUTES[kind]
+    ],
+)
+async def test_request_checks_answer_with_the_first_failure(
+    setup: CatalogSetup,
+    isolated_db: async_sessionmaker[AsyncSession],
+    operation: str,
+    input_schema: str | None,
+    permission: str,
+    failing: list[str],
+    status: int,
+    code: str,
+) -> None:
+    """A request that fails several checks at once is answered by the first of them in the contract's order."""
+    async with isolated_db.begin() as db:
+        until = datetime.now(UTC) + timedelta(hours=1) if 'restricted' in failing else None
+        actor = await add_human(
+            db, email='checked@example.org', hashed_password='fixture', role='admin', temporary_until=until
+        )
+        if 'permission' in failing:
+            db.add(AccountPermission(account_id=actor, code=permission, effect='deny'))
+    headers = await issue_session_headers(isolated_db, actor) | {'Idempotency-Key': 'request-checks'}
+    if 'origin' in failing:
+        headers['Origin'] = 'https://other.example.org'
+    if 'session' in failing:
+        del headers['Cookie']
+    if 'tab_user' in failing:
+        headers['X-QA-User'] = str(setup.member_id)
+    method, url, body = setup.request(operation, input_schema)
+    if 'target' in failing:
+        url = url.replace(setup.project_id, str(uuid4()))
+    if 'format' in failing and method == 'GET':
+        url = f'{url.rpartition("/")[0]}/not-a-uuid'
+    elif 'format' in failing:
+        body = {}
+        headers['Idempotency-Key'] = ' '
+    async with client_for_console() as client:
+        response = await client.request(method, url, headers=headers, json=body)
+    assert_contract_error(response, status, code)
+
+
+@pytest.mark.parametrize(('operation', 'input_schema'), [row[:2] for row in _OPAQUE_WRITE_PATHS])
+async def test_write_to_an_opaque_path_requires_a_session(
     setup: CatalogSetup, operation: str, input_schema: str | None
 ) -> None:
-    """Pairing request IDs and provider names are opaque strings, so a missing session is reported first."""
+    """Pairing request IDs and provider names have no format to check; without a session they are still refused."""
     method, url, body = setup.request(operation, input_schema)
-    headers = ORIGIN_HEADER | ({'Idempotency-Key': 'validate-path'} if input_schema == 'ProviderChange' else {})
     async with client_for_console() as client:
-        assert_contract_error(
-            await client.request(method, url, headers=headers, json=body),
-            401,
-            'SESSION_EXPIRED',
-        )
+        refused = await client.request(method, url, headers=ORIGIN_HEADER, json=body)
+    assert_contract_error(refused, 401, 'SESSION_EXPIRED')
