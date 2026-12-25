@@ -61,7 +61,6 @@ function useDropListOnNewDevice(userId: string, generation: number | undefined) 
   useEffect(() => {
     if (generation === undefined) return
     if (seen.current !== undefined && seen.current !== generation) {
-      cancelWorkloadReads(client, userId)
       void client.resetQueries({ queryKey: workloadKey(userId, 'jobs'), exact: true })
     }
     seen.current = generation

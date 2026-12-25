@@ -1,12 +1,12 @@
 // 상단 칩 팝오버의 내 작업 목록이다. 모든 프로젝트의 진행 중인 작업과 대기 중인 작업을 보인다.
-import { CancelledError, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { ChevronRight } from 'lucide-react'
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import type { Attempt, WorkloadPhase } from '@/api/schema.gen'
-import { type ListedJob, readNextWorkloadPage, workloadKey, type WorkloadList, workloadListQuery } from '@/api/workload'
+import { type ListedJob, readNextWorkloadPage, workloadListQuery } from '@/api/workload'
 import { useProject } from '@/app/project-context'
 import { providerLabels } from '@/domain/environment'
 import { useEnvironment } from '@/domain/environment-context'
@@ -220,9 +220,6 @@ export function WorkloadJobs({ userId }: { userId: string }) {
   const { ready } = useSyncExternalStore(live.subscribe, live.state)
   const query = useQuery({ ...workloadListQuery(userId), enabled: ready })
   const [open, setOpen] = useState<Partial<Record<State, boolean>>>({})
-  const [loading, setLoading] = useState(false)
-  // 다음 페이지를 읽지 못한 때의 목록이다. 목록이 새로 바뀌면 실패 안내를 지운다.
-  const [failedOn, setFailedOn] = useState<WorkloadList>()
   const reading = useRef(false)
   const { areaRef, keepFocus, focusWhenShown } = useRowFocus()
   const list = query.data
@@ -234,21 +231,11 @@ export function WorkloadJobs({ userId }: { userId: string }) {
   async function readNext() {
     if (reading.current) return
     reading.current = true
-    setLoading(true)
-    setFailedOn(undefined)
-    try {
-      const first = await readNextWorkloadPage(client, userId)
-      if (first) {
-        setOpen((current) => ({ ...current, [first.state]: true }))
-        focusWhenShown(first.jobId)
-      }
-    } catch (error) {
-      // 신호나 닫기로 취소한 것은 실패가 아니다.
-      if (!(error instanceof CancelledError)) setFailedOn(client.getQueryData(workloadKey(userId, 'jobs')))
-    } finally {
-      reading.current = false
-      setLoading(false)
-    }
+    const first = await readNextWorkloadPage(client, userId)
+    reading.current = false
+    if (!first) return
+    setOpen((current) => ({ ...current, [first.state]: true }))
+    focusWhenShown(first.jobId)
   }
 
   function body() {
@@ -288,7 +275,13 @@ export function WorkloadJobs({ userId }: { userId: string }) {
             toggle={() => setOpen((current) => ({ ...current, [group.state]: !current[group.state] }))}
             stopped={stopped}
           />
-          {more && <NextPage failed={failedOn === list} loading={loading} read={() => void readNext()} />}
+          {more && (
+            <NextPage
+              failed={!!list.failed}
+              loading={list.pages > list.read && query.isFetching}
+              read={() => void readNext()}
+            />
+          )}
         </div>
       )
     })

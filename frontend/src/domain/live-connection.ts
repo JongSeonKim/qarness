@@ -5,6 +5,7 @@ import { onlineManager, type Query, type QueryClient } from '@tanstack/react-que
 import { isUnreachable } from '@/api/accounts'
 import { discardRounds } from '@/api/rounds'
 import { openStream, type ResetReason, type StreamChange } from '@/api/stream'
+import { cancelWorkloadReads } from '@/api/workload'
 
 import { createHighlightGate } from './highlight-gate'
 import { createWorkloadRefresh } from './workload-refresh'
@@ -406,7 +407,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
     if (document.visibilityState === 'hidden') {
       hidden = true
       clearTimeout(silence)
-      void client.cancelQueries({ queryKey: ['workload', user] })
+      cancelWorkloadReads(client, user)
     } else if (hidden) {
       hidden = false
       drop({ now: true })

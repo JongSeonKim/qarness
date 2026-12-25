@@ -104,6 +104,8 @@ beforeEach(() => {
 })
 afterEach(() => {
   cleanup()
+  // 시험이 중간에 실패해도 `fetch` 대역이 다음 시험에 남지 않게 한다.
+  vi.restoreAllMocks()
   vi.useRealTimers()
   onlineManager.setOnline(true)
   sessionStorage.clear()
@@ -465,7 +467,8 @@ describe('긴 목록', () => {
     await input.click(list.getByRole('button', { name: '다음 작업 보기' }))
     await waitFor(() => expect(row('TC-51 · 작업 51')).toHaveFocus())
     expect(rows()).toHaveLength(60)
-    expect(server.reads).toEqual(['summary', 'jobs', 'jobs@p50'])
+    // 다음 작업은 첫 쪽부터 그 쪽까지 읽는다.
+    expect(server.reads).toEqual(['summary', 'jobs', 'jobs', 'jobs@p50'])
     expect(list.queryByRole('button', { name: '다음 작업 보기' })).not.toBeInTheDocument()
 
     await input.click(list.getByRole('button', { name: '접기' }))
@@ -504,6 +507,13 @@ describe('긴 목록', () => {
     await wait(2_000)
     expect(failure()).not.toBeInTheDocument()
 
+    // 신호로 다시 읽다가 실패한 것은 다음 작업의 실패가 아니다.
+    msw.use(http.get(endpoint('/me/workload'), () => refusal('INVALID_PAYLOAD', 422)))
+    changed('detail')
+    await wait(2_000)
+    expect(failure()).not.toBeInTheDocument()
+    msw.resetHandlers()
+
     // 거절된 뒤 첫 페이지도 읽지 못하면 다음에 읽을 쪽은 그대로다.
     reject(() => new HttpResponse(null, { status: 500 }))
     await input.click(nextPage())
@@ -519,7 +529,7 @@ describe('긴 목록', () => {
     await input.click(list.getByRole('button', { name: '다시 시도' }))
     // 새 작업이 첫 페이지에 들어와도 초점은 다음 페이지의 첫 줄이다.
     await waitFor(() => expect(row('TC-50 · 작업 50')).toHaveFocus())
-    expect(server.reads).toEqual(['jobs', 'jobs@p50'])
+    expect(server.reads).toEqual(['jobs', 'jobs', 'jobs@p50'])
     expect(rows()).toHaveLength(100)
 
     // 불러온 페이지를 다시 읽다가 거절돼도 잘린 목록을 남기지 않는다.
@@ -553,14 +563,112 @@ describe('긴 목록', () => {
     server.jobs = [job(99), ...many(60)]
     changed('summary')
     await wait(2_000)
-    expect(server.reads).toEqual(['jobs@p50'])
+    expect(server.reads).toEqual(['jobs', 'jobs@p50'])
     held.release()
     await waitFor(() => expect(row('TC-51 · 작업 51')).toHaveFocus())
 
     await waitFor(() => expect(rows()).toHaveLength(61))
-    expect(server.reads).toEqual(['jobs@p50', 'jobs', 'jobs@p50'])
+    expect(server.reads).toEqual(['jobs', 'jobs@p50', 'jobs', 'jobs@p50'])
     expect(rows()[0]).toHaveAccessibleName('TC-99 · 작업 99')
     expect(row('TC-51 · 작업 51')).toHaveFocus()
+  })
+
+  /** 60건 가운데 첫 쪽을 펼쳐 둔다. */
+  async function openExpanded() {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    server.jobs = many(60)
+    const shown = await open()
+    await shown.input.click(await shown.list.findByRole('button', { name: '57건 더 보기' }))
+    return { ...shown, next: () => shown.input.click(shown.list.getByRole('button', { name: '다음 작업 보기' })) }
+  }
+  const setVisibility = (state: DocumentVisibilityState) => {
+    const spy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(state)
+    act(() => void document.dispatchEvent(new Event('visibilitychange')))
+    return spy
+  }
+
+  test('다음 페이지를 기다리는 중에 서버에 다시 연결하면 그 요청에 묶이지 않는다', async () => {
+    const { next } = await openExpanded()
+    const held = holdResponse()
+    let first = true
+    holdWorkload(held, (search) => {
+      if (!first || !search.has('pageAfter')) return false
+      first = false
+      return true
+    })
+    await next()
+
+    act(() => streams.current()?.fail())
+    await waitFor(() => expect(rows()).toHaveLength(0))
+    await wait(3_000)
+    expect(rows()).toHaveLength(60)
+    held.release()
+  })
+
+  test('목록을 읽는 중에 누르고 탭을 숨기면 새로 읽지 않고, 돌아오면 누른 쪽까지 읽는다', async () => {
+    const { next } = await openExpanded()
+    const held = holdResponse()
+    holdWorkload(held, () => true)
+    changed('detail')
+    await wait(1_500)
+    await next()
+
+    server.reads = []
+    const visibility = setVisibility('hidden')
+    held.release()
+    await wait(2_000)
+    expect(server.reads).toEqual([])
+
+    visibility.mockRestore()
+    setVisibility('visible').mockRestore()
+    await waitFor(() => expect(rows()).toHaveLength(60))
+  })
+
+  test('세 쪽을 불러온 뒤 신호를 모으는 사이에 눌러도 다음 쪽까지 읽는다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    server.jobs = many(160)
+    const { list, input } = await open()
+    await input.click(await list.findByRole('button', { name: '157건 더 보기' }))
+    const next = () => input.click(list.getByRole('button', { name: '다음 작업 보기' }))
+    await next()
+    await waitFor(() => expect(rows()).toHaveLength(100))
+    await next()
+    await waitFor(() => expect(rows()).toHaveLength(150))
+
+    server.reads = []
+    changed('summary')
+    await next()
+    await waitFor(() => expect(row('TC-151 · 작업 151')).toHaveFocus())
+    await wait(2_000)
+    expect(server.reads).toEqual(['jobs', 'jobs@p50', 'jobs@p100', 'jobs@p150'])
+    expect(rows()).toHaveLength(160)
+  })
+
+  test('답을 받은 뒤에 취소한 읽기는 합계를 덮어쓰지 않는다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    server.jobs = [job(1)]
+    const { list, client } = await open()
+    await list.findByRole('link', { name: 'TC-1 · 작업 1' })
+    const send = globalThis.fetch
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const response = await send(input, init)
+      const read = response.json.bind(response)
+      // 본문을 다 읽은 순간에 닫기·숨김처럼 취소한다.
+      response.json = async () => {
+        const body: unknown = await read()
+        void client.cancelQueries({ queryKey: ['workload', user.id] })
+        return body
+      }
+      return response
+    })
+
+    server.jobs = [job(1), job(2)]
+    server.reads = []
+    changed('detail')
+    await wait(2_000)
+    expect(server.reads).toEqual(['jobs'])
+    expect(client.getQueryData<Workload>(['workload', user.id, 'summary'])?.waiting).toBe(1)
+    expect(rows()).toHaveLength(1)
   })
 
   test('받은 줄이 다 보이는 묶음은 펼치기 없이 다음 페이지를 읽는다', async () => {
