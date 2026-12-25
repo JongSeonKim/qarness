@@ -1,6 +1,7 @@
 // S6의 회차 머리, 요약, 선택 도구줄, 접수 안내, 격자·표와 실행 상세(S7)를 둔다.
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { cn } from 'cn'
 import { InboxIcon, X } from 'lucide-react'
 import {
   type ReactNode,
@@ -610,11 +611,14 @@ function Toolbar({
           기준 폭은 상자의 최소 폭에 더해 보이는 목록 제목까지 한 줄에 들어가는 값이다. */}
       <div
         className={
-          pending
-            ? 'col-[1/-1] row-[2] flex min-w-0 flex-wrap items-center gap-2 @min-[45rem]:col-[4] @min-[45rem]:row-[1] @min-[45rem]:mr-2 @min-[45rem]:min-w-72'
-            : reason
-              ? 'col-[1/-1] row-[2] flex min-w-0 flex-wrap items-center gap-2 @min-[38rem]:col-[4] @min-[38rem]:row-[1] @min-[38rem]:mr-2 @min-[38rem]:min-w-44'
-              : 'sr-only'
+          pending || reason
+            ? cn(
+                'col-[1/-1] row-[2] flex min-w-0 flex-wrap items-center gap-2',
+                pending
+                  ? '@min-[45rem]:col-[4] @min-[45rem]:row-[1] @min-[45rem]:mr-2 @min-[45rem]:min-w-72'
+                  : '@min-[38rem]:col-[4] @min-[38rem]:row-[1] @min-[38rem]:mr-2 @min-[38rem]:min-w-44',
+              )
+            : 'sr-only'
         }
       >
         {reason && (
