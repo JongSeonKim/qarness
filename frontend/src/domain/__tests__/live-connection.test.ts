@@ -210,6 +210,29 @@ test('숨었던 탭으로 돌아오면 닫고 새로 열어 다시 읽는다', a
   visibility.mockRestore()
 })
 
+test('탭을 숨기기 전에 예약한 다시 읽기는 숨은 탭에서 나가지 않고, 돌아오면 읽는다', async () => {
+  const { client, detail } = await connect()
+  const history = screenQuery(client, ['rounds', user, 'qa', 'case-history', 'tc-1'], {}, 1_000)
+  await pass()
+  history.reads = 0
+  const visibility = vi.spyOn(document, 'visibilityState', 'get')
+
+  // 간격을 기다리는 읽기와 아직 모으는 중인 신호를 둔 채 숨긴다.
+  send('run.changed', 'run-9')
+  await pass(100)
+  send('run.changed', 'run-1')
+  visibility.mockReturnValue('hidden')
+  document.dispatchEvent(new Event('visibilitychange'))
+  await pass(5_000)
+  expect([detail.reads, history.reads]).toEqual([0, 0])
+
+  visibility.mockReturnValue('visible')
+  document.dispatchEvent(new Event('visibilitychange'))
+  await pass(10)
+  expect([detail.reads, history.reads]).toEqual([1, 1])
+  visibility.mockRestore()
+})
+
 test('프로젝트를 바꾸면 앞 연결을 닫아 앞 신호를 버리고, 새 화면의 위치에서 연다', async () => {
   const { live, detail, leave } = await connect()
   const before = streams.current()!

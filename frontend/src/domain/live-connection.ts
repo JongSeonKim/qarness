@@ -369,6 +369,8 @@ export function createLiveConnection(client: QueryClient, user: string) {
   }
 
   async function readHeld(query: Query, entry: { need: Need; timer?: ReturnType<typeof setTimeout> }) {
+    // 숨은 탭은 읽지 않는다. 돌아오면 연결을 다시 열며 모두 읽는다.
+    if (hidden) return void held.delete(query.queryHash)
     const current = generation
     const joined = query.state.fetchStatus !== 'idle'
     if (!joined) {
@@ -470,6 +472,8 @@ export function createLiveConnection(client: QueryClient, user: string) {
     if (document.visibilityState === 'hidden') {
       hidden = true
       clearTimeout(silence)
+      // 모으던 신호도 숨은 탭에서 읽지 않는다.
+      pending = []
       cancelWorkloadReads(client, user)
     } else if (hidden) {
       hidden = false
