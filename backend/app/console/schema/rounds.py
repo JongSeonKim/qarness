@@ -241,6 +241,10 @@ class RoundView(WireOutput):
 class ExecutionView(WireOutput):
     can_write_rounds: bool
     screen: Literal['S4', 'S6', 'S7']
+    # Where the change stream continues from the snapshot this was read in.
+    cursor: str = Field(pattern=r'^[A-Za-z0-9_-]{1,1024}$')
+    project_seq: int = Field(ge=0)
+    self_seq: int = Field(ge=0)
     rounds: list[RoundView]
     detail: RunDetail | SkipJsonSchema[None] = None
 

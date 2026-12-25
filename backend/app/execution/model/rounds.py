@@ -41,6 +41,8 @@ class RoundCase(Base):
         UniqueConstraint('round_id', 'tc_id'),
         ForeignKeyConstraint(['project_id', 'round_id'], ['qa_round.project_id', 'qa_round.id']),
         ForeignKeyConstraint(['project_id', 'tc_id'], ['tc.project_id', 'tc.id']),
+        # Reads every attempt of one case across rounds.
+        Index('ix_round_case_project_tc', 'project_id', 'tc_id'),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True)
     project_id: Mapped[UUID]

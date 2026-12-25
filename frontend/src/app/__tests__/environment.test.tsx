@@ -52,7 +52,14 @@ const server = setupServer(
   }),
   http.get(endpoint('/projects'), () => HttpResponse.json([project])),
   http.get(endpoint('/projects/:projectId/execution-view'), () =>
-    HttpResponse.json<ExecutionView>({ screen: 'S4', rounds: [], canWriteRounds: true }),
+    HttpResponse.json<ExecutionView>({
+      cursor: 'cursor',
+      projectSeq: 0,
+      selfSeq: 0,
+      screen: 'S4',
+      rounds: [],
+      canWriteRounds: true,
+    }),
   ),
 )
 
@@ -484,7 +491,14 @@ test('회차를 볼 수만 있는 프로젝트에서는 첫 회차를 열지 않
   view = { ...connected, setupCompletedAt: '2026-12-24T04:00:00Z' }
   server.use(
     http.get(endpoint('/projects/:projectId/execution-view'), () =>
-      HttpResponse.json<ExecutionView>({ screen: 'S4', rounds: [], canWriteRounds: false }),
+      HttpResponse.json<ExecutionView>({
+        cursor: 'cursor',
+        projectSeq: 0,
+        selfSeq: 0,
+        screen: 'S4',
+        rounds: [],
+        canWriteRounds: false,
+      }),
     ),
   )
   show('/')

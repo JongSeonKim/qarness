@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 from backend.app.catalog.service import categories, projects, test_cases
 from backend.app.console.crud import changes as changes_crud
 from backend.app.console.domain import environment as judgement
+from backend.app.console.domain import stream as stream_rules
 from backend.app.console.schema.catalog import CategoryRef
 from backend.app.console.schema.rounds import (
     AddCases,
@@ -125,7 +126,18 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
         ]
         items[0].my_profiles = _my_profiles(await rounds.profile_choices(db, query.round_id, actor.account.id))
         items[0].account_targets = rows[0].account_targets
-    shown = ExecutionView(can_write_rounds=writable, screen=query.screen, rounds=items)
+    heads = await changes_crud.read_heads(db, [('project', project_id), ('self', actor.account.id)])
+    position = stream_rules.Cursor(
+        actor.account.id, project_id, heads['project', project_id], heads['self', actor.account.id]
+    )
+    shown = ExecutionView(
+        can_write_rounds=writable,
+        screen=query.screen,
+        cursor=stream_rules.encode(position),
+        project_seq=position.project_seq,
+        self_seq=position.self_seq,
+        rounds=items,
+    )
     if detail is not None:
         shown.detail = detail
     return shown

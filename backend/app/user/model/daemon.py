@@ -26,6 +26,15 @@ class DaemonOwner(Base):
         CheckConstraint('last_epoch >= 0', name='ck_daemon_owner_last_epoch'),
         CheckConstraint('view_version >= 1', name='ck_daemon_owner_view_version'),
         CheckConstraint('octet_length(view_digest) = 32', name='ck_daemon_owner_view_digest_length'),
+        CheckConstraint(
+            "announced_connection IN ('none', 'connected', 'unconfirmed', 'offline', 'update_required', "
+            "'reconnect_required', 'disconnected')",
+            name='ck_daemon_owner_announced_connection',
+        ),
+        CheckConstraint(
+            "announced_connection <> 'none' OR announced_session_id IS NULL",
+            name='ck_daemon_owner_announced_session',
+        ),
     )
 
     owner_id: Mapped[UUID] = mapped_column(ForeignKey('account.id', ondelete='CASCADE'), primary_key=True)
@@ -34,6 +43,11 @@ class DaemonOwner(Base):
     setup_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # What the owner could see when the last change was recorded, so that a change is recorded once.
     view_digest: Mapped[bytes | None] = mapped_column(LargeBinary(32))
+    # The earliest time the view can change without a new report.
+    view_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The connection and session last signalled to the owner's runs.
+    announced_connection: Mapped[str] = mapped_column(Text, server_default='none')
+    announced_session_id: Mapped[str | None] = mapped_column(Text)
 
 
 class DaemonPairing(Base):

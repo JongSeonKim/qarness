@@ -1,9 +1,11 @@
 from datetime import UTC, datetime
 from hashlib import sha256
+from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import pytest
+import yaml
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
@@ -29,6 +31,10 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
+ENVIRONMENT = yaml.safe_load(
+    (Path(__file__).resolve().parents[2] / 'fixtures/contracts/environment-contract.yaml').read_text(encoding='utf-8')
+)
+
 
 async def _owner(db: AsyncSession) -> tuple[UUID, DaemonOwner]:
     owner_id = await add_human(db, email=f'{uuid4()}@example.org', hashed_password='fixture', role='user')
@@ -45,6 +51,8 @@ async def test_account_creation_inserts_the_daemon_owner_row(
     async with isolated_db() as db:
         row = await db.get_one(DaemonOwner, owner_id)
         assert (row.last_epoch, row.view_version, row.setup_completed_at) == (0, 1, None)
+        # The values of an account that never connected, so that its first connection counts as a change.
+        assert (row.announced_connection, row.announced_session_id, row.view_due_at) == ('none', None, None)
 
 
 async def test_daemon_owner_epoch_cannot_be_negative(isolated_db: async_sessionmaker[AsyncSession]) -> None:
@@ -54,6 +62,27 @@ async def test_daemon_owner_epoch_cannot_be_negative(isolated_db: async_sessionm
     with pytest.raises(IntegrityError):
         async with isolated_db.begin() as db:
             (await db.get_one(DaemonOwner, owner_id)).last_epoch = -1
+
+
+async def test_the_announced_connection_is_one_the_view_shows(
+    isolated_db: async_sessionmaker[AsyncSession],
+) -> None:
+    """Accept each connection of the console view, and no session while there is no connection."""
+    async with isolated_db.begin() as db:
+        owner_id, _ = await _owner(db)
+
+    async def announce(connection: str, session: str | None) -> None:
+        async with isolated_db.begin() as db:
+            row = await db.get_one(DaemonOwner, owner_id)
+            row.announced_session_id = session
+            row.announced_connection = connection
+
+    for connection in ENVIRONMENT['$defs']['ConsoleView']['properties']['connection']['enum']:
+        await announce(connection, None if connection == 'none' else 'session')
+    with pytest.raises(IntegrityError, match='ck_daemon_owner_announced_connection'):
+        await announce('pairing_pending', None)
+    with pytest.raises(IntegrityError, match='ck_daemon_owner_announced_session'):
+        await announce('none', 'session')
 
 
 async def test_pairing_state_and_failure_reason_constraints(

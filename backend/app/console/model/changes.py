@@ -25,6 +25,8 @@ class Change(Base):
             name='ck_change_generation_kind',
         ),
         CheckConstraint('generation >= 1', name='ck_change_generation'),
+        CheckConstraint("(type = 'workload.changed') = (impact IS NOT NULL)", name='ck_change_impact_kind'),
+        CheckConstraint("impact IN ('summary', 'detail')", name='ck_change_impact'),
     )
     scope: Mapped[str] = mapped_column(Text, primary_key=True)
     id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -33,4 +35,5 @@ class Change(Base):
     entity_id: Mapped[UUID]
     version: Mapped[int] = mapped_column(BigInteger)
     generation: Mapped[int | None] = mapped_column(Integer)
+    impact: Mapped[str | None] = mapped_column(Text)
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

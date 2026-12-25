@@ -1,0 +1,77 @@
+# qarness-bmad 405acfa Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution
+# contract.yaml의 스트림 자료형과 contract-tests.yaml의 시작 위치·재개 판정 표다.
+$defs:
+  Id: {type: string, format: uuid}
+  Time: {type: string, format: date-time}
+  Positive: {type: integer, minimum: 1}
+  Cursor: {type: string, pattern: '^[A-Za-z0-9_-]{1,1024}$'}
+  StreamQuery:
+    type: object
+    additionalProperties: false
+    properties:
+      projectId: {$ref: '#/$defs/Id'}
+      after: {$ref: '#/$defs/Cursor'}
+  Change:
+    type: object
+    required: [scope, seq, type, entityId, version, recordedAt]
+    additionalProperties: false
+    properties:
+      scope: {enum: [project, self]}
+      seq: {$ref: '#/$defs/Positive'}
+      type: {type: string}
+      entityId: {$ref: '#/$defs/Id'}
+      version: {$ref: '#/$defs/Positive'}
+      recordedAt: {$ref: '#/$defs/Time'}
+      projectId: {$ref: '#/$defs/Id'}
+      generation: {$ref: '#/$defs/Positive'}
+      impact: {enum: [summary, detail]}
+    dependentSchemas:
+      impact: {properties: {type: {const: workload.changed}}}
+    if: {properties: {scope: {const: project}}}
+    then:
+      required: [projectId]
+      properties: {type: {enum: [round.changed, run.changed, review.changed, proposal.changed]}}
+      not: {required: [generation]}
+    else:
+      not: {required: [projectId]}
+      if: {properties: {type: {enum: [inbox.changed, workload.changed]}}}
+      then:
+        not: {required: [generation]}
+        if: {properties: {type: {const: workload.changed}}}
+        then: {required: [impact]}
+      else:
+        required: [generation]
+        properties: {type: {enum: [daemon.readiness_changed, daemon.profiles_changed]}}
+  Ping:
+    type: object
+    additionalProperties: false
+    required: [serverTime]
+    properties: {serverTime: {$ref: '#/$defs/Time'}}
+  Reset:
+    type: object
+    additionalProperties: false
+    required: [reason]
+    properties: {reason: {enum: [gap, expired, scope_changed, invalid_cursor]}}
+# [Last-Event-ID, after, 시작 위치]
+stream_start:
+  - [null, null, head]
+  - [null, p5, p5]
+  - [p7, p5, p7]
+  - [p7, null, p7]
+  - ['', p5, p5]
+  - ['', null, head]
+  - [broken, p5, invalid_cursor]
+# [커서의 사용자와 프로젝트가 맞음, 커서 순번, 남아 있는 가장 오래된 순번, 현재 순번, 처리]. 한 범위의 판정이다.
+stream_resume:
+  - [true, 7, 1, 7, continue]
+  - [true, 7, null, 7, continue]  # 오래 조용해 기록이 모두 지워졌어도 놓친 것은 없다.
+  - [true, 0, null, 0, continue]
+  - [true, 5, 1, 7, replay]
+  - [true, 5, 6, 7, replay]
+  - [true, 5, 7, 8, expired]
+  - [true, 5, null, 7, expired]
+  - [true, 9, 1, 7, gap]
+  - [true, 9, null, 0, gap]
+  - [true, 10, 1, 266, replay]
+  - [true, 10, 1, 267, gap]
+  - [false, 7, 1, 7, invalid_cursor]

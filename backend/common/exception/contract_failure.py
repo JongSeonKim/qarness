@@ -51,6 +51,7 @@ _STATUS: dict[str, int] = {
     'INTERNAL': 500,
     'UNAVAILABLE': 503,
     'STORAGE_UNAVAILABLE': 503,
+    'RETRY_LATER': 503,
 }
 
 

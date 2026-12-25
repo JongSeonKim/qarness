@@ -85,6 +85,11 @@ async def begin_read_snapshot(session: AsyncSession) -> None:
     await session.execute(text('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY'))
 
 
+async def begin_autocommit(session: AsyncSession) -> None:
+    """Run each statement of this session on its own, with no transaction around it."""
+    await session.connection(execution_options={'isolation_level': 'AUTOCOMMIT'})
+
+
 @asynccontextmanager
 async def open_request_session(sessions: async_sessionmaker[AsyncSession]) -> AsyncGenerator[AsyncSession]:
     try:

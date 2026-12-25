@@ -60,6 +60,9 @@ function serve(state: { row?: RoundView; view?: EnvironmentView; canWrite?: bool
     http.get('*/api/v1/console/me/daemon', () => HttpResponse.json(current.view)),
     http.get(path + '/execution-view', ({ request }) =>
       HttpResponse.json<ExecutionView>({
+        cursor: 'cursor',
+        projectSeq: 0,
+        selfSeq: 0,
         canWriteRounds: current.canWrite,
         screen: new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4',
         rounds: [current.row],
