@@ -215,12 +215,19 @@ async def build_world(
 
 
 async def another_round(
-    person: Person, world: World, *, project_id: UUID | None = None, cases: list[UUID] | None = None
+    person: Person,
+    world: World,
+    *,
+    project_id: UUID | None = None,
+    cases: list[UUID] | None = None,
+    name: str | None = None,
 ) -> World:
-    """One more round with the same profiles, by default of the same project and TCs."""
-    project_id, cases = project_id or world.project_id, cases or world.cases
+    """One more round with the same profiles, by default unnamed and of the same project and TCs."""
+    project_id, cases = project_id or world.project_id, world.cases if cases is None else cases
     body: dict[str, Any] = {'sutVersion': 'v1', 'sutUrls': SUT, 'tcIds': [str(case) for case in cases]}
     body['profiles'] = {role: str(world.profiles[letter]) for role, letter in world.chosen.items()}
+    if name is not None:
+        body['name'] = name
     created = await person.client.post(
         f'{API}/projects/{project_id}/rounds', headers=person.headers | {'Idempotency-Key': str(uuid4())}, json=body
     )
@@ -257,28 +264,6 @@ async def place_attempt(
         async with isolated_db.begin() as db:
             await db.execute(update(run_model.Run).where(run_model.Run.id == run_id).values(verdict=verdict))
     return run_id
-
-
-async def next_round(person: Person, world: World, name: str, cases: list[UUID]) -> World:
-    """One more round of the same project, holding these cases."""
-    body = {'name': name, 'sutVersion': 'v1', 'sutUrls': SUT, 'tcIds': [str(case) for case in cases]}
-    body['profiles'] = {role: str(world.profiles[letter]) for role, letter in world.chosen.items()}
-    created = await person.client.post(
-        f'{API}/projects/{world.project_id}/rounds',
-        headers=person.headers | {'Idempotency-Key': str(uuid4())},
-        json=body,
-    )
-    assert created.status_code == 201, created.text
-    return World(
-        person,
-        world.project_id,
-        created.json()['roundId'],
-        cases,
-        world.profiles,
-        world.tool_id,
-        world.chosen,
-        world.revisions,
-    )
 
 
 async def send_control(
