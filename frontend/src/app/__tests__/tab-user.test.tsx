@@ -19,7 +19,7 @@ import {
 } from '@/api/accounts'
 import type { ContractError, CurrentUser, KeyStatus, LoginResult } from '@/api/schema.gen'
 import { refusal } from '@/test/contract-error'
-import { connectedEnvironment, environmentHandler } from '@/test/environment'
+import { connectedEnvironment, environmentHandler, workloadHandler } from '@/test/environment'
 import { helpHtml } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
 import { renderRoute } from '@/test/render-route'
@@ -51,7 +51,7 @@ const users: Record<AccountKey, CurrentUser> = {
     adminCounts: null,
   },
 }
-const server = setupServer(environmentHandler)
+const server = setupServer(workloadHandler, environmentHandler)
 
 let meState: AccountKey | 'none' | 'restricted' = 'none'
 let loginKey: AccountKey = 'A'

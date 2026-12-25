@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import type { ContractError, CurrentUser, EnvironmentView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
-import { connectedEnvironment, environmentHandler } from '@/test/environment'
+import { connectedEnvironment, environmentHandler, workloadHandler } from '@/test/environment'
 import { helpHtml, helpHtmlWithInstallLink } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
 import { setViewportWidth } from '@/test/setup'
@@ -32,6 +32,7 @@ const admin: CurrentUser = {
 }
 
 const server = setupServer(
+  workloadHandler,
   environmentHandler,
   http.get(endpoint('/me'), () => HttpResponse.json(admin)),
   http.get(endpoint('/projects'), () => HttpResponse.json([])),

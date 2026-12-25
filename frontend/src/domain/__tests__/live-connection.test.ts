@@ -29,7 +29,7 @@ interface Value {
 }
 
 /** 화면이 띄운 조회 하나다. 서버가 지금 답하는 값과 읽은 횟수를 가진다. */
-function screenQuery(client: QueryClient, queryKey: QueryKey, initial: Value = {}) {
+function screenQuery(client: QueryClient, queryKey: QueryKey, initial: Value = {}, liveEvery?: number) {
   const server = {
     value: initial,
     reads: 0,
@@ -44,7 +44,8 @@ function screenQuery(client: QueryClient, queryKey: QueryKey, initial: Value = {
     if (server.failing) throw new TypeError('unreachable')
     return value
   }
-  const observer = new QueryObserver(client, { queryKey, queryFn: read, retry: false })
+  const meta = liveEvery ? { liveEvery } : undefined
+  const observer = new QueryObserver(client, { queryKey, queryFn: read, retry: false, meta })
   observer.subscribe(() => undefined)
   return Object.assign(server, { data: () => client.getQueryData<Value>(queryKey) })
 }
@@ -209,6 +210,30 @@ test('숨었던 탭으로 돌아오면 닫고 새로 열어 다시 읽는다', a
   visibility.mockRestore()
 })
 
+test('첫 조회 중에 신호를 받고 숨었다 돌아오면, 늦게 온 앞선 답 뒤에 다시 읽는다', async () => {
+  const { client } = await connect()
+  const queryKey = ['rounds', user, 'qa', 'run', round, 'run-1']
+  const run = screenQuery(client, queryKey, { projectSeq: 0 })
+  await pass()
+  const release = holdReads(run)
+  void client.resetQueries({ queryKey })
+  await pass()
+  const visibility = vi.spyOn(document, 'visibilityState', 'get')
+
+  run.value = { projectSeq: 1 }
+  send('run.changed', 'run-1', 1)
+  visibility.mockReturnValue('hidden')
+  document.dispatchEvent(new Event('visibilitychange'))
+  await pass(100)
+  visibility.mockReturnValue('visible')
+  document.dispatchEvent(new Event('visibilitychange'))
+  await pass(10)
+  release()
+  await pass(100)
+  expect(run.data()?.projectSeq).toBe(1)
+  visibility.mockRestore()
+})
+
 test('프로젝트를 바꾸면 앞 연결을 닫아 앞 신호를 버리고, 새 화면의 위치에서 연다', async () => {
   const { live, detail, leave } = await connect()
   const before = streams.current()!
@@ -361,4 +386,67 @@ test('새로 연 연결도 위치를 거절하면 간격을 두고 다시 연다
     await pass(200)
     expect(streams.current()).toBeDefined()
   }
+})
+
+test('간격을 둔 조회는 신호를 모아 간격마다 한 번 읽고, 다른 조회의 적용을 막지 않는다', async () => {
+  const { client, detail } = await connect()
+  const runs = screenQuery(client, ['rounds', user, 'qa', 'case-runs'], { projectSeq: 0 }, 5_000)
+  await pass()
+  runs.reads = 0
+
+  // 방금 읽었으므로 간격이 지나야 읽는다. 그동안 온 신호는 한 번에 담긴다.
+  runs.value = { projectSeq: 2 }
+  send('run.changed', 'run-1', 1)
+  await pass(1_000)
+  send('run.changed', 'run-1', 2)
+  await pass(100)
+  expect(detail.reads).toBe(2)
+  expect(runs.reads).toBe(0)
+
+  await pass(4_000)
+  expect(runs.reads).toBe(1)
+
+  // 읽은 값이 아직 신호보다 앞서도 새 신호가 없으면 다시 읽지 않는다.
+  send('run.changed', 'run-1', 3)
+  await pass(30_000)
+  expect(runs.reads).toBe(2)
+
+  // 간격이 지난 뒤의 신호는 바로 읽는다.
+  runs.value = { projectSeq: 4 }
+  send('run.changed', 'run-1', 4)
+  await pass(100)
+  expect(runs.reads).toBe(3)
+})
+
+test('간격을 둔 조회를 읽는 동안 온 신호는 간격 뒤에 한 번 더 읽는다', async () => {
+  const { client } = await connect()
+  const history = screenQuery(client, ['rounds', user, 'qa', 'case-history', 'tc'], { projectSeq: 0 }, 1_000)
+  await pass(1_000)
+  history.reads = 0
+
+  const release = holdReads(history)
+  history.value = { projectSeq: 1 }
+  send('run.changed', 'run-1', 1)
+  await pass(100)
+  history.value = { projectSeq: 2 }
+  send('run.changed', 'run-1', 2)
+  await pass(100)
+  release()
+  await pass(100)
+  expect(history.reads).toBe(1)
+
+  await pass(1_000)
+  expect(history.reads).toBe(2)
+})
+
+test('회차 신호와 검토 신호에는 최근 실행과 실행 이력을 읽지 않는다', async () => {
+  const { client } = await connect()
+  const runs = screenQuery(client, ['rounds', user, 'qa', 'case-runs'], { projectSeq: 0 }, 5_000)
+  await pass(5_000)
+  runs.reads = 0
+
+  send('round.changed', round, 1)
+  send('review.changed', 'run-1', 2)
+  await pass(10_000)
+  expect(runs.reads).toBe(0)
 })

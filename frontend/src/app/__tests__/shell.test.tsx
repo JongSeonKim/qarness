@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vi
 
 import type { ContractError, CurrentUser } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
-import { environmentHandler } from '@/test/environment'
+import { environmentHandler, workloadHandler } from '@/test/environment'
 import { helpHtml } from '@/test/help-html'
 import { setViewportWidth } from '@/test/setup'
 
@@ -37,6 +37,7 @@ const member: CurrentUser = {
   adminCounts: null,
 }
 const server = setupServer(
+  workloadHandler,
   http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
 
   http.get(endpoint('/me'), () => HttpResponse.json(admin)),

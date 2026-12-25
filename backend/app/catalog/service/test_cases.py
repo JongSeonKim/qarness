@@ -209,6 +209,8 @@ async def validate_case_tools(db: AsyncSession, project_id: UUID, tool_ids: tupl
 
 async def case_names(db: AsyncSession, ids: set[UUID]) -> dict[UUID, tuple[str, str]]:
     """Each TC's key and current name, of any project; the caller has checked who may read them."""
+    if not ids:
+        return {}
     return await test_cases_crud.case_names(db, ids)
 
 

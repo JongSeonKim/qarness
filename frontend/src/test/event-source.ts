@@ -81,7 +81,10 @@ export class FakeEventSource {
 let sequence = 0
 
 /** 열린 연결로 변경 신호 하나를 보낸다. `projectId`가 없으면 개인 신호다. */
-export function signal(change: { type: string; entityId: string; projectId?: string; impact?: string }, seq?: number) {
+export function signal(
+  change: { type: string; entityId: string; projectId?: string; impact?: string; version?: number },
+  seq?: number,
+) {
   sequence = seq ?? sequence + 1
   const source = streams.current()
   if (!source) throw new Error('열린 신호 연결이 없습니다.')

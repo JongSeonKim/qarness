@@ -117,6 +117,13 @@ def app(worker_console_app: WorkerConsoleApp) -> Generator[FastAPI]:
         yield borrowed
 
 
+@pytest.fixture(autouse=True)
+def page_signing(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give the borrowed app, assembled without one, the key that signs page keys."""
+    signing = replace(app.state.audit_cursor_settings, cursor_key=b'synthetic-page-key')
+    monkeypatch.setattr(app.state, 'audit_cursor_settings', signing)
+
+
 @pytest.fixture
 async def project(isolated_db: Factory, administrator: UUID) -> UUID:
     """A project whose target needs no test account."""
@@ -207,6 +214,20 @@ async def build_world(
     return built
 
 
+async def another_round(
+    person: Person, world: World, *, project_id: UUID | None = None, cases: list[UUID] | None = None
+) -> World:
+    """One more round with the same profiles, by default of the same project and TCs."""
+    project_id, cases = project_id or world.project_id, cases or world.cases
+    body: dict[str, Any] = {'sutVersion': 'v1', 'sutUrls': SUT, 'tcIds': [str(case) for case in cases]}
+    body['profiles'] = {role: str(world.profiles[letter]) for role, letter in world.chosen.items()}
+    created = await person.client.post(
+        f'{API}/projects/{project_id}/rounds', headers=person.headers | {'Idempotency-Key': str(uuid4())}, json=body
+    )
+    assert created.status_code == 201, created.text
+    return replace(world, project_id=project_id, round_id=created.json()['roundId'], cases=cases)
+
+
 async def in_another_project(person: Person, world: World, *, key: str = 'QB', case_count: int = 1) -> World:
     """The same person with the same profiles in a round of another project."""
     owner = person.owner_id
@@ -220,13 +241,7 @@ async def in_another_project(person: Person, world: World, *, key: str = 'QB', c
                 f'Logout {number}', 'Sign out', False, (test_cases.Step('Open', 'Shown.'),), ()
             )
             cases.append((await test_cases.create_case(db, project.id, content, actor_id=owner)).id)
-    body = {'name': 'Other', 'sutVersion': 'v1', 'sutUrls': SUT, 'tcIds': [str(case) for case in cases]}
-    body['profiles'] = {role: str(world.profiles[letter]) for role, letter in world.chosen.items()}
-    created = await person.client.post(
-        f'{API}/projects/{project.id}/rounds', headers=person.headers | {'Idempotency-Key': str(uuid4())}, json=body
-    )
-    assert created.status_code == 201, created.text
-    return replace(world, project_id=project.id, round_id=created.json()['roundId'], cases=cases)
+    return await another_round(person, world, project_id=project.id, cases=cases)
 
 
 async def place_attempt(

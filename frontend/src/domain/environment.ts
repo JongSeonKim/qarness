@@ -444,12 +444,54 @@ export interface ChipContent {
   short: string
 }
 
-export function chipContent(view: EnvironmentView | undefined, disconnected: boolean): ChipContent {
+/** 내 작업의 합계다. `waiting`은 예약을 포함한다. */
+interface WorkCounts {
+  slots: { used: number; total: number } | null
+  running: number
+  reserved: number
+  waiting: number
+}
+
+const slotsText = (slots: WorkCounts['slots']) => (slots ? `슬롯 ${slots.used}/${slots.total}` : '슬롯 미확인')
+
+/** 막힌 것이 없는 칩의 글자다. 0건인 조각은 뺀다. */
+export function workText({ slots, running, reserved, waiting }: WorkCounts) {
+  return [
+    slotsText(slots),
+    running && `실행 중 ${running}`,
+    reserved && `예약 ${reserved}`,
+    waiting && `대기 ${waiting}`,
+  ]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+interface ServerState {
+  disconnected: boolean
+  reconnecting: boolean
+}
+
+/** `work`는 마지막으로 받은 합계다. 받은 적이 없으면 없다. */
+export function chipContent(
+  view: EnvironmentView | undefined,
+  { disconnected, reconnecting }: ServerState,
+  work: WorkCounts | undefined,
+): ChipContent {
   const same = (tone: EnvironmentTone, text: string) => ({ tone, long: text, short: text })
-  if (disconnected) return same('warning', '슬롯 미확인')
+  if (disconnected) {
+    const left = work ? `슬롯 미확인 · 남은 작업 ${work.running + work.waiting}건` : '슬롯 미확인'
+    return same(reconnecting ? 'neutral' : 'warning', left)
+  }
   if (!view) return same('neutral', unknownValue)
   const { label, tone } = runState(view)
-  if (label === '연결됨') return same(tone, view.slots ? `슬롯 ${view.slots.used}/${view.slots.total}` : '슬롯 미확인')
+  if (label === '연결됨') {
+    if (!work) return same(tone, slotsText(view.slots))
+    return { tone, long: workText(work), short: slotsText(work.slots) }
+  }
   const timed = (view.connection === 'offline' || label === '상태 미확인') && view.lastSeenAt
-  return { tone, long: timed ? `${label} · ${formatTime(view.lastSeenAt!)}` : label, short: label }
+  // 연결한 PC가 끊기면 대기 중인 작업은 시작하지 못한다.
+  const cut = view.connection !== 'connected' && view.connection !== 'none'
+  const stopped = cut && work?.waiting ? ` · 대기 ${work.waiting}건 멈춤` : ''
+  const long = timed ? `${label} · ${formatTime(view.lastSeenAt!)}` : label
+  return { tone, long: long + stopped, short: label + stopped }
 }

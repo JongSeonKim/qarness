@@ -5,8 +5,10 @@ import { onlineManager, type Query, type QueryClient } from '@tanstack/react-que
 import { isUnreachable } from '@/api/accounts'
 import { discardRounds } from '@/api/rounds'
 import { openStream, type ResetReason, type StreamChange } from '@/api/stream'
+import { cancelWorkloadReads } from '@/api/workload'
 
 import { createHighlightGate } from './highlight-gate'
+import { createWorkloadRefresh } from './workload-refresh'
 
 const silenceLimit = 10_000
 /** 다시 여는 간격(초)이다. 마지막 값을 되풀이한다. */
@@ -51,11 +53,13 @@ function matches(query: Query, user: string, { change, reading }: Received, batc
   const [kind, owner, third, part, round, run] = query.queryKey as (string | undefined)[]
   if (owner !== user) return false
   if (change.scope === 'self') {
-    // `workload.changed`를 보이는 목록은 아직 없다.
+    // `workload.changed`는 따로 모아 읽는다.
     return kind === 'daemon-environment' && change.type.startsWith('daemon.')
   }
   const { type, entityId, projectId } = change
   if (kind !== 'rounds' || third !== projectId) return false
+  // S8의 최근 실행과 실행 이력은 여러 회차를 함께 읽는다.
+  if (part === 'case-runs' || part === 'case-history') return type === 'run.changed'
   const ofRound = type === 'round.changed'
   if (!ofRound && type !== 'run.changed' && type !== 'review.changed') return false
   if (part === 'list') return true
@@ -117,10 +121,21 @@ export function createLiveConnection(client: QueryClient, user: string) {
   let silence: ReturnType<typeof setTimeout> | undefined
   let reopening: ReturnType<typeof setTimeout> | undefined
   let gathering: ReturnType<typeof setTimeout> | undefined
+  /** 간격을 두고 읽는 조회(`meta.liveEvery`)의 밀린 읽기다. */
+  const held = new Map<string, { need: Need; timer?: ReturnType<typeof setTimeout> }>()
   let hidden = false
   let stopWatching: (() => void) | null = null
   const highlights = createHighlightGate()
   const isLost = () => phase === 'lost' || phase === 'resyncing'
+  const workload = createWorkloadRefresh(client, user, {
+    ready: () => phase === 'live',
+    async reread(query) {
+      // 숨은 탭은 읽지 않는다. 돌아오면 연결을 다시 열며 모두 읽는다.
+      if (hidden) return
+      const current = generation
+      if (!(await reachedAll([refetch(query)])) && current === generation) drop()
+    },
+  })
 
   /** 연결을 열었거나 열지 못한 뒤에만 부른다. */
   function publish(next: Partial<Pick<LiveState, 'reconnecting' | 'lostAsOf'>>) {
@@ -146,9 +161,12 @@ export function createLiveConnection(client: QueryClient, user: string) {
     // 앞 연결의 읽기는 새 연결의 적용을 막지 않는다.
     pumping = false
     highlights.close()
+    workload.close()
     clearTimeout(silence)
     clearTimeout(reopening)
     clearTimeout(gathering)
+    held.forEach(({ timer }) => clearTimeout(timer))
+    held.clear()
   }
 
   function heard() {
@@ -186,12 +204,13 @@ export function createLiveConnection(client: QueryClient, user: string) {
             predicate: (query) =>
               (query.state.data !== undefined || query.state.fetchStatus !== 'idle') &&
               isLive(query) &&
-              (!after || query.queryKey[0] === 'daemon-environment'),
+              (!after || query.queryKey[0] !== 'rounds'),
           })
           pump()
         }),
         change: mine((change: StreamChange, cursor: string) => {
           heard()
+          if (change.type === 'workload.changed') workload.note(change)
           const fetching = client.getQueryCache().findAll({ predicate: isLive, fetchStatus: 'fetching' })
           pending.push({ change, cursor, reading: new Set(fetching.map((query) => query.queryHash)) })
           clearTimeout(gathering)
@@ -204,7 +223,11 @@ export function createLiveConnection(client: QueryClient, user: string) {
           applied = null
           fromHead = true
           drop({ now: !again })
-          if (reason === 'scope_changed' && project) discardRounds(client, user, project)
+          if (reason === 'scope_changed') {
+            if (project) discardRounds(client, user, project)
+            // 접근이 바뀌었으면 이전 합계와 목록을 지운 뒤 읽는다.
+            void client.resetQueries({ queryKey: ['workload', user] })
+          }
           probe()
         }),
         error: mine(() => {
@@ -218,22 +241,27 @@ export function createLiveConnection(client: QueryClient, user: string) {
 
   const isLive = (query: Query) => {
     const [kind, owner] = query.queryKey
-    return owner === user && (kind === 'daemon-environment' || kind === 'rounds')
+    return owner === user && (kind === 'daemon-environment' || kind === 'rounds' || kind === 'workload')
   }
 
   function probe() {
     void client.refetchQueries({ type: 'active', predicate: isLive }, { cancelRefetch: false })
   }
 
+  /** 읽고 서버에 닿았는지다. 이미 읽는 중이면 그 답을 기다린다. */
+  function refetch(query: Query) {
+    return client
+      .refetchQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
+      .then(() => !failedToReach(query))
+  }
+
   /** 읽는 중이면 그 답을 기다렸다가, 답이 `need`보다 앞선 값이면 한 번 더 읽는다. */
   async function reread(query: Query, need: Need) {
-    const filter = { queryKey: query.queryKey, exact: true }
     if (query.state.fetchStatus !== 'idle') {
-      await client.refetchQueries(filter, { cancelRefetch: false })
+      await refetch(query)
       if (covers(query, need)) return true
     }
-    await client.refetchQueries(filter, { cancelRefetch: false })
-    return !failedToReach(query)
+    return refetch(query)
   }
 
   /** 다시 읽기를 모두 마쳤는지다. 서버에 닿지 않았거나 너무 늦으면 false다. */
@@ -318,6 +346,57 @@ export function createLiveConnection(client: QueryClient, user: string) {
     pump()
   }
 
+  /** 앞 읽기에서 간격이 지나는 시각이다. */
+  const readableAt = (query: Query) =>
+    Math.max(query.state.dataUpdatedAt, query.state.errorUpdatedAt) + (query.meta!.liveEvery as number)
+
+  function arm(query: Query, entry: { need: Need; timer?: ReturnType<typeof setTimeout> }) {
+    entry.timer = setTimeout(() => void readHeld(query, entry), Math.max(0, readableAt(query) - Date.now()))
+  }
+
+  /** 간격을 두고 읽는 조회는 다른 신호의 적용을 막지 않고 따로 읽는다. */
+  function later(query: Query, need: Need) {
+    const waiting = held.get(query.queryHash)
+    if (waiting) {
+      for (const scope of ['project', 'self'] as const) {
+        if (need[scope] !== undefined) waiting.need[scope] = Math.max(waiting.need[scope] ?? 0, need[scope])
+      }
+      return
+    }
+    const entry = { need }
+    held.set(query.queryHash, entry)
+    arm(query, entry)
+  }
+
+  async function readHeld(query: Query, entry: { need: Need; timer?: ReturnType<typeof setTimeout> }) {
+    const current = generation
+    const joined = query.state.fetchStatus !== 'idle'
+    if (!joined) {
+      if (!query.isActive()) {
+        held.delete(query.queryHash)
+        return void client.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: 'none' })
+      }
+      if (covers(query, entry.need)) return void held.delete(query.queryHash)
+      // 그사이 다른 까닭으로 읽었으면 그때부터 간격을 다시 센다.
+      if (Date.now() < readableAt(query)) return arm(query, entry)
+      highlights.reading()
+    }
+    // 앞서 보낸 읽기에 얹혔으면 그 답은 신호보다 앞선 값일 수 있다.
+    const asked = joined ? undefined : { ...entry.need }
+    const reached = await reachedAll([refetch(query)])
+    if (current !== generation) return
+    if (!reached) return drop()
+    if (!joined) {
+      // 함께 적용한 다른 신호가 강조 시간을 먼저 닫았을 수 있다.
+      highlights.reading()
+      highlights.painting()
+    }
+    // 읽는 동안 온 신호가 남았으면 간격 뒤에 한 번 더 읽는다. 읽지 못했으면 다음 신호를 기다린다.
+    const newer = !asked || entry.need.project !== asked.project || entry.need.self !== asked.self
+    if (query.state.status === 'error' || !newer || covers(query, entry.need)) held.delete(query.queryHash)
+    else arm(query, entry)
+  }
+
   /** 신호가 가리키는 조회를 읽는다. 서버에 닿지 않았으면 false다. */
   async function apply(batch: Received[]) {
     const work = client
@@ -335,6 +414,10 @@ export function createLiveConnection(client: QueryClient, user: string) {
           return true
         }
         if (query.isDisabled() || covers(query, need)) return true
+        if (query.meta?.liveEvery) {
+          later(query, need)
+          return true
+        }
         highlights.reading()
         return reread(query, need)
       })
@@ -387,6 +470,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
     if (document.visibilityState === 'hidden') {
       hidden = true
       clearTimeout(silence)
+      cancelWorkloadReads(client, user)
     } else if (hidden) {
       hidden = false
       drop({ now: true })
