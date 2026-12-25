@@ -147,7 +147,7 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
             assert (await db.get_one(Round, UUID(key))).account_snapshot_ref == {'web': str(ref)}
             db.add(AccountPermission(account_id=administrator, code='console.qa.write', effect='deny'))
         assert_contract_error(await client.get(lookup, headers=headers), 404, 'NOT_FOUND')
-        assert_contract_error(await client.post(path + '/rounds', headers=headers, json=body), 403, 'SCOPE_DENIED')
+        assert_contract_error(await client.post(path + '/rounds', headers=headers, json=body), 403, 'FORBIDDEN')
         assert (await client.get(path + '/round-options', headers=headers)).json()['canWriteRounds'] is False
         empty = await client.get(path + '/execution-view?screen=S4&search=missing', headers=headers)
         assert empty.json() | {'cursor': None} == {
@@ -328,7 +328,7 @@ async def test_a_late_resend_does_not_undo_a_newer_choice(chooser: Chooser, proj
     assert view.json()['rounds'][0]['myProfiles'] == {'tc': second, 'review': first}
 
 
-@pytest.mark.parametrize(('loss', 'status', 'code'), [('write', 403, 'SCOPE_DENIED'), ('project', 404, 'NOT_FOUND')])
+@pytest.mark.parametrize(('loss', 'status', 'code'), [('write', 403, 'FORBIDDEN'), ('project', 404, 'NOT_FOUND')])
 async def test_choosing_requires_write_access(chooser: Chooser, loss: str, status: int, code: str) -> None:
     """Without write access or the project, nothing is stored."""
     async with chooser.sessions.begin() as db:
@@ -609,7 +609,7 @@ async def test_round_reads_require_permission(project: UUID, administrator: UUID
         async with isolated_db.begin() as db:
             db.add(AccountPermission(account_id=administrator, code='console.qa.read', effect='deny'))
         for route in ['round-options', 'execution-view?screen=S4', f'execution-view?screen=S6&roundId={key}']:
-            assert_contract_error(await client.get(f'{path}/{route}', headers=headers), 403, 'SCOPE_DENIED')
+            assert_contract_error(await client.get(f'{path}/{route}', headers=headers), 403, 'FORBIDDEN')
 
 
 async def test_detail_writes(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
@@ -928,7 +928,7 @@ async def test_detail_write_requires_permission(
             headers=reader | {'Idempotency-Key': 'write'},
             json=body,
         )
-        assert_contract_error(response, 403, 'SCOPE_DENIED')
+        assert_contract_error(response, 403, 'FORBIDDEN')
     async with isolated_db() as db:
         assert await db.scalar(select(Round.version)) == 1
         assert await db.scalar(select(RoundCase.id)) is None

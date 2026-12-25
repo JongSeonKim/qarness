@@ -7748,8 +7748,8 @@ export interface operations {
     decide_console_proposal: {
         parameters: {
             query?: never;
-            header?: {
-                "idempotency-key"?: string | null;
+            header: {
+                "idempotency-key": string;
             };
             path: {
                 proposal_id: string;

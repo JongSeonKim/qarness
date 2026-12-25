@@ -190,7 +190,7 @@ async def test_cleaning_up_needs_project_access_and_qa_write(
     shown = await detail(person, project, world, given['attempt_id'])
     assert (shown['cleanupAllowed'], shown['cleanupDeniedReason']) == (False, '회차를 변경할 권한이 없습니다.')
     refused = await clean_up_run(person.client, person.headers, given['attempt_id'])
-    assert_contract_error(refused, 403, 'SCOPE_DENIED')
+    assert_contract_error(refused, 403, 'FORBIDDEN')
     assert await run_state(isolated_db) == ('running', None, None, False)
 
 

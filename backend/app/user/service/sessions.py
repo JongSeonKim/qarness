@@ -167,8 +167,8 @@ def _active_principal(
     )
 
 
-async def require_permission(db: AsyncSession, actor: Principal, code: str, *, admin: bool = False) -> None:
-    if (admin and actor.role != 'admin') or code not in await effective_permissions(db, actor):
+async def require_permission(db: AsyncSession, actor: Principal, *codes: str, admin: bool = False) -> None:
+    if (admin and actor.role != 'admin') or not await effective_permissions(db, actor) >= set(codes):
         raise ContractFailureError('FORBIDDEN')
 
 

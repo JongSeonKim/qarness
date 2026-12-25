@@ -412,7 +412,7 @@ async def test_an_item_one_may_not_see_does_not_show_that_it_exists(
     async with isolated_db.begin() as db:
         db.add(AccountPermission(account_id=other.owner_id, code='console.qa.read', effect='deny'))
     # Whoever may not read QA work is told so, as the inbox itself tells them.
-    assert_contract_error(await change_item(other, project, item_id, body), 403, 'SCOPE_DENIED')
+    assert_contract_error(await change_item(other, project, item_id, body), 403, 'FORBIDDEN')
 
     await leave_project(person)
     assert_contract_error(await change_item(person, project, item_id, body), 404, 'NOT_FOUND')

@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from typing import TYPE_CHECKING, Annotated
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
@@ -20,6 +19,7 @@ if TYPE_CHECKING:
     from backend.database.db import SessionFactory
 
 _USER_HEADER = 'X-QA-User'
+_READ_METHODS = ('GET', 'HEAD')
 
 
 def _require_origin(request: Request) -> None:
@@ -56,71 +56,46 @@ def _tab_user_check(request: Request) -> Callable[[Principal], None]:
 TabUserCheck = Annotated['Callable[[Principal], None]', Depends(_tab_user_check)]
 
 
-async def _current_actor(request: Request, db: CurrentReadSession) -> Principal:
-    """Authenticate a console read. Every full-session read passes here before permission and target checks."""
-    actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME))
-    # The reserved console URLs also pass writes through this dependency.
-    if request.method in ('GET', 'HEAD'):
-        _refuse_other_tab_user(request, actor.account.id)
-    return actor
+def requires(
+    *permissions: str, admin: bool = False, restricted_ok: bool = False
+) -> Callable[[Request, SessionFactory], Awaitable[Principal]]:
+    """Declare the permissions of a write, or of a read that must not hold the database during external I/O.
 
+    All of ``permissions`` are needed; none asks only for a session. The dependency takes nothing FastAPI validates, so
+    as the first parameter of a route it answers before the route's own path, query, header and body are checked.
+    The use case rechecks the same permissions inside its transaction.
+    """
 
-CurrentActor = Annotated[Principal, Depends(_current_actor)]
-
-
-async def _read_actor(request: Request, db_sessions: CurrentSessionFactory) -> Principal:
-    """Authenticate a console read whose handler releases the database before external I/O."""
-    async with open_request_session(db_sessions) as db:
-        actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME))
-    if request.method in ('GET', 'HEAD'):
-        _refuse_other_tab_user(request, actor.account.id)
-    return actor
-
-
-ReadActor = Annotated[Principal, Depends(_read_actor)]
-
-
-def _permitted(code: str, *, admin: bool = False) -> Callable[[Principal, AsyncSession], Awaitable[Principal]]:
-    async def actor_for_permission(actor: CurrentActor, db: CurrentReadSession) -> Principal:
-        await sessions.require_permission(db, actor, code, admin=admin)
+    async def authorized_actor(request: Request, factory: CurrentSessionFactory) -> Principal:
+        async with open_request_session(factory) as db:
+            actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME), restricted_ok=restricted_ok)
+            if request.method in _READ_METHODS:
+                _refuse_other_tab_user(request, actor.account.id)
+            else:
+                _require_tab_user(request, actor.account.id)
+            if permissions or admin:
+                await sessions.require_permission(db, actor, *permissions, admin=admin)
         return actor
 
-    return actor_for_permission
+    return authorized_actor
 
 
-_qa_reader = _permitted('console.qa.read')
-QAReader = Annotated[Principal, Depends(_qa_reader)]
-ProjectManager = Annotated[Principal, Depends(_permitted('console.project.manage', admin=True))]
-UserManager = Annotated[Principal, Depends(_permitted('console.user.manage', admin=True))]
-SystemReader = Annotated[Principal, Depends(_permitted('console.system.read', admin=True))]
+def requires_read(*permissions: str, admin: bool = False) -> Callable[[Request, AsyncSession], Awaitable[Principal]]:
+    """Declare the permissions of a read, checked in the snapshot the route answers from. See ``requires``."""
+
+    async def authorized_reader(request: Request, db: CurrentReadSession) -> Principal:
+        actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME))
+        # The reserved console URLs also pass writes through this dependency.
+        if request.method in _READ_METHODS:
+            _refuse_other_tab_user(request, actor.account.id)
+        if permissions or admin:
+            await sessions.require_permission(db, actor, *permissions, admin=admin)
+        return actor
+
+    return authorized_reader
 
 
-async def authorize_qa_read(request: Request, db: CurrentReadSession) -> Principal:
-    actor = await _current_actor(request, db)
-    return await _qa_reader(actor, db)
-
-
-async def authorize_project_read(request: Request, db: CurrentReadSession, project_id: UUID) -> Principal:
-    actor = await authorize_qa_read(request, db)
-    await sessions.authorized_project_scope(db, actor, project_id)
-    return actor
-
-
-async def _read_project_with_item_id(
-    request: Request, db: CurrentReadSession, project_id: UUID, item_id: UUID
-) -> Principal:
-    # FastAPI validates both path IDs before running the shared authorization.
-    return await authorize_project_read(request, db, project_id)
-
-
-ProjectReader = Annotated[Principal, Depends(authorize_project_read)]
-ProjectItemReader = Annotated[Principal, Depends(_read_project_with_item_id)]
-
-
-@dataclass(frozen=True, slots=True)
-class AuthorizedWrite[Body]:
-    actor: Principal
-    body: Body
+CurrentActor = Annotated[Principal, Depends(requires_read())]
 
 
 def require_human_credential(request: Request) -> None:
@@ -132,26 +107,6 @@ def require_account_owner(request: Request) -> None:
     """Refuse a PC's or an author's credential where only the person may change their own settings."""
     if not request.cookies.get(COOKIE_NAME) and request.headers.get('authorization'):
         raise ContractFailureError('WRONG_OWNER')
-
-
-async def authorize_write[Body](
-    request: Request,
-    db_sessions: SessionFactory,
-    body: Body,
-    *,
-    permission: str | None = None,
-    admin: bool = False,
-    restricted_ok: bool = False,
-    human_only: bool = False,
-) -> AuthorizedWrite[Body]:
-    if human_only:
-        require_human_credential(request)
-    async with open_request_session(db_sessions) as db:
-        actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME), restricted_ok=restricted_ok)
-        _require_tab_user(request, actor.account.id)
-        if permission is not None:
-            await sessions.require_permission(db, actor, permission, admin=admin)
-    return AuthorizedWrite(actor, body)
 
 
 async def _logout_actor(request: Request, db: CurrentReadSession) -> SessionIdentity | None:

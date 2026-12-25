@@ -1,10 +1,11 @@
-from fastapi import APIRouter, Response
+from typing import Annotated
 
-from backend.app.console.api.authorized_writes import ChangePasswordWrite
+from fastapi import APIRouter, Depends, Response
+
 from backend.app.console.api.responses import console_errors
-from backend.app.console.schema import CurrentUser, Login, LoginResult
+from backend.app.console.schema import ChangeOwnPassword, ChangeTemporaryPassword, CurrentUser, Login, LoginResult
 from backend.app.console.service import account_sessions
-from backend.app.user.security.session import CurrentActor, LogoutActor, RequireOrigin
+from backend.app.user.security.session import LogoutActor, Principal, RequireOrigin, requires, requires_read
 from backend.common.http import COOKIE_NAME, ClientIP, RequestId, install_cookie
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
 
@@ -21,12 +22,14 @@ async def login_console(
 
 
 @router.get('/me', responses=console_errors(401, 403, 409, 503))
-async def read_console_identity(actor: CurrentActor, db: CurrentReadSession) -> CurrentUser:
+async def read_console_identity(
+    actor: Annotated[Principal, Depends(requires_read())], db: CurrentReadSession
+) -> CurrentUser:
     return await account_sessions.current_user(db, actor)
 
 
 @router.delete('/session', status_code=204, dependencies=[RequireOrigin], responses=console_errors(403, 409, 503))
-async def logout_console(response: Response, actor: LogoutActor, sessions: CurrentSessionFactory) -> None:
+async def logout_console(actor: LogoutActor, response: Response, sessions: CurrentSessionFactory) -> None:
     await account_sessions.logout_console(actor, sessions)
     response.delete_cookie(COOKIE_NAME, secure=True, httponly=True, samesite='strict')
 
@@ -38,11 +41,12 @@ async def logout_console(response: Response, actor: LogoutActor, sessions: Curre
     responses=console_errors(401, 403, 409, 422, 429, 503),
 )
 async def change_console_password(
+    actor: Annotated[Principal, Depends(requires(restricted_ok=True))],
     response: Response,
-    command: ChangePasswordWrite,
+    body: ChangeOwnPassword | ChangeTemporaryPassword,
     sessions: CurrentSessionFactory,
     ip: ClientIP,
     event_id: RequestId,
 ) -> None:
-    session = await account_sessions.change_password(command.actor.identity, command.body, sessions, ip, event_id)
+    session = await account_sessions.change_password(actor.identity, body, sessions, ip, event_id)
     install_cookie(response, token=session.token, max_age=session.max_age)

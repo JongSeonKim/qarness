@@ -49,7 +49,6 @@ from tests.support.console_accounts import (
     ADMIN_EMAIL,
     API,
     NEW_PASSWORD,
-    ORIGIN_HEADER,
     PASSWORD,
     USER_EMAIL,
     actor_headers,
@@ -1564,25 +1563,6 @@ async def test_password_change_requires_an_admin_to_have_been_created(
     async with client_for_console() as client:
         result = await client.put(f'{API}/me/password', json={'newPassword': NEW_PASSWORD})
         assert_contract_error(result, 409, 'ADMIN_REQUIRED')
-
-
-@pytest.mark.parametrize(
-    ('method', 'path', 'body'),
-    [
-        ('POST', '/users', {}),
-        ('POST', '/users/not-a-uuid/temporary-password', {'expectedVersion': 1}),
-        ('PUT', '/me/password', {}),
-        ('GET', '/projects/00000000-0000-4000-8000-000000000001/tools/not-a-uuid', None),
-        ('PUT', '/projects/00000000-0000-4000-8000-000000000001/tools/not-a-uuid', {}),
-    ],
-)
-async def test_console_validation_precedes_session_authentication(
-    administrator: UUID, method: str, path: str, body: dict | None
-) -> None:
-    """Validate the route's body or UUID parameters before rejecting an absent session."""
-    async with client_for_console() as client:
-        response = await client.request(method, API + path, headers=ORIGIN_HEADER, json=body)
-    assert_contract_error(response, 422, 'INVALID_PAYLOAD')
 
 
 @pytest.mark.parametrize('expires_during_hash', [False, True], ids=['before-auth', 'before-write'])

@@ -1,4 +1,4 @@
-# qarness-bmad f3b1c4d Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# qarness-bmad fb82dd6 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 # The lifecycle suite exercises the author key row from web_generated_secrets.
 web_generated_secrets:
   - [author_key, Issued, secret, 44, 258]
@@ -23,14 +23,14 @@ author_key_requests:
   # ready 상태에서 invalid_body는 {"keyId":"invalid"}, no_session은 세션 쿠키를 보내지 않는다.
   - [PUT, wrong_origin, present, invalid_body, 403, ORIGIN_MISMATCH, unchanged]
   - [DELETE, wrong_origin, present, invalid_body, 403, ORIGIN_MISMATCH, unchanged]
-  - [PUT, no_session, present, invalid_body, 422, INVALID_PAYLOAD, unchanged]
-  - [DELETE, no_session, present, invalid_body, 422, INVALID_PAYLOAD, unchanged]
-  - [PUT, inactive_human, present, invalid_body, 422, INVALID_PAYLOAD, unchanged]
-  - [DELETE, inactive_human, present, invalid_body, 422, INVALID_PAYLOAD, unchanged]
-  - [PUT, restricted, present, invalid_body, 422, INVALID_PAYLOAD, unchanged]
-  - [DELETE, restricted, present, invalid_body, 422, INVALID_PAYLOAD, unchanged]
-  - [PUT, tab_mismatch, present, invalid_body, 422, INVALID_PAYLOAD, unchanged]
-  - [DELETE, tab_mismatch, present, invalid_body, 422, INVALID_PAYLOAD, unchanged]
+  - [PUT, no_session, present, invalid_body, 401, SESSION_EXPIRED, unchanged]
+  - [DELETE, no_session, present, invalid_body, 401, SESSION_EXPIRED, unchanged]
+  - [PUT, inactive_human, present, invalid_body, 401, SESSION_EXPIRED, unchanged]
+  - [DELETE, inactive_human, present, invalid_body, 401, SESSION_EXPIRED, unchanged]
+  - [PUT, restricted, present, invalid_body, 403, PASSWORD_CHANGE_REQUIRED, unchanged]
+  - [DELETE, restricted, present, invalid_body, 403, PASSWORD_CHANGE_REQUIRED, unchanged]
+  - [PUT, tab_mismatch, present, invalid_body, 403, FORBIDDEN, unchanged]
+  - [DELETE, tab_mismatch, present, invalid_body, 403, FORBIDDEN, unchanged]
   - [PUT, no_session, present, current, 401, SESSION_EXPIRED, unchanged]
   - [DELETE, no_session, present, current, 401, SESSION_EXPIRED, unchanged]
   - [GET, inactive_human, present, none, 401, SESSION_EXPIRED, unchanged]

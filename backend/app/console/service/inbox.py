@@ -192,7 +192,6 @@ async def read(
     instance_id: str,
     cursor_key: bytes | None,
 ) -> schema.InboxView:
-    await project_access.require_qa(db, actor)
     await project_access.project_for(db, actor, project_id)
     owner = actor.account.id
     now = user_daemon.now_utc()
