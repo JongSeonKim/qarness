@@ -84,3 +84,19 @@ def test_exported_password_constraints(monkeypatch: pytest.MonkeyPatch, capsys: 
     for name, field in (('Login', 'password'), ('ChangeOwnPassword', 'currentPassword')):
         schema = schemas[name]['properties'][field]
         assert (schema['minLength'], schema['maxLength']) == (1, 1024)
+
+
+def test_console_errors_are_not_published_in_the_framework_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Declare 422 on every console operation that takes input, as the console answers with its own error."""
+    monkeypatch.setattr(registrar, 'register_logger', lambda: None)
+    paths = registrar.register_app().openapi()['paths']
+
+    undeclared = [
+        operation['operationId']
+        for path, operations in paths.items()
+        if path.startswith('/api/v1/console/')
+        for operation in operations.values()
+        if 'HTTPValidationError' in json.dumps(operation)
+    ]
+
+    assert undeclared == []

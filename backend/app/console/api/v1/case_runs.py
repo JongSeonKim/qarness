@@ -15,7 +15,7 @@ router = APIRouter(dependencies=[Depends(require_human_credential)])
 
 @router.get(
     '/projects/{project_id}/case-runs',
-    responses=console_errors(401, 403, 404, 503),
+    responses=console_errors(401, 403, 404, 422, 503),
     response_model_exclude_unset=True,
 )
 async def read_case_runs(

@@ -2155,11 +2155,6 @@ export interface components {
             /** Body */
             body: string;
         };
-        /** HTTPValidationError */
-        HTTPValidationError: {
-            /** Detail */
-            detail?: components["schemas"]["ValidationError"][];
-        };
         /**
          * HealthData
          * @description Public liveness response defined by the E05 contract.
@@ -2437,6 +2432,14 @@ export interface components {
             /** Review */
             review: string | null;
         };
+        /**
+         * OAuthError
+         * @description Refusal of a device code or token request.
+         */
+        OAuthError: {
+            /** Error */
+            error: string;
+        };
         /** Observation */
         Observation: {
             /**
@@ -2478,6 +2481,20 @@ export interface components {
              * @constant
              */
             state: "pending";
+        };
+        /**
+         * PlainError
+         * @description Error of a PC control request that is not answered with an OAuth error or a control envelope.
+         */
+        PlainError: {
+            error: components["schemas"]["PlainErrorDetail"];
+        };
+        /** PlainErrorDetail */
+        PlainErrorDetail: {
+            /** Code */
+            code: string;
+            /** Retryable */
+            retryable: boolean;
         };
         /** PrepareResponse */
         PrepareResponse: {
@@ -3673,19 +3690,6 @@ export interface components {
             /** Projectids */
             projectIds: string[];
         };
-        /** ValidationError */
-        ValidationError: {
-            /** Location */
-            loc: (string | number)[];
-            /** Message */
-            msg: string;
-            /** Error Type */
-            type: string;
-            /** Input */
-            input?: unknown;
-            /** Context */
-            ctx?: Record<string, never>;
-        };
         /** @enum {string} */
         VerdictCode: "PASS" | "FAIL" | "BLOCKED" | "INCONCLUSIVE";
         /** VerdictCounts */
@@ -3907,7 +3911,6 @@ export type Evidence = components['schemas']['Evidence'];
 export type EvidenceStorageStatus = components['schemas']['EvidenceStorageStatus'];
 export type ExecutionView = components['schemas']['ExecutionView'];
 export type Guide = components['schemas']['Guide'];
-export type HttpValidationError = components['schemas']['HTTPValidationError'];
 export type HealthData = components['schemas']['HealthData'];
 export type HistoryTool = components['schemas']['HistoryTool'];
 export type InboxChange = components['schemas']['InboxChange'];
@@ -3926,9 +3929,12 @@ export type LoginResult = components['schemas']['LoginResult'];
 export type ManagedProject = components['schemas']['ManagedProject'];
 export type ModelOption = components['schemas']['ModelOption'];
 export type MyProfiles = components['schemas']['MyProfiles'];
+export type OAuthError = components['schemas']['OAuthError'];
 export type Observation = components['schemas']['Observation'];
 export type PairingRef = components['schemas']['PairingRef'];
 export type Pending = components['schemas']['Pending'];
+export type PlainError = components['schemas']['PlainError'];
+export type PlainErrorDetail = components['schemas']['PlainErrorDetail'];
 export type PrepareResponse = components['schemas']['PrepareResponse'];
 export type PreviousDevice = components['schemas']['PreviousDevice'];
 export type ProfileChoices = components['schemas']['ProfileChoices'];
@@ -4011,7 +4017,6 @@ export type UnsetProfile = components['schemas']['UnsetProfile'];
 export type UpdateProfile = components['schemas']['UpdateProfile'];
 export type User = components['schemas']['User'];
 export type UserAccess = components['schemas']['UserAccess'];
-export type ValidationError = components['schemas']['ValidationError'];
 export type VerdictCode = components['schemas']['VerdictCode'];
 export type VerdictCounts = components['schemas']['VerdictCounts'];
 export type WaitingCancelled = components['schemas']['WaitingCancelled'];
@@ -5580,13 +5585,13 @@ export interface operations {
                     "application/json": components["schemas"]["ContractError"];
                 };
             };
-            /** @description Validation Error */
+            /** @description 콘솔 요청 오류 */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ContractError"];
                 };
             };
             /** @description 콘솔 요청 오류 */
@@ -5736,13 +5741,13 @@ export interface operations {
                     "application/json": components["schemas"]["ContractError"];
                 };
             };
-            /** @description Validation Error */
+            /** @description 콘솔 요청 오류 */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ContractError"];
                 };
             };
             /** @description 콘솔 요청 오류 */
@@ -8934,13 +8939,13 @@ export interface operations {
                     "application/json": components["schemas"]["ContractError"];
                 };
             };
-            /** @description Validation Error */
+            /** @description 콘솔 요청 오류 */
             422: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
+                    "application/json": components["schemas"]["ContractError"];
                 };
             };
             /** @description 콘솔 요청 오류 */
@@ -9301,7 +9306,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
             /** @description Content Too Large */
@@ -9310,7 +9315,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
             /** @description Unprocessable Content */
@@ -9319,7 +9324,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
             /** @description Too Many Requests */
@@ -9328,7 +9333,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
             /** @description Service Unavailable */
@@ -9337,7 +9342,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
         };
@@ -9352,13 +9357,11 @@ export interface operations {
         requestBody?: never;
         responses: {
             /** @description Successful Response */
-            200: {
+            303: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content: {
-                    "application/json": unknown;
-                };
+                content?: never;
             };
             /** @description Bad Request */
             400: {
@@ -9366,7 +9369,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
             /** @description Content Too Large */
@@ -9375,7 +9378,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
             /** @description Too Many Requests */
@@ -9384,7 +9387,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
             /** @description Service Unavailable */
@@ -9393,7 +9396,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
         };
@@ -9422,7 +9425,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["OAuthError"];
                 };
             };
             /** @description Content Too Large */
@@ -9431,7 +9434,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
             /** @description Too Many Requests */
@@ -9440,7 +9443,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
             /** @description Service Unavailable */
@@ -9449,7 +9452,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
         };
@@ -9478,7 +9481,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["OAuthError"];
                 };
             };
             /** @description Content Too Large */
@@ -9487,7 +9490,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
             /** @description Too Many Requests */
@@ -9496,7 +9499,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
             /** @description Service Unavailable */
@@ -9505,7 +9508,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
         };
@@ -9534,7 +9537,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
             /** @description Unauthorized */
@@ -9543,7 +9546,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
             /** @description Content Too Large */
@@ -9552,7 +9555,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
             /** @description Service Unavailable */
@@ -9561,7 +9564,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ContractError"];
+                    "application/json": components["schemas"]["PlainError"];
                 };
             };
         };

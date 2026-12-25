@@ -22,7 +22,7 @@ from backend.app.user.model import (
 )
 from tests.support.console_accounts import API, ORIGIN, client_for_console, issue_session_headers
 from tests.support.daemon_control import WebSocketClient, WebSocketRejected, request_payload
-from tests.support.daemon_pairing import START, example_step, load_example
+from tests.support.daemon_pairing import START, assert_declared_error, example_step, load_example
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -415,6 +415,7 @@ async def test_control_limits_and_websocket_upgrade_rejections(
                 headers={'Authorization': f'Bearer {_TOKEN}', 'Content-Type': 'application/json'},
             )
             assert response.status_code == 413
+            assert_declared_error(response)
             assert response.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
             assert response.headers['cache-control'] == 'no-store'
 
@@ -454,11 +455,13 @@ async def test_http_credential_precedes_envelope_and_ws_closes_unreadable_after_
             active_headers = {'Authorization': f'Bearer {_TOKEN}', 'Content-Type': 'application/json'}
             active = await client.post('/v1/control', content=b'{', headers=active_headers)
             assert active.status_code == 400
+            assert_declared_error(active)
             assert active.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
             assert active.headers['cache-control'] == 'no-store'
 
             missing = await client.post('/v1/control', content=b'{', headers={'Content-Type': 'application/json'})
             assert missing.status_code == 401
+            assert_declared_error(missing)
             assert missing.json() == {'error': {'code': 'auth_expired', 'retryable': False}}
             assert missing.headers['cache-control'] == 'no-store'
 
