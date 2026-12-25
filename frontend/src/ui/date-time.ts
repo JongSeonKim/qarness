@@ -16,6 +16,11 @@ export function formatDateTime(value: string) {
   return `${day} ${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`
 }
 
+export function formatLongDate(value: string) {
+  const date = new Date(value)
+  return `${date.getFullYear()}년 ${date.getMonth() + 1}월 ${date.getDate()}일`
+}
+
 function shortDate(date: Date, reference: Date) {
   const day = `${date.getMonth() + 1}. ${date.getDate()}.`
   return date.getFullYear() === reference.getFullYear() ? day : `${date.getFullYear()}. ${day}`

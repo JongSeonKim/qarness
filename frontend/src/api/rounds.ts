@@ -86,6 +86,19 @@ export function roundList(user: string, project: string, q: string, filter?: Rou
     refetchOnWindowFocus: false,
   })
 }
+/** 홈의 카드를 한 번에 읽는다. 회차와 받은 일 건수가 같은 스냅샷이다. */
+export function homeView(user: string, project: string) {
+  return queryOptions({
+    queryKey: [...roundKey(user, project), 'home'],
+    queryFn: withAccessBlocked(
+      discardingOnDenial(user, project, ({ signal }) =>
+        read<ExecutionView>(project, 'execution-view?screen=S3', signal),
+      ),
+    ),
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+}
 /** 신호를 이어받을 위치와, 이 값이 반영한 순번이다. */
 type Position = Pick<ExecutionView, 'cursor' | 'projectSeq' | 'selfSeq'>
 const position = ({ cursor, projectSeq, selfSeq }: ExecutionView): Position => ({ cursor, projectSeq, selfSeq })

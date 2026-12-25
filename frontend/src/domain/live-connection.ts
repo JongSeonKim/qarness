@@ -54,6 +54,8 @@ function matches(query: Query, user: string, { change, reading }: Received, batc
   if (owner !== user) return false
   if (change.scope === 'self') {
     // `workload.changed`는 따로 모아 읽는다.
+    // 홈은 받은 일의 건수를 회차와 한 번에 읽는다.
+    if (change.type === 'inbox.changed') return kind === 'rounds' && part === 'home'
     return kind === 'daemon-environment' && change.type.startsWith('daemon.')
   }
   const { type, entityId, projectId } = change
@@ -62,7 +64,7 @@ function matches(query: Query, user: string, { change, reading }: Received, batc
   if (part === 'case-runs' || part === 'case-history') return type === 'run.changed'
   const ofRound = type === 'round.changed'
   if (!ofRound && type !== 'run.changed' && type !== 'review.changed') return false
-  if (part === 'list') return true
+  if (part === 'list' || part === 'home') return true
   if (part === 'run') return ofRound ? round === entityId : run === entityId
   const data = query.state.data as { roundId: string; cases?: { attempts: { runId: string }[] }[] } | undefined
   // 아직 읽는 중이면 어느 회차인지 모른다. 읽은 순번으로 다시 가린다.
