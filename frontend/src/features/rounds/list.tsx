@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ChevronDown, InboxIcon, Play } from 'lucide-react'
-import { type FocusEvent, Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { detail, roundList } from '@/api/rounds'
 import type { RoundView } from '@/api/schema.gen'
@@ -52,11 +52,10 @@ function created(value: string) {
 }
 const filterLabels: Record<RoundFilter, string> = { in_progress: '진행 중', awaiting_review: '실행 끝남' }
 
+/** 초점이 있는 행을 마지막으로 본 값이다. */
 interface Held {
   /** 그 행을 본 검색과 필터다. */
   conditions: string
-  /** 초점이 온 때의 값이다. 그 뒤에 읽은 값만 새 값이다. */
-  since: number
   row: RoundView
 }
 
@@ -81,23 +80,27 @@ function useHeldRow(
   const all = useQuery({ ...roundList(user, project, q), enabled: gone })
   let shown = rows
   if (gone) {
-    const read = all.dataUpdatedAt >= held.since ? all.data?.rounds : undefined
+    // 지금의 필터 응답보다 먼저 읽어 둔 값은 마지막으로 본 값보다 옛것일 수 있다.
+    const read = all.dataUpdatedAt >= readAt ? all.data?.rounds : undefined
     const row = read?.find((item) => item.roundId === held.row.roundId) ?? held.row
     // 서버는 회차 번호가 큰 것부터 보낸다.
     shown = [...rows, row].sort((a, b) => b.roundNo - a.roundNo)
   }
 
-  /** 지금 초점이 있는 행을 잡는다. */
-  function follow() {
+  /** 초점이 실제로 있는 행만 지금 보이는 값으로 잡는다. */
+  function keep() {
+    if (pressing.current) return
     const id = document.activeElement?.getAttribute('data-round')
     const row = shown?.find((item) => item.roundId === id)
-    if (row?.roundId !== held?.row.roundId || held?.conditions !== conditions)
-      setHeld(row ? { conditions, since: readAt, row } : null)
+    if (row !== held?.row || (row && held?.conditions !== conditions)) setHeld(row ? { conditions, row } : null)
   }
-  // 누름이 끝난 뒤에는 그때 화면의 행으로 정한다.
-  const latest = useRef(follow)
+  const latest = useRef(keep)
+  // 초점이 있는 행은 `blur` 없이도 화면에서 사라지므로 그릴 때마다 확인한다.
   useLayoutEffect(() => {
-    latest.current = follow
+    latest.current = keep
+    // 그린 뒤의 DOM 초점을 읽어 맞추며, 값이 같으면 다시 그리지 않는다.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    keep()
   })
   const release = useRef<() => void>(undefined)
   useEffect(() => () => release.current?.(), [])
@@ -105,13 +108,8 @@ function useHeldRow(
   return {
     shown,
     events: {
-      onFocus: () => {
-        if (!pressing.current) follow()
-      },
-      onBlur: (event: FocusEvent) => {
-        // 창을 벗어난 것은 초점이 나간 것이 아니다.
-        if (!pressing.current && document.activeElement !== event.target) follow()
-      },
+      onFocus: keep,
+      onBlur: keep,
       onPointerDown: () => {
         pressing.current = true
         release.current?.()

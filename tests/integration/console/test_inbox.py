@@ -26,7 +26,7 @@ from backend.app.execution.model import runs as run_model
 from backend.app.execution.model.rounds import Round, RoundAssignee
 from backend.app.execution.service import runs as execution_runs
 from backend.app.execution.service.dispatch import Ending, RunChange
-from backend.app.user.model import AccountProject
+from backend.app.user.model import AccountPermission, AccountProject
 from backend.app.user.service import accounts
 from backend.app.user.service import daemon as user_daemon
 from backend.database.db import request_transaction
@@ -379,7 +379,15 @@ async def test_the_change_table(
 
 @pytest.mark.parametrize(
     'body',
-    [{}, {'read': False}, {'read': None}, {'snoozed': 'yes'}, {'snoozed': True, 'completed': True}, {'done': True}],
+    [
+        {},
+        {'read': False},
+        {'read': 1},
+        {'read': None},
+        {'snoozed': 'yes'},
+        {'snoozed': True, 'completed': True},
+        {'done': True},
+    ],
 )
 async def test_one_mark_is_changed_at_a_time(
     person: Person, project: UUID, isolated_db: Factory, body: dict[str, Any]
@@ -403,6 +411,10 @@ async def test_an_item_one_may_not_see_does_not_show_that_it_exists(
     assert_contract_error(await change_item(person, elsewhere.project_id, item_id, body), 404, 'NOT_FOUND')
     assert (await read_inbox(other, project))['items'] == []
     assert (await read_inbox(person, elsewhere.project_id))['items'] == []
+    async with isolated_db.begin() as db:
+        db.add(AccountPermission(account_id=other.owner_id, code='console.qa.read', effect='deny'))
+    # Whoever may not read QA work is told so, as the inbox itself tells them.
+    assert_contract_error(await change_item(other, project, item_id, body), 403, 'SCOPE_DENIED')
 
     await leave_project(person)
     assert_contract_error(await change_item(person, project, item_id, body), 404, 'NOT_FOUND')
