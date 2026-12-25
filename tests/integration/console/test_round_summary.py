@@ -3,7 +3,6 @@
 import operator
 
 from collections import Counter
-from contextlib import contextmanager
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -11,7 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from jsonschema import Draft202012Validator
-from sqlalchemy import event, select, update
+from sqlalchemy import select, update
 
 from backend.app.execution.model import runs as run_model
 from backend.app.execution.model.rounds import Round
@@ -19,8 +18,8 @@ from tests.support.console_accounts import API, assert_contract_error
 from tests.support.console_execution import (
     World,
     accept_runs,
+    another_round,
     build_world,
-    next_round,
     place_attempt,
 )
 from tests.support.console_execution import (
@@ -33,10 +32,9 @@ from tests.support.console_execution import (
     project as project,
 )
 from tests.support.contract_tables import ROUND_SUMMARY
+from tests.support.sql_statements import statements_sent
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
-
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from tests.support.daemon_person import Person
@@ -170,7 +168,7 @@ async def test_a_round_awaits_review_until_a_case_is_open_again(
     assert rerun['summary']['verdictCounts']['PASS'] == 0
 
     # Another round whose one case ended, given one more case.
-    other = await next_round(person, world, 'Added', world.cases[:1])
+    other = await another_round(person, world, name='Added', cases=world.cases[:1])
     await place_attempt(other, isolated_db, 0, 'recorded', verdict='FAIL')
     assert (await _round(person, other))['phase'] == 'awaiting_review'
     added = await person.client.post(
@@ -188,11 +186,11 @@ async def test_the_list_is_narrowed_by_phase_and_search_together(
     """Keep only the rounds that match both."""
     world = await build_world(person, project)
     # Round 1 has no name and nothing run.
-    ended = await next_round(person, world, 'Release one', world.cases)
+    ended = await another_round(person, world, name='Release one')
     await place_attempt(ended, isolated_db, 0, 'recorded', verdict='PASS')
-    await next_round(person, world, 'Release two', world.cases)
-    frozen = await next_round(person, world, 'Release three', world.cases)
-    empty = await next_round(person, world, 'Empty', [])
+    await another_round(person, world, name='Release two')
+    frozen = await another_round(person, world, name='Release three')
+    empty = await another_round(person, world, name='Empty', cases=[])
     async with isolated_db.begin() as db:
         await db.execute(update(Round).where(Round.id == UUID(frozen.round_id)).values(status='finalized'))
 
@@ -230,22 +228,6 @@ async def test_the_view_query_table(
         assert_contract_error(response, 422, 'INVALID_PAYLOAD')
 
 
-@contextmanager
-def _statements(isolated_db: Factory) -> Generator[list[str]]:
-    engine = isolated_db.kw['bind'].engine
-    sent: list[str] = []
-
-    def record(_connection: object, _cursor: object, statement: str, *_rest: object) -> None:
-        if statement.lstrip().startswith(('SELECT', 'WITH')):
-            sent.append(statement)
-
-    event.listen(engine, 'before_cursor_execute', record)
-    try:
-        yield sent
-    finally:
-        event.remove(engine, 'before_cursor_execute', record)
-
-
 async def test_more_rounds_take_no_more_queries(person: Person, project: UUID, isolated_db: Factory) -> None:
     """Count every listed round and follow its PCs at once."""
     world = await build_world(person, project, case_count=2)
@@ -254,7 +236,7 @@ async def test_more_rounds_take_no_more_queries(person: Person, project: UUID, i
     async def statements() -> list[int]:
         counts = []
         for params in ({}, {'filter': 'in_progress'}):
-            with _statements(isolated_db) as sent:
+            with statements_sent(isolated_db, starting=('SELECT', 'WITH')) as sent:
                 await _view(person, project, screen='S4', **params)
             counts.append(len(sent))
         return counts
@@ -262,7 +244,7 @@ async def test_more_rounds_take_no_more_queries(person: Person, project: UUID, i
     one = await statements()
     assert all(one)
     for number in range(29):
-        more = await next_round(person, world, f'Round {number}', world.cases)
+        more = await another_round(person, world, name=f'Round {number}')
         await place_attempt(more, isolated_db, 0, 'executing')
         await place_attempt(more, isolated_db, 1, 'recorded', verdict='PASS')
 

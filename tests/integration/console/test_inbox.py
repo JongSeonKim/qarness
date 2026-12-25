@@ -3,7 +3,7 @@
 import asyncio
 
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import timedelta
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast
@@ -34,11 +34,11 @@ from tests.support.console_accounts import API, assert_contract_error, issue_ses
 from tests.support.console_actions import cancel_run, clean_up_run, stop_run
 from tests.support.console_execution import (
     World,
+    another_round,
     build_world,
     deny_permission,
     in_another_project,
     leave_project,
-    next_round,
     other_member,
     place_attempt,
     queued_world,
@@ -48,6 +48,9 @@ from tests.support.console_execution import (
 )
 from tests.support.console_execution import (
     app as app,
+)
+from tests.support.console_execution import (
+    page_signing as page_signing,
 )
 from tests.support.console_execution import (
     person as person,
@@ -78,12 +81,12 @@ from tests.support.execution_reports import (
     unconfirmed_report,
 )
 from tests.support.project_locks import ordered_behind_row_lock
+from tests.support.sql_statements import statements_sent
 from tests.support.stored_runs import place_run
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine, Generator
 
-    from fastapi import FastAPI
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
     from backend.app.console.domain.environment import Connection
@@ -92,11 +95,6 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 type Factory = async_sessionmaker[AsyncSession]
 type Send = Callable[[], Coroutine[Any, Any, Any]]
-
-
-def _sign_pages(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
-    signing = replace(app.state.audit_cursor_settings, cursor_key=b'synthetic-page-key')
-    monkeypatch.setattr(app.state, 'audit_cursor_settings', signing)
 
 
 async def _running(person: Person, project: UUID, isolated_db: Factory) -> tuple[World, UUID]:
@@ -132,7 +130,7 @@ async def test_the_home_round_table(
     worlds: dict[int, World] = {}
     for number in sorted(numbers):
         worlds[number] = (
-            await next_round(person, worlds[1], f'Round {number}', worlds[1].cases)
+            await another_round(person, worlds[1], name=f'Round {number}')
             if worlds
             else await build_world(person, project)
         )
@@ -966,33 +964,21 @@ async def test_telling_of_many_ended_runs_takes_no_more_statements(
     """Deliver all the failures of one commit and recount the stalled wait once."""
     await queued_world(person, project)
     await store_item(isolated_db, person, project, 'wait_stalled', project)
-    engine = isolated_db.kw['bind'].engine
 
     async def statements(runs: int) -> int:
         ended = Ending(person.owner_id, 'timeout')
         changes = [RunChange(project, uuid4(), 2, ended=ended, left_waiting=True) for _ in range(runs)]
-        sent: list[str] = []
-
-        def record(_connection: object, _cursor: object, statement: str, *_rest: object) -> None:
-            sent.append(statement)
-
         async with isolated_db.begin() as db:
-            event.listen(engine, 'before_cursor_execute', record)
-            try:
+            with statements_sent(isolated_db) as sent:
                 await console_inbox.note_runs(db, person.owner_id, changes, person.clock[0])
-            finally:
-                event.remove(engine, 'before_cursor_execute', record)
         return len(sent)
 
     assert await statements(1) == await statements(50)
     assert len(await stored_items(isolated_db)) == 52
 
 
-async def test_the_pages_of_a_tab_hold_every_item_once(
-    person: Person, project: UUID, isolated_db: Factory, app: FastAPI, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_the_pages_of_a_tab_hold_every_item_once(person: Person, project: UUID, isolated_db: Factory) -> None:
     """Read fifty at a time with a key that answers only its own tab."""
-    _sign_pages(app, monkeypatch)
     world = await build_world(person, project)
     await _fill(isolated_db, person, project, world.round_id, 230)
 
@@ -1017,10 +1003,9 @@ async def test_the_pages_of_a_tab_hold_every_item_once(
 
 
 async def test_thousands_of_items_and_a_hundred_rounds_take_no_more_queries_or_rows(
-    person: Person, project: UUID, isolated_db: Factory, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+    person: Person, project: UUID, isolated_db: Factory
 ) -> None:
     """Count in the database and read only what is shown."""
-    _sign_pages(app, monkeypatch)
     world = await build_world(person, project)
     await place_attempt(world, isolated_db, 0, 'executing')
     # Half of them are done, so the first page is already full and says that another follows.
@@ -1035,7 +1020,7 @@ async def test_thousands_of_items_and_a_hundred_rounds_take_no_more_queries_or_r
         return measured
 
     for number in range(5):
-        await next_round(person, world, f'Early {number}', world.cases)
+        await another_round(person, world, name=f'Early {number}')
     [few_inbox, few_home] = await traffic()
     await _fill(isolated_db, person, project, world.round_id, 4800)
     async with isolated_db.begin() as db:
