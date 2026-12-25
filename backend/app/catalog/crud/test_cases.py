@@ -266,6 +266,18 @@ async def case_labels(db: AsyncSession, project_id: UUID, ids: set[UUID] | None)
     return [tuple(row) for row in await db.execute(stmt.order_by(TestCase.key))]
 
 
+async def case_names(db: AsyncSession, ids: set[UUID]) -> dict[UUID, tuple[str, str]]:
+    rows = await db.execute(
+        select(TestCase.id, TestCase.key, TestCaseRevision.name)
+        .join(
+            TestCaseRevision,
+            (TestCaseRevision.tc_id == TestCase.id) & (TestCaseRevision.revision == TestCase.head_revision),
+        )
+        .where(TestCase.id.in_(ids))
+    )
+    return {case_id: (key, name) for case_id, key, name in rows}
+
+
 async def lock_case(db: AsyncSession, project_id: UUID, case_id: UUID) -> None:
     """Keep the current revision of a TC from moving until the transaction ends."""
     await db.scalar(

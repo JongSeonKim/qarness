@@ -124,6 +124,7 @@ async def exchange(
                 now=outcome.exchanged_at,
                 review_dispatch_enabled=review_dispatch_enabled,
                 changes=previous,
+                causes={'generation'},
             )
         woken = await task_wake.targets(db)
     wake(woken)
@@ -139,6 +140,8 @@ async def _end_previous_device_work(db: AsyncSession, issued: IssuedToken) -> la
     await review_work.stop_started(db, owner_id, generation=generation, now=now)
     await review_work.hand_over_unstarted(db, owner_id, generation=generation, now=now)
     stopped.runs.extend(returned)
+    if returned:
+        stopped.work.add('phase')
     return stopped
 
 

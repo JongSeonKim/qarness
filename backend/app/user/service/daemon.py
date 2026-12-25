@@ -73,6 +73,7 @@ from backend.app.user.domain.daemon import (
 from backend.app.user.domain.daemon import PairingView as PairingView
 from backend.app.user.domain.daemon import PreparedPairing as PreparedPairing
 from backend.app.user.domain.daemon import ProviderSetting as ProviderSetting
+from backend.app.user.domain.daemon import ReceivedReport as ReceivedReport
 from backend.app.user.domain.daemon import Refusal as Refusal
 from backend.app.user.domain.daemon import Replaces as Replaces
 from backend.app.user.domain.daemon import RetiredDevice as RetiredDevice
@@ -1233,7 +1234,10 @@ async def record_heartbeat(
             observed_at=report.observed_at,
             now=credential.now,
         )
+    replaced = None
     if verdict == 'adopt':
+        if row is not None:
+            replaced = daemon_domain.ReceivedReport(_stored_report(row), row.last_seen_at)
         if row is None:
             row = user_model.DaemonObservation(owner_id=credential.owner_id, epoch=credential.epoch)
             _store_report(row, report, credential.now)
@@ -1246,6 +1250,7 @@ async def record_heartbeat(
         stored=verdict == 'adopt',
         owner_id=credential.owner_id,
         received_at=credential.now,
+        replaced=replaced,
     )
 
 

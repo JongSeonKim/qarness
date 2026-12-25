@@ -1,6 +1,6 @@
 """Shared fixtures, worlds and access changes for console execution tests."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -204,6 +204,28 @@ async def build_world(
     assert created.status_code == 201, created.text
     built.round_id = created.json()['roundId']
     return built
+
+
+async def in_another_project(person: Person, world: World, *, key: str = 'QB', case_count: int = 1) -> World:
+    """The same person with the same profiles in a round of another project."""
+    owner = person.owner_id
+    async with person.sessions.begin() as db:
+        project = await projects.create_project(db, key=key, name=key)
+        db.add(SutTarget(project_id=project.id, name='web', url=SUT['web'], kind='none'))
+        db.add(AccountProject(account_id=owner, project_id=project.id))
+        cases = []
+        for number in range(case_count):
+            content = test_cases.CaseContent(
+                f'Logout {number}', 'Sign out', False, (test_cases.Step('Open', 'Shown.'),), ()
+            )
+            cases.append((await test_cases.create_case(db, project.id, content, actor_id=owner)).id)
+    body = {'name': 'Other', 'sutVersion': 'v1', 'sutUrls': SUT, 'tcIds': [str(case) for case in cases]}
+    body['profiles'] = {role: str(world.profiles[letter]) for role, letter in world.chosen.items()}
+    created = await person.client.post(
+        f'{API}/projects/{project.id}/rounds', headers=person.headers | {'Idempotency-Key': str(uuid4())}, json=body
+    )
+    assert created.status_code == 201, created.text
+    return replace(world, project_id=project.id, round_id=created.json()['roundId'], cases=cases)
 
 
 async def send_control(

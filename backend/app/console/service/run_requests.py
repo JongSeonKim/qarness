@@ -234,7 +234,9 @@ async def _settle(
         else:
             await rounds.update_round(db, project_id, row, owner, now)
             await replay.finish_item(db, item.item_id, accepted.result)
-            await changes_crud.record_run_added(db, project_id, round_id, row.version + 1, accepted.run_id, now)
+            await changes_crud.record_run_added(
+                db, project_id, round_id, row.version + 1, accepted.run_id, now, requester_id=owner
+            )
         settled = await replay.read_item(db, item.item_id)
         woken = await task_wake.targets(db)
     wake(woken)

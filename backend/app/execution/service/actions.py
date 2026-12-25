@@ -161,7 +161,11 @@ async def request_stop(
     assert display is not None
     return StopResult(
         display=display,
-        changes=Changes(runs=[RunChange(found.project_id, run.id, version)]),
+        # An exit nobody confirmed is still said before the stop.
+        changes=Changes(
+            runs=[RunChange(found.project_id, run.id, version)],
+            work=set() if display.exit_unconfirmed else {'phase'},
+        ),
         notice=_notice(found, assignment),
     )
 
@@ -213,7 +217,7 @@ async def record_cleanup(
         recorded_at=now,
         preserved_count=preserved,
         exit_confirmed_at=await actions_crud.exit_confirmed_at(db, job.id),
-        changes=Changes(round_changes, [RunChange(found.project_id, run.id, version)]),
+        changes=Changes(round_changes, [RunChange(found.project_id, run.id, version)], {'membership'}),
     )
 
 

@@ -117,11 +117,19 @@ class SessionSnapshot:
 
 
 @dataclass(frozen=True, slots=True)
+class ReceivedReport:
+    report: HeartbeatReport
+    received_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
 class HeartbeatReceipt:
     accepted: bool
     stored: bool
     owner_id: UUID
     received_at: datetime
+    # What a stored report took the place of; nothing for the first one of a registration.
+    replaced: ReceivedReport | None = None
 
 
 @dataclass(frozen=True, slots=True)

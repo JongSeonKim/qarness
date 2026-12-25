@@ -207,6 +207,11 @@ async def validate_case_tools(db: AsyncSession, project_id: UUID, tool_ids: tupl
         raise ToolReferenceMissingError
 
 
+async def case_names(db: AsyncSession, ids: set[UUID]) -> dict[UUID, tuple[str, str]]:
+    """Each TC's key and current name, of any project; the caller has checked who may read them."""
+    return await test_cases_crud.case_names(db, ids)
+
+
 async def case_labels(db: AsyncSession, project_id: UUID, ids: set[UUID] | None = None) -> list[tuple[UUID, str, str]]:
     if ids == set():
         return []

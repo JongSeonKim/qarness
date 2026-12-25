@@ -134,12 +134,14 @@ async def _apply(
         now = await _disable(db, actor, locked[target], body.expected_version, event)
     elif isinstance(body, ChangeRole) and not await _change_role(db, actor, locked[target], body.role, event):
         return
+    # A changed role reads another set of projects; of the assignments only a difference does.
+    access_changed = isinstance(body, ChangeRole)
     disabled = isinstance(body, _Disable)
     waiting = await execution_work.unstarted_rounds(db, target) if disabled else set()
     affected = await rounds.lock_affected(db, target, shared=waiting)
     returned = await execution_work.withdraw_unstarted(db, target, now=now) if disabled else []
     if isinstance(body, ProjectAssignments):
-        await _update_assignments(
+        access_changed = await _update_assignments(
             db,
             actor_id=actor.account.id,
             actor_role=actor.role,
@@ -157,12 +159,16 @@ async def _apply(
             target,
             now=now,
             review_dispatch_enabled=body.review_dispatch_enabled,
-            changes=launches.Changes(replaced, returned),
+            changes=launches.Changes(replaced, returned, {'phase'} if returned else set()),
             inbox=recipients,
         )
     else:
         await changes_crud.record_changes(
-            db, [(item.project_id, item.round_id, item.version) for item in replaced], recipients, now
+            db,
+            [(item.project_id, item.round_id, item.version) for item in replaced],
+            recipients,
+            now,
+            work={target: {'access'}} if access_changed else None,
         )
 
 
@@ -300,7 +306,8 @@ async def _update_assignments(
     target_id: UUID,
     project_ids: list[UUID],
     request_id: UUID,
-) -> None:
+) -> bool:
+    """Replace the assignments and report whether any project was added or removed."""
     if not await accounts.is_web_account(db, target_id) or not await catalog_projects.active_projects_exist(
         db, project_ids
     ):
@@ -317,3 +324,4 @@ async def _update_assignments(
         project_ids=changed_ids,
         project_names=project_names,
     )
+    return bool(changed)

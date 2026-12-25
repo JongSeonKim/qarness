@@ -53,7 +53,8 @@ async def claim(
     if again is not None:
         if permitted and (projects is None or again.project_id in projects):
             return again.offer
-        await signal_runs(db, await dispatch.return_unstarted(db, owner_id, job_id=again.offer.job_id, now=now), now)
+        returned = await dispatch.return_unstarted(db, owner_id, job_id=again.offer.job_id, now=now)
+        await signal_runs(db, owner_id, returned, now)
         return None
     if not permitted:
         return None
@@ -86,19 +87,23 @@ async def claim(
         claim=limit > 0,
         now=now,
     )
-    await signal_runs(db, turn.changes, now)
+    await signal_runs(db, owner_id, turn.changes, now)
     return turn.offer
 
 
-async def signal_runs(db: AsyncSession, changes: list[dispatch.RunChange], now: datetime) -> None:
-    """Record one signal for each run whose screen changed. No business row is locked after this."""
-    await signal(db, launches.Changes(runs=changes), now)
+async def signal_runs(db: AsyncSession, owner_id: UUID, changes: list[dispatch.RunChange], now: datetime) -> None:
+    """Signal the owner's runs that were given, taken back or wait for another reason.
+
+    No business row is locked after this.
+    """
+    await signal(db, owner_id, launches.Changes(runs=changes, work={'phase'} if changes else set()), now)
 
 
-async def signal(db: AsyncSession, changes: launches.Changes, now: datetime) -> None:
-    """Record one signal for each round and run whose screen changed. No business row is locked after this.
+async def signal(db: AsyncSession, owner_id: UUID, changes: launches.Changes, now: datetime) -> None:
+    """Record one signal for each round and run whose screen changed, and one for the owner's work.
 
-    One call signals everything a transaction changed, so that stream heads are taken in one order.
+    No business row is locked after this. One call signals everything a transaction changed, so that stream heads are
+    taken in one order.
     """
     await changes_crud.record_changes(
         db,
@@ -106,4 +111,5 @@ async def signal(db: AsyncSession, changes: launches.Changes, now: datetime) -> 
         set(),
         now,
         runs=[(change.project_id, change.run_id, change.version) for change in changes.runs],
+        work={owner_id: changes.work},
     )

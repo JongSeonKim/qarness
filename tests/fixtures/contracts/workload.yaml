@@ -1,0 +1,106 @@
+# qarness-bmad 51f1b4e Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution
+# contract.yaml의 상단바 자료형과 contract-tests.yaml의 workload_* 표 가운데 서버 규칙이다. 칩 문구와 탭 규칙은 화면 몫이다.
+# WorkloadSlots의 원본은 연결 상태 계약의 Slots다.
+$defs:
+  Capacity: {type: object, additionalProperties: false, required: [used, total], properties: {used: {$ref: '#/$defs/Count'}, total: {$ref: '#/$defs/Count'}}}
+  Count: {type: integer, minimum: 0}
+  Cursor: {type: string, pattern: '^[A-Za-z0-9_-]{1,1024}$'}
+  Id: {type: string, format: uuid}
+  Positive: {type: integer, minimum: 1}
+  Provider: {enum: [codex, claude]}
+  ReviewWaitReason: {enum: [slot, connection, login, not_ready, isolation_not_ready, isolation_unknown, profile_required, provider_disabled, provider_not_installed, role_unsupported, model_unavailable, effort_unsupported]}
+  SlotWait: {type: object, additionalProperties: false, required: [provider, scope], properties: {provider: {$ref: '#/$defs/Provider'}, scope: {enum: [pc, provider, both, unknown]}}}
+  TcWaitReason: {enum: [person_limit, exclusive, slot, connection, login, cleanup, not_ready, isolation_not_ready, isolation_unknown, provider_not_installed, role_unsupported, model_unavailable, effort_unsupported]}
+  Text: {type: string, pattern: \S}
+  Time: {type: string, format: date-time}
+  WaitReason: {enum: [person_limit, exclusive, slot, connection, login, cleanup, not_ready, isolation_not_ready, isolation_unknown, profile_required, provider_disabled, provider_not_installed, role_unsupported, model_unavailable, effort_unsupported]}
+  Workload: {type: object, additionalProperties: false, required: [view, asOf, cursor, selfSeq, version, connection, slots, running, waiting, waitingReview, reserved], properties: {view: {enum: [summary, jobs]}, asOf: {$ref: '#/$defs/Time'}, cursor: {$ref: '#/$defs/Cursor'}, selfSeq: {$ref: '#/$defs/Count'}, version: {$ref: '#/$defs/Count'}, connection: {enum: [none, connected, unconfirmed, offline, update_required, reconnect_required, disconnected]}, slots: {oneOf: [{$ref: '#/$defs/WorkloadSlots'}, {type: 'null'}]}, running: {$ref: '#/$defs/Count'}, waiting: {$ref: '#/$defs/Count'}, waitingReview: {$ref: '#/$defs/Count'}, reserved: {$ref: '#/$defs/Count'}, items: {type: array, maxItems: 50, uniqueItems: true, items: {$ref: '#/$defs/WorkloadJob'}}, nextPage: {oneOf: [{$ref: '#/$defs/Cursor'}, {type: 'null'}]}}, allOf: [{if: {properties: {view: {const: jobs}}}, then: {required: [items, nextPage]}, else: {not: {anyOf: [{required: [items]}, {required: [nextPage]}]}}}, {if: {properties: {connection: {const: connected}}}, else: {properties: {slots: {type: 'null'}}}}, {if: {properties: {slots: {type: 'null'}}}, then: {properties: {items: {items: {properties: {slotWait: {properties: {scope: {const: unknown}}}}}}}}}]}
+  WorkloadJob: {type: object, additionalProperties: false, required: [jobId, projectId, projectName, roundId, roundNo, roundName, tcId, tcKey, tcName, runId, attemptNo, role, state, phase, since], properties: {jobId: {$ref: '#/$defs/Id'}, projectId: {$ref: '#/$defs/Id'}, projectName: {$ref: '#/$defs/Text'}, roundId: {$ref: '#/$defs/Id'}, roundNo: {$ref: '#/$defs/Positive'}, roundName: {type: [string, 'null']}, tcId: {$ref: '#/$defs/Id'}, tcKey: {$ref: '#/$defs/Text'}, tcName: {$ref: '#/$defs/Text'}, runId: {$ref: '#/$defs/Id'}, attemptNo: {$ref: '#/$defs/Positive'}, role: {enum: [tc, review]}, reviewAttemptId: {$ref: '#/$defs/Id'}, state: {enum: [waiting, running]}, phase: {enum: [queued, offered, reserved, starting, executing, reviewing, stopping, finishing, exit_unconfirmed]}, since: {$ref: '#/$defs/Time'}, waitReason: {oneOf: [{$ref: '#/$defs/WaitReason'}, {type: 'null'}]}, slotWait: {$ref: '#/$defs/SlotWait'}, waitProvider: {enum: [codex, claude]}, activeStep: {oneOf: [{type: 'null'}, {type: object, additionalProperties: false, required: [position, total, title], properties: {position: {$ref: '#/$defs/Positive'}, total: {$ref: '#/$defs/Positive'}, title: {$ref: '#/$defs/Text'}}}]}}, allOf: [{if: {properties: {state: {const: waiting}}}, then: {required: [waitReason], properties: {phase: {enum: [queued, offered, reserved]}}}, else: {not: {required: [waitReason]}, properties: {phase: {enum: [starting, executing, reviewing, stopping, finishing, exit_unconfirmed]}}}}, {if: {properties: {role: {const: review}}}, then: {required: [reviewAttemptId], properties: {phase: {not: {const: executing}}, waitReason: {oneOf: [{$ref: '#/$defs/ReviewWaitReason'}, {type: 'null'}]}}}, else: {not: {required: [reviewAttemptId]}, properties: {phase: {not: {const: reviewing}}, waitReason: {oneOf: [{$ref: '#/$defs/TcWaitReason'}, {type: 'null'}]}}}}, {if: {required: [waitReason], properties: {waitReason: {const: slot}}}, then: {required: [slotWait], properties: {phase: {enum: [queued, offered, reserved]}}}, else: {not: {required: [slotWait]}}}, {if: {required: [waitReason], properties: {waitReason: {const: not_ready}}}, then: {required: [waitProvider]}, else: {not: {required: [waitProvider]}}}, {if: {properties: {phase: {const: executing}}}, then: {required: [activeStep]}, else: {not: {required: [activeStep]}}}]}
+  WorkloadQuery: {type: object, additionalProperties: false, properties: {view: {enum: [summary, jobs], default: summary}, pageAfter: {$ref: '#/$defs/Cursor'}}, if: {required: [pageAfter]}, then: {required: [view], properties: {view: {const: jobs}}}}
+  WorkloadSlots: {type: object, additionalProperties: false, required: [used, total, byProvider, observedAt], properties: {used: {$ref: '#/$defs/Count'}, total: {$ref: '#/$defs/Count'}, observedAt: {$ref: '#/$defs/Time'}, byProvider: {type: object, additionalProperties: false, required: [codex, claude], properties: {codex: {oneOf: [{$ref: '#/$defs/Capacity'}, {type: 'null'}]}, claude: {oneOf: [{$ref: '#/$defs/Capacity'}, {type: 'null'}]}}}}}
+# [요청의 query, 받을 수 있음]
+query_cases:
+  - [{}, true]
+  - [{view: summary}, true]
+  - [{view: jobs, pageAfter: next_page}, true]
+  - [{pageAfter: next_page}, false]
+  - [{view: summary, pageAfter: next_page}, false]
+  - [{userId: 02020202-0202-4202-8202-020202020202}, false]
+  - [{view: jobs, projectId: 02020202-0202-4202-8202-020202020202}, false]
+  - [{view: jobs, deviceId: 01010101-0101-4101-8101-010101010101}, false]
+# [작업 ID, 종류, 실행 요청자, 재검토 요청자, 프로젝트, 단계, 예상 분류]
+workload_jobs:
+  - [1, tc, a, null, P, executing, running]
+  - [1, tc, a, null, P, executing, running]
+  - [2, tc, b, null, P, executing, hidden]
+  - [3, automatic_review, a, null, Q, reviewing, running]
+  - [4, retried_review, a, b, P, reviewing, hidden]
+  - [5, retried_review, b, a, Q, reserved, waiting]
+  - [6, tc, a, null, Q, offered, waiting]
+  - [7, tc, a, null, P, queued, waiting]
+  - [8, tc, a, null, R, starting, hidden]
+  - [9, tc, a, null, P, recorded, hidden]
+  - [10, automatic_review, a, null, P, completed, hidden]
+  - [11, tc, a, null, P, aborted, hidden]
+  - [12, tc, a, null, P, exit_unconfirmed, running]
+  - [13, tc, a, null, P, stopping, running]
+  - [14, automatic_review, a, null, Q, finishing, running]
+  - [15, retried_review, b, a, Q, failed, hidden]
+  - [16, tc, a, null, Q, starting, running]
+  - [17, tc, a, null, R, queued, hidden]
+# [유효 범위, PC 상태, 슬롯 관측, 진행 수, 대기 수, 칩에서 사용할 분자와 분모]
+workload_counts:
+  - [[P, Q], connected, [3, 3], 6, 3, [3, 3]]
+  - [[P], offline, [2, 3], 3, 1, null]
+  - [[Q], connected, [1, 3], 3, 2, [1, 3]]
+  - [[], connected, [2, 3], 0, 0, [2, 3]]
+# [한 트랜잭션의 변경, 팝오버 열림, 전송 범위, 다시 읽을 뷰]
+workload_events:
+  - [[membership], false, summary, summary]
+  - [[state, step], true, summary, jobs]
+  - [[slots], false, summary, summary]
+  - [[provider_slots], false, summary, summary]
+  - [[provider_slots, wait_reason], true, summary, jobs]
+  - [[connection], true, summary, jobs]
+  - [[generation], false, summary, summary]
+  - [[access], true, summary, jobs]
+  - [[step], false, detail, null]
+  - [[step], true, detail, jobs]
+  - [[wait_reason, phase], true, detail, jobs]
+  - [[label], false, detail, null]
+  - [[identical_observation, elapsed, duplicate_report], true, null, null]
+# [기존 페이지 키의 바인딩에서 달라진 값, 결과] 단계만 변경되면 정렬은 유지한다.
+workload_pages:
+  - [[], 200]
+  - [[phase], 200]
+  - [[session], 422]
+  - [[account], 422]
+  - [[access_revision], 422]
+  - [[generation], 422]
+  - [[order_revision], 422]
+  - [[last_key], 422]
+# [PC 슬롯 관측, 고정 프로바이더, 작업 대기 사유, slotWait.scope 또는 필드 생략]
+workload_slot_wait:
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 1, total: 3, byProvider: {codex: {used: 1, total: 1}, claude: {used: 0, total: 3}}}, codex, slot, provider]
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 1, total: 3, byProvider: {codex: {used: 1, total: 1}, claude: {used: 0, total: 3}}}, claude, slot, unknown]
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 1, total: 3, byProvider: {codex: {used: 1, total: 1}, claude: {used: 0, total: 3}}}, claude, null, null]
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 2, total: 2, byProvider: {codex: {used: 1, total: 1}, claude: {used: 1, total: 3}}}, claude, slot, pc]
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 2, total: 2, byProvider: {codex: {used: 1, total: 1}, claude: {used: 1, total: 3}}}, codex, slot, both]
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 0, total: 3, byProvider: {codex: {used: 0, total: 1}, claude: {used: 0, total: 3}}}, codex, slot, unknown]
+  - [null, codex, slot, unknown]
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 1, total: 3, byProvider: {codex: null, claude: {used: 0, total: 3}}}, codex, slot, unknown]
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 1, total: 3, byProvider: {codex: {used: 1, total: 1}, claude: {used: 0, total: 3}}}, codex, person_limit, null]
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 1, total: 3, byProvider: {codex: {used: 1, total: 1}, claude: {used: 0, total: 3}}}, codex, login, null]
+# [변경 전, 변경 후, 신호] 합계가 같아도 구독별 점유·한도가 바뀔 수 있다.
+workload_slot_changes:
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 1, total: 3, byProvider: {codex: {used: 1, total: 1}, claude: {used: 0, total: 3}}}, {observedAt: '2000-01-01T00:00:00Z', used: 1, total: 3, byProvider: {codex: {used: 1, total: 1}, claude: {used: 0, total: 3}}}, null]
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 1, total: 3, byProvider: {codex: {used: 1, total: 1}, claude: {used: 0, total: 3}}}, {observedAt: '2000-01-01T00:00:15Z', used: 1, total: 3, byProvider: {codex: {used: 1, total: 1}, claude: {used: 0, total: 3}}}, null]
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 1, total: 3, byProvider: {codex: {used: 1, total: 1}, claude: {used: 0, total: 3}}}, {observedAt: '2000-01-01T00:00:00Z', used: 1, total: 3, byProvider: {codex: {used: 0, total: 1}, claude: {used: 1, total: 3}}}, summary]
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 1, total: 3, byProvider: {codex: {used: 1, total: 1}, claude: {used: 0, total: 3}}}, {observedAt: '2000-01-01T00:00:00Z', used: 1, total: 3, byProvider: {codex: {used: 1, total: 2}, claude: {used: 0, total: 3}}}, summary]
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 1, total: 3, byProvider: {codex: {used: 1, total: 1}, claude: {used: 0, total: 3}}}, null, summary]
+# [슬롯 관측, 받을 수 있음] 두 프로바이더의 합과 전체는 다를 수 있다.
+workload_slot_observation:
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 2, total: 3, byProvider: {codex: {used: 1, total: 1}, claude: {used: 1, total: 3}}}, true]
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 1, total: 3, byProvider: {codex: {used: 1, total: 1}, claude: {used: 1, total: 3}}}, true]
+  - [{observedAt: '2000-01-01T00:00:00Z', used: 2, total: 3, byProvider: {codex: null, claude: null}}, true]
+  - [{used: 1, total: 3, byProvider: {codex: null, claude: null}}, false]

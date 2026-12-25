@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from backend.app.console.crud import changes as changes_crud
 from backend.app.console.domain import environment as judgement
+from backend.app.console.domain import workload as workload_rules
 from backend.app.console.schema import environment as schema
 from backend.app.execution.service import device_work as execution_work
 from backend.app.review.service import device_work as review_work
@@ -166,7 +167,7 @@ def environment_view(
         setup_completed_at=facts.setup_completed_at,
         review_held=not review_dispatch_enabled,
         active_jobs=active_jobs,
-        slots=_slots(slots),
+        slots=slots_view(slots),
         tc_execution=_execution(judgement.tc_execution(surroundings, default_choice)),
         providers=schema.Providers(codex=_provider(providers['codex']), claude=_provider(providers['claude'])),
         profiles=profiles,
@@ -244,7 +245,7 @@ def _provider(state: judgement.ProviderState) -> schema.ProviderView:
     )
 
 
-def _slots(slots: judgement.SlotState | None) -> schema.Slots | None:
+def slots_view(slots: judgement.SlotState | None) -> schema.Slots | None:
     if slots is None:
         return None
     by_provider = {
@@ -292,11 +293,15 @@ async def publish_view(
     change: ViewChange = 'daemon.readiness_changed',
     changes: launches.Changes | None = None,
     inbox: Collection[UUID] = (),
+    causes: Collection[workload_rules.Cause] = (),
+    heartbeat: user_daemon.HeartbeatReceipt | None = None,
 ) -> None:
     """Store the owner's view as it reads now and signal what that changes.
 
     A first completed setup is recorded, the owner is told when the view reads differently, and the open runs are told
-    when the connection or session they are shown through is another one than was last announced.
+    when the connection or session they are shown through is another one than was last announced. The owner's work and
+    slots are told of another connection, of other slots than ``heartbeat`` took the place of and of what ``causes``
+    and ``changes`` name.
 
     The caller holds the daemon owner lock, has flushed what it wrote, and takes no further business row afterwards:
     the runs are locked here and the stream heads are last. It records no signal of its own, so that stream heads are
@@ -314,6 +319,11 @@ async def publish_view(
     current = _link(facts)
     announced = judgement.Link(cast('judgement.Connection', facts.announced_connection), facts.announced_session_id)
     shift = judgement.link_shift(announced, current)
+    workload: set[workload_rules.Cause] = set(causes)
+    if shift == 'connection':
+        workload.add('connection')
+    if heartbeat is not None and heartbeat.stored:
+        workload |= _slot_causes(heartbeat.replaced, facts, now=now)
     runs = []
     if shift is not None:
         runs = await execution_work.raise_link_versions(db, owner_id, unsettled_only=shift == 'session')
@@ -328,16 +338,27 @@ async def publish_view(
     )
     if changes is not None:
         runs = [*changes.runs, *runs]
+        workload |= changes.work
     await changes_crud.record_view_changes(
         db,
         owner_id,
         now,
         daemon=None if advanced is None else (change, *advanced),
-        workload=shift == 'connection',
+        workload=workload,
         rounds=[(item.project_id, item.round_id, item.version) for item in changes.rounds] if changes else [],
         runs=[(run.project_id, run.run_id, run.version) for run in runs],
         inbox=inbox,
     )
+
+
+def _slot_causes(
+    replaced: user_daemon.ReceivedReport | None, facts: user_daemon.EnvironmentFacts, *, now: datetime
+) -> set[workload_rules.Cause]:
+    """What the stored report changed of the slots that would have been shown just before it."""
+    before = None
+    if replaced is not None:
+        before = judgement.slot_state(replaced.report, received_at=replaced.received_at, now=now)
+    return workload_rules.slot_causes(before, surroundings_of(facts, now=now).slots)
 
 
 def _link(facts: user_daemon.EnvironmentFacts) -> judgement.Link:

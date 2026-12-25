@@ -59,7 +59,7 @@ async def revoke(
             owner_id,
             now=outcome.retired_at,
             review_dispatch_enabled=review_dispatch_enabled,
-            changes=launches.Changes(runs=returned),
+            changes=launches.Changes(runs=returned, work={'phase'} if returned else set()),
         )
         woken = await task_wake.targets(db)
     wake(woken)
