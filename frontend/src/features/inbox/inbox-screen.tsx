@@ -33,17 +33,17 @@ const emptyTitles: Record<InboxTab, string> = {
 
 type Mark = Pick<InboxChange, 'snoozed' | 'completed'>
 
-/** 세션이 끝났거나 탭의 계정이 바뀌어 거절됐다. 서버는 탭의 계정이 다르면 FORBIDDEN으로 답한다. */
+/** 세션이 끝났거나 탭의 계정이 바뀌어 거절됐다. */
 function isSessionLost(error: unknown, user: string) {
   return (
     isSessionFailure(error) ||
-    (error instanceof AccountError &&
-      (error.status === 401 || error.code === 'WRONG_OWNER' || error.code === 'FORBIDDEN')) ||
+    (error instanceof AccountError && (error.status === 401 || error.code === 'WRONG_OWNER')) ||
     tabUser() !== user
   )
 }
 
-const isScopeDenied = (error: unknown) => error instanceof AccountError && error.code === 'SCOPE_DENIED'
+/** 권한이 없거나 탭의 계정이 세션과 다르다. 세션을 다시 읽어야 어느 쪽인지 안다. */
+const isForbidden = (error: unknown) => error instanceof AccountError && error.code === 'FORBIDDEN'
 
 /** 바꾼 뒤와 바꾸지 못한 때의 안내, 되돌리는 값이다. */
 function moved(change: Mark): { message: string; failure: string; undo: Mark } {
@@ -165,7 +165,13 @@ export function InboxScreen({
       () => setSeen((ids) => new Set(ids).add(id)),
       (error: unknown) => {
         if (isSessionLost(error, user)) reread()
-        else if (isScopeDenied(error)) void reload()
+        else if (isForbidden(error))
+          void reloadSession().then(
+            (current) => {
+              if (current === user) void reload()
+            },
+            () => null,
+          )
       },
     )
   })
@@ -242,8 +248,13 @@ export function InboxScreen({
       } catch (error) {
         if (!mounted.current) return
         if (isSessionLost(error, user)) loseSession()
-        else if (isScopeDenied(error)) void reload()
-        else if (error instanceof AccountError && error.status === 404) {
+        else if (isForbidden(error)) {
+          const current = await reloadSession().catch(() => undefined)
+          if (!mounted.current) return
+          // 계정이 바뀌었거나 세션이 끝났으면 앱이 로그인 화면을 보이므로 따로 알리지 않는다.
+          if (current === user) void reload()
+          else if (current === undefined) failed()
+        } else if (error instanceof AccountError && error.status === 404) {
           settled?.()
           if (opened.current === id) drop()
           await reload()

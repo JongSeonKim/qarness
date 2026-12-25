@@ -109,6 +109,13 @@ export function HaltDialog({
         await reloadSession().catch(() => null)
         return
       }
+      // 서버는 권한이 없어도, 탭의 계정이 세션과 달라도 FORBIDDEN으로 답한다.
+      if (error instanceof AccountError && error.code === 'FORBIDDEN') {
+        const current = await reloadSession().catch(() => undefined)
+        // 계정이 바뀌었거나 세션이 끝났으면 앱이 로그인 화면을 보이므로 따로 알리지 않는다.
+        if (current === user || current === undefined) setProblem(failedMessage)
+        return
+      }
       if (error instanceof AccountError && error.status === 409 && haltRefusalCodes[kind].has(error.code)) {
         rejected({ runId: target.runId, kind, code: error.code })
         return

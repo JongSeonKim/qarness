@@ -31,7 +31,7 @@ afterEach(() => vi.useRealTimers())
 const id = (number: number) => `dddddddd-0000-4000-8000-${String(number).padStart(12, '0')}`
 const requestedAt = '2026-12-20T05:00:00Z'
 const startedAt = '2026-12-21T06:00:00Z'
-const denied = () => HttpResponse.json({ code: 'SCOPE_DENIED' }, { status: 403 })
+const denied = () => HttpResponse.json({ code: 'FORBIDDEN' }, { status: 403 })
 const failed = () => HttpResponse.json({ code: 'RETRY_LATER' }, { status: 503 })
 
 /** 놓아줄 때까지 답을 붙들어 둔다. */
