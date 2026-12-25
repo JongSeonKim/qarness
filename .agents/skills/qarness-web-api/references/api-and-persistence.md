@@ -13,7 +13,7 @@ the area's `openapi/` directory.
 Route names must be unique because the registrar uses them as operation IDs.
 Export the schema with `uv run python -m backend.core.export_openapi` using the
 controller settings. Use the owning contract for public shapes.
-웹 OpenAPI는 콘솔·설정·작성 경로를 다룬다.
+웹 OpenAPI는 콘솔·설정·작성 경로와 `/v1`의 실행 환경(대몬) 경로를 다룬다.
 
 ## Validation, errors and replay
 

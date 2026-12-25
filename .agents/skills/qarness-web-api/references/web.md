@@ -23,5 +23,7 @@ Build the static console into the controller image and serve it from the
 controller origin. Keep static asset handling separate from SPA navigation.
 Apply E05 `x-setup-gate` before SPA fallback and ordinary API routing.
 
-The registrar serves only build assets under `/assets/` and the two public
-favicons. Add SPA navigation at the setup-aware composition boundary.
+The registrar serves build assets under `/assets/`, the two public favicons
+and the SPA fallback (`register_console_navigation`). Unknown paths under
+`/api`, `/assets` and `/v1`, and paths with a file extension, return 404
+instead of the SPA page.

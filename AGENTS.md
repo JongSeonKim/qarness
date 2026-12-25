@@ -50,6 +50,8 @@
 | `review` | 검토·열람 기록, 사람 판단, 확인 대상과 확정 차단 |
 | `proposal` | 변경 제안과 사람 결정, 회차 확정과 첨부 고정 |
 | `console` | 웹 API의 서비스 조합과 SSE |
+| `author` | 작성 키로 인증하는 작성 도구 API. 다른 기능의 공개 서비스를 조합한다 |
+| `daemon` | 실행 환경(PC) 등록·인증·제어 API. 다른 기능의 공개 서비스를 조합한다 |
 
 에픽별 작업 범위는 스파인 「기능과 에픽 매핑」, 계층과 import 규칙은 [API 아키텍처](.agents/skills/qarness-web-api/references/architecture.md)를 따른다.
 
