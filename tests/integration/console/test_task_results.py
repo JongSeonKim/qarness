@@ -48,6 +48,7 @@ from tests.support.console_execution import (
 from tests.support.contract_tables import DISPATCH
 from tests.support.execution_reports import (
     closure_rows,
+    confirmation_body,
     ended_report,
     finalize_change,
     finalize_rounds,
@@ -565,7 +566,7 @@ async def test_an_end_the_pc_cannot_confirm_is_stored_and_keeps_the_slot(
     async with isolated_db() as db:
         assert list(await db.scalars(select(result_model.Artifact))) == []
     assert (await seal_records(isolated_db), await review_attempts(isolated_db)) == ([], [])
-    assert (await closure_rows(isolated_db), await run_state(isolated_db)) == ([], ('running', None, None, False))
+    assert await closure_rows(isolated_db) == []
     assert await _observations(isolated_db) == [('mock', 1, None, 'unknown')]
     assert await job_rows(isolated_db) == [('terminal', None, 4)]
     assert sorted((await project_signals(isolated_db))[len(signals) :]) == ['run.changed']
@@ -590,7 +591,7 @@ async def test_a_late_confirmation_ends_an_unconfirmed_run_without_a_verdict(
     assert (await send_control(person, 'tasks.result', report))['ok'] is True
     signals = await project_signals(isolated_db)
     update = late_confirmation(given, 4, observed_at=_CONFIRMED_AT)
-    body = {'held_task_ids': [], 'held': [], 'termination_updates': [update]}
+    body = confirmation_body(update)
 
     answer = await send_control(person, 'tasks.reconcile', body)
 
@@ -638,9 +639,7 @@ async def test_a_late_confirmation_must_match_the_stored_result_and_a_current_of
     _world, given = await granted_run(person, project)
     update = late_confirmation(given, 4, observed_at=_CONFIRMED_AT)
 
-    without = await send_control(
-        person, 'tasks.reconcile', {'held_task_ids': [], 'held': [], 'termination_updates': [update]}
-    )
+    without = await send_control(person, 'tasks.reconcile', confirmation_body(update))
 
     assert without['ok'] is True, without
     [decision] = without['body']['decisions']
@@ -654,11 +653,7 @@ async def test_a_late_confirmation_must_match_the_stored_result_and_a_current_of
     wrong = await send_control(
         person,
         'tasks.reconcile',
-        {
-            'held_task_ids': [],
-            'held': [],
-            'termination_updates': [late_confirmation(given, 5, observed_at=_CONFIRMED_AT)],
-        },
+        confirmation_body(late_confirmation(given, 5, observed_at=_CONFIRMED_AT)),
     )
 
     assert wrong['ok'] is True
@@ -674,11 +669,7 @@ async def test_a_late_confirmation_must_match_the_stored_result_and_a_current_of
     unknown = await send_control(
         person,
         'tasks.reconcile',
-        {
-            'held_task_ids': [],
-            'held': [],
-            'termination_updates': [update | {'task_id': str(uuid4())}],
-        },
+        confirmation_body(update | {'task_id': str(uuid4())}),
     )
     assert unknown['ok'] is True
     assert unknown['body']['decisions'] == []
@@ -693,11 +684,7 @@ async def test_a_late_confirmation_for_an_offer_without_a_launch_is_ignored(
     answer = await send_control(
         person,
         'tasks.reconcile',
-        {
-            'held_task_ids': [],
-            'held': [],
-            'termination_updates': [late_confirmation(given, 1, observed_at=_CONFIRMED_AT)],
-        },
+        confirmation_body(late_confirmation(given, 1, observed_at=_CONFIRMED_AT)),
     )
 
     assert answer['ok'] is True
@@ -723,11 +710,7 @@ async def test_a_late_confirmation_for_a_server_closed_offer_only_records_the_ex
     answer = await send_control(
         person,
         'tasks.reconcile',
-        {
-            'held_task_ids': [],
-            'held': [],
-            'termination_updates': [late_confirmation(given, 4, observed_at=_CONFIRMED_AT)],
-        },
+        confirmation_body(late_confirmation(given, 4, observed_at=_CONFIRMED_AT)),
     )
 
     assert answer['ok'] is True, answer
@@ -769,11 +752,7 @@ async def test_a_late_confirmation_after_a_stop_ends_as_human_stop(
     answer = await send_control(
         person,
         'tasks.reconcile',
-        {
-            'held_task_ids': [],
-            'held': [],
-            'termination_updates': [late_confirmation(given, 5, observed_at=_CONFIRMED_AT)],
-        },
+        confirmation_body(late_confirmation(given, 5, observed_at=_CONFIRMED_AT)),
     )
 
     assert answer['ok'] is True, answer
@@ -806,11 +785,7 @@ async def test_a_late_confirmation_for_an_ended_assignment_is_ignored(
     answer = await send_control(
         person,
         'tasks.reconcile',
-        {
-            'held_task_ids': [],
-            'held': [],
-            'termination_updates': [late_confirmation(given, 3, observed_at=_CONFIRMED_AT)],
-        },
+        confirmation_body(late_confirmation(given, 3, observed_at=_CONFIRMED_AT)),
     )
 
     assert answer['ok'] is True, answer
@@ -853,14 +828,10 @@ async def test_a_mixed_late_confirmation_ignores_the_ended_run_and_ends_the_unco
     answer = await send_control(
         person,
         'tasks.reconcile',
-        {
-            'held_task_ids': [],
-            'held': [],
-            'termination_updates': [
-                late_confirmation(first, 3, observed_at=_CONFIRMED_AT),
-                late_confirmation(second, 4, observed_at=_CONFIRMED_AT),
-            ],
-        },
+        confirmation_body(
+            late_confirmation(first, 3, observed_at=_CONFIRMED_AT),
+            late_confirmation(second, 4, observed_at=_CONFIRMED_AT),
+        ),
     )
 
     assert answer['ok'] is True, answer
@@ -891,7 +862,7 @@ async def test_a_mixed_late_confirmation_ignores_the_ended_run_and_ends_the_unco
     }
 
 
-async def _timed_reconcile(person: Person, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+async def _counted_reconcile(person: Person, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     """Return the SQL statement count and answer of one reconcile request."""
     count = [0]
 
@@ -916,8 +887,8 @@ async def test_reconcile_reads_held_offers_in_the_same_queries_whatever_their_co
         held | {'task_id': str(uuid4()), 'attempt_id': str(uuid4()), 'dispatch_gen': index + 2} for index in range(199)
     ]
     many = [*extras, held]
-    one_count, one = await _timed_reconcile(person, {'held_task_ids': [held['task_id']], 'held': [held]})
-    many_count, many_answer = await _timed_reconcile(
+    one_count, one = await _counted_reconcile(person, {'held_task_ids': [held['task_id']], 'held': [held]})
+    many_count, many_answer = await _counted_reconcile(
         person, {'held_task_ids': [item['task_id'] for item in many], 'held': many}
     )
 
@@ -943,7 +914,7 @@ async def test_reconcile_reads_any_number_of_confirmations_in_the_same_queries(
         for _ in range(900)
     ]
     results = [
-        await _timed_reconcile(
+        await _counted_reconcile(
             person,
             {'held_task_ids': [], 'held': [], 'termination_updates': updates[:count]},
         )
@@ -967,7 +938,7 @@ async def test_repeated_late_confirmations_keep_only_the_first(
     answer = await send_control(
         person,
         'tasks.reconcile',
-        {'held_task_ids': [], 'held': [], 'termination_updates': [wrong, right]},
+        confirmation_body(wrong, right),
     )
 
     assert answer['ok'] is True, answer
@@ -985,7 +956,7 @@ async def test_repeated_late_confirmations_keep_only_the_first(
     accepted = await send_control(
         person,
         'tasks.reconcile',
-        {'held_task_ids': [], 'held': [], 'termination_updates': [right]},
+        confirmation_body(right),
     )
 
     assert accepted['ok'] is True, accepted

@@ -308,10 +308,16 @@ async def leave_project(person: Person) -> None:
         await db.execute(delete(AccountProject).where(AccountProject.account_id == person.owner_id))
 
 
-async def replace_pc(person: Person, _project: UUID, _administrator: UUID) -> Callable[[], Coroutine[Any, Any, Any]]:
-    """Approve a replacement PC and return the change that exchanges it."""
+def owner_of(person: Person) -> Owner:
+    """The person's signed-in browser, which approves and revokes their PCs."""
     owner = Owner(person.client, person.sessions, person.owner_id, person.clock)
     owner.headers = person.headers
+    return owner
+
+
+async def replace_pc(person: Person, _project: UUID, _administrator: UUID) -> Callable[[], Coroutine[Any, Any, Any]]:
+    """Approve a replacement PC and return the change that exchanges it."""
+    owner = owner_of(person)
     request = await owner.approve('D3', 'replace')
 
     async def change() -> None:

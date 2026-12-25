@@ -142,8 +142,6 @@ action_reasons:
   - [{expectedAttemptNo: 1, reason: 잘못 실행했다}, 잘못 실행했다]
   - [{expectedAttemptNo: 1, reason: ' 잘못 실행했다 '}, ' 잘못 실행했다 ']
 
-# 버튼. 화면과 cleanupAllowed·cleanupDeniedReason은 다음 PR이라 12행 모두 뺐다.
-
 # tasks.reconcile의 답. [배정, 중단 요청이 있음, 대기 취소로 끝남, cancel_requested, resolved]
 reconcile_views:
   - [open, false, false, false, false]

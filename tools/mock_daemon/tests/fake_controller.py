@@ -2,6 +2,7 @@
 
 import json
 import threading
+import time
 
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -213,6 +214,17 @@ class FakeController:
 
     def __exit__(self, *_exc_info: object) -> None:
         self.close()
+
+    def wait_for(self, predicate: 'Callable[[list[dict[str, Any]]], Any]', timeout: float = 5.0) -> bool:
+        """Poll until the control requests received so far satisfy ``predicate``."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with self._lock:
+                snapshot = list(self.control_requests)
+            if predicate(snapshot):
+                return True
+            time.sleep(0.01)
+        return False
 
     def record_prepare(self, payload: dict[str, Any], authorization: str | None) -> None:
         with self._lock:

@@ -26,6 +26,7 @@ from tests.support.console_execution import (
     disable_account,
     disconnect_pc,
     job_rows,
+    owner_of,
     queued_world,
     replace_pc,
     send_control,
@@ -38,10 +39,10 @@ from tests.support.console_execution import (
     project as project,
 )
 from tests.support.contract_tables import ACTIONS
-from tests.support.daemon_owner import Owner
 from tests.support.daemon_person import Person, iso, with_pc
 from tests.support.evidence_uploads import (
     begin_upload,
+    declared_files,
     fail_upload,
     file_data,
     finish_upload,
@@ -52,6 +53,7 @@ from tests.support.evidence_uploads import (
 )
 from tests.support.execution_reports import (
     closure_rows,
+    confirmation_body,
     granted_run,
     late_confirmation,
     progress_report,
@@ -78,11 +80,6 @@ _PC_NAME = '모의 · Desk 2'
 def _silent(person: Person) -> None:
     """Let the PC go unheard long enough to count as offline; it can still send requests."""
     person.clock[0] += timedelta(seconds=OFFLINE_AFTER_SECONDS + 1)
-
-
-def _files(given: dict[str, Any], count: int) -> list[str]:
-    ids = [artifact for step in given['job_spec']['input']['steps'] for artifact in step['artifact_ids']]
-    return ids[:count]
 
 
 async def _cleaned(person: Person, given: dict[str, Any], *, key: str | None = None) -> dict[str, Any]:
@@ -203,7 +200,7 @@ async def test_a_cleanup_keeps_the_registered_evidence_and_the_confirmed_exit(
 ) -> None:
     """Count the files registered by then, expect no more, and say when the exit had been confirmed."""
     world, given = await granted_run(person, project)
-    first, second = _files(given, 2)
+    first, second = declared_files(given)[:2]
     assert (await send_control(person, 'tasks.result', result_with(given, [first, second])))['ok'] is True
     assert (await upload_file(person, given, first, file_data(given, first)))['ok'] is True
     _silent(person)
@@ -224,7 +221,7 @@ async def test_a_cleaned_offer_answers_later_requests_without_changing_the_run(
 ) -> None:
     """Whatever the PC sends once it is back leaves the run, the evidence and the slot as they are."""
     _, given = await granted_run(person, project)
-    first, second = _files(given, 2)
+    first, second = declared_files(given)[:2]
     accepted = result_with(given, [first, second])
     # A confirmation is only asked of a PC whose result did not confirm the exit; here it sent none at all.
     if request_kind != 'exit_confirmation':
@@ -249,9 +246,7 @@ async def test_a_cleaned_offer_answers_later_requests_without_changing_the_run(
         answers = [await send_control(person, 'tasks.result', accepted)]
     else:
         reported = late_confirmation(given, 4, observed_at=iso(person.clock[0]))
-        confirmed = await send_control(
-            person, 'tasks.reconcile', {'held_task_ids': [], 'held': [], 'termination_updates': [reported]}
-        )
+        confirmed = await send_control(person, 'tasks.reconcile', confirmation_body(reported))
         [decision] = confirmed['body']['decisions']
         assert (decision['termination_update_accepted'], decision['resolved']) == (True, True)
         async with isolated_db() as db:
@@ -280,11 +275,7 @@ async def test_the_exit_of_a_cleaned_run_is_recorded_once(person: Person, projec
         answer = await send_control(
             person,
             'tasks.reconcile',
-            {
-                'held_task_ids': [],
-                'held': [],
-                'termination_updates': [late_confirmation(given, 1, observed_at=observed_at)],
-            },
+            confirmation_body(late_confirmation(given, 1, observed_at=observed_at)),
         )
         assert answer['body']['decisions'][0]['termination_update_accepted'] is True
     shown = await detail(person, project, world, given['attempt_id'])
@@ -306,7 +297,7 @@ async def test_a_retry_opens_with_the_first_commit_that_shows_the_run_over(
     _, given = await granted_run(person, project)
     if commit == 'cleanup':
         if conditions == ['exit_confirmed']:
-            result = result_with(given, _files(given, 1))
+            result = result_with(given, declared_files(given)[:1])
             assert (await send_control(person, 'tasks.result', result))['ok'] is True
         if conditions == ['registration_ended']:
             await (await disconnect_pc(person, project, administrator))()
@@ -320,9 +311,7 @@ async def test_a_retry_opens_with_the_first_commit_that_shows_the_run_over(
         person.clock[0] += timedelta(seconds=6)
         if commit == 'tasks.reconcile':
             reported = late_confirmation(given, 1, observed_at=iso(person.clock[0]))
-            await send_control(
-                person, 'tasks.reconcile', {'held_task_ids': [], 'held': [], 'termination_updates': [reported]}
-            )
+            await send_control(person, 'tasks.reconcile', confirmation_body(reported))
         elif commit == 'session.heartbeat':
             await person.report(_claude_slots(0 if conditions else 1))
         else:
@@ -359,8 +348,7 @@ async def _new_attempt(world: World, headers: dict[str, str], seen: dict[str, An
 
 async def _replaced_pc(person: Person) -> Person:
     """Exchange a replacement PC for the person's and connect it."""
-    owner = Owner(person.client, person.sessions, person.owner_id, person.clock)
-    owner.headers = person.headers
+    owner = owner_of(person)
     pc = await owner.connect('D3', 'replace')
     replacement = Person(person.client, person.sessions, person.owner_id, person.headers, person.clock, pc.token)
     replacement.device_id, replacement.generation = pc.device_id, pc.epoch
@@ -395,9 +383,7 @@ async def test_a_new_attempt_waits_until_the_cleaned_run_is_over(
         await person.report(_claude_slots(0))
     elif events == ['exit_confirmed']:
         reported = late_confirmation(given, 1, observed_at=iso(person.clock[0]))
-        await send_control(
-            person, 'tasks.reconcile', {'held_task_ids': [], 'held': [], 'termination_updates': [reported]}
-        )
+        await send_control(person, 'tasks.reconcile', confirmation_body(reported))
     elif events == ['registration_ended']:
         claimer = await _replaced_pc(person)
 
@@ -431,7 +417,7 @@ async def test_a_cleanup_and_a_file_registration_take_turns(
 ) -> None:
     """The file is kept only when it was registered before the cleanup."""
     world, given = await granted_run(person, project)
-    first, second = _files(given, 2)
+    first, second = declared_files(given)[:2]
     assert (await send_control(person, 'tasks.result', result_with(given, [first, second])))['ok'] is True
     data = file_data(given, first)
     assert (await begin_upload(person, given, first, data, upload_id='UP1'))['ok'] is True
@@ -475,9 +461,7 @@ async def test_a_cleanup_and_another_end_leave_one_outcome(
 
         async def end() -> Any:
             reported = late_confirmation(given, 4, observed_at=iso(person.clock[0]))
-            return await send_control(
-                person, 'tasks.reconcile', {'held_task_ids': [], 'held': [], 'termination_updates': [reported]}
-            )
+            return await send_control(person, 'tasks.reconcile', confirmation_body(reported))
 
     elif other == 'replacement':
         end = await replace_pc(person, project, administrator)
