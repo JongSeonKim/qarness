@@ -28,7 +28,7 @@ async def enter_daemon_device_code(
     return await pairing.enter_device_code(actor.identity, body, factory)
 
 
-@router.get('/pairings/{pairing_id}', responses=console_errors(401, 403, 404, 409, 503))
+@router.get('/pairings/{pairing_id}', responses=console_errors(401, 403, 404, 409, 422, 503))
 async def read_daemon_pairing(
     actor: Annotated[Principal, Depends(requires_read())], db: CurrentReadSession, pairing_id: str
 ) -> ApprovalView:
@@ -49,7 +49,7 @@ async def approve_daemon_pairing(
 @router.post(
     '/pairings/{pairing_id}/cancel',
     dependencies=[RequireOrigin, Depends(require_human_credential)],
-    responses=console_errors(401, 403, 404, 409, 503),
+    responses=console_errors(401, 403, 404, 409, 422, 503),
 )
 async def cancel_daemon_pairing(
     actor: Annotated[Principal, Depends(requires())], pairing_id: str, factory: CurrentSessionFactory

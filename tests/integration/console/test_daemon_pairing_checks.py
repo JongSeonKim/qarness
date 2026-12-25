@@ -25,6 +25,7 @@ from tests.support.daemon_pairing import (
     START,
     STATE,
     approve,
+    assert_declared_error,
     authorization_form,
     authorize,
     contract_time,
@@ -772,17 +773,21 @@ async def test_auth_rate_limit_is_shared_by_authorize_token_and_device(
             assert accepted.headers['cache-control'] == 'no-store'
         blocked = await client.post('/v1/auth/device')
         assert blocked.status_code == 429
+        assert_declared_error(blocked)
         assert blocked.json() == {'error': {'code': 'rate_limited', 'retryable': True}}
         assert blocked.headers['retry-after'] == '60'
         authorize_blocked = await authorize(client, '00000000-0000-0000-0000-000000000000')
         assert authorize_blocked.status_code == 429
+        assert_declared_error(authorize_blocked)
         assert authorize_blocked.json() == {'error': {'code': 'rate_limited', 'retryable': True}}
         token_blocked = await client.post('/v1/auth/token', data=token_form('unknown'))
         assert token_blocked.status_code == 429
+        assert_declared_error(token_blocked)
         assert token_blocked.json() == {'error': {'code': 'rate_limited', 'retryable': True}}
         clock[0] = START + timedelta(seconds=60)
         recovered = await client.post('/v1/auth/device')
         assert recovered.status_code == 400
+        assert_declared_error(recovered)
         assert recovered.json() == {'error': 'invalid_request'}
 
 
@@ -795,6 +800,7 @@ async def test_validation_preflight_and_body_limit_errors(administrator: UUID, c
             headers={'Content-Type': 'application/json'},
         )
         assert bad_json.status_code == 400
+        assert_declared_error(bad_json)
         assert bad_json.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
         assert bad_json.headers['cache-control'] == 'no-store'
 
@@ -816,31 +822,39 @@ async def test_validation_preflight_and_body_limit_errors(administrator: UUID, c
         ):
             refused = await client.post('/v1/registrations/prepare', json=payload)
             assert refused.status_code == 400
+            assert_declared_error(refused)
             assert refused.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
 
         not_ready = await prepare(client, clock, ready=False, reason='ledger_unavailable')
         assert not_ready.status_code == 422
+        assert_declared_error(not_ready)
         assert not_ready.json() == {'error': {'code': 'preflight_not_ready', 'retryable': False}}
         stale = await prepare(client, clock, observed_text=contract_time(START - timedelta(seconds=60)))
         assert stale.status_code == 422
+        assert_declared_error(stale)
         assert stale.json() == {'error': {'code': 'preflight_stale', 'retryable': False}}
 
         bad_authorize = await client.post('/v1/auth/authorize', data={'registration_request_id': 'x'})
         assert bad_authorize.status_code == 400
+        assert_declared_error(bad_authorize)
         assert bad_authorize.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
         bad_token = await client.post('/v1/auth/token', data={'grant_type': 'authorization_code'})
         assert bad_token.status_code == 400
+        assert_declared_error(bad_token)
         assert bad_token.json() == {'error': 'invalid_request'}
         assert bad_token.headers['cache-control'] == 'no-store'
         device_grant = await client.post('/v1/auth/token', data=token_form('x', grant_type='device_code'))
         assert device_grant.status_code == 400
+        assert_declared_error(device_grant)
         assert device_grant.json() == {'error': 'invalid_request'}
         device = await client.post('/v1/auth/device')
         assert device.status_code == 400
+        assert_declared_error(device)
         assert device.json() == {'error': 'invalid_request'}
         assert device.headers['cache-control'] == 'no-store'
         bad_device = await client.post('/v1/auth/device', data={'client_id': 'other'})
         assert bad_device.status_code == 400
+        assert_declared_error(bad_device)
         assert bad_device.json() == {'error': 'invalid_request'}
 
         oversized = await client.post(
@@ -849,6 +863,7 @@ async def test_validation_preflight_and_body_limit_errors(administrator: UUID, c
             headers={'Content-Type': 'application/json'},
         )
         assert oversized.status_code == 413
+        assert_declared_error(oversized)
         assert oversized.json() == {'error': {'code': 'invalid_request', 'retryable': False}}
         assert oversized.headers['cache-control'] == 'no-store'
 

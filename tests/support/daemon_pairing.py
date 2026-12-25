@@ -3,10 +3,15 @@ import json
 
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import cache
 from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from fastapi import FastAPI
+from jsonschema import Draft202012Validator
+
+from backend.app.daemon.api.router import include_routers
 from tests.support.console_accounts import API
 
 if TYPE_CHECKING:
@@ -31,6 +36,21 @@ def load_example(name: str) -> dict:
 def example_step(name: str, step_id: str) -> dict:
     """Read one step of an example file."""
     return next(step for step in load_example(name)['steps'] if step['id'] == step_id)
+
+
+@cache
+def _daemon_openapi() -> dict:
+    app = FastAPI()
+    include_routers(app)
+    return app.openapi()
+
+
+def assert_declared_error(response: httpx.Response) -> None:
+    """Check an error body against the schema its PC control operation publishes for that status."""
+    openapi = _daemon_openapi()
+    operation = openapi['paths'][response.request.url.path][response.request.method.lower()]
+    schema = operation['responses'][str(response.status_code)]['content']['application/json']['schema']
+    Draft202012Validator(schema | {'components': openapi['components']}).validate(response.json())
 
 
 def contract_time(value: datetime) -> str:
