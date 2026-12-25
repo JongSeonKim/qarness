@@ -184,6 +184,7 @@ def configure_app_state(
         system_checks.run_checks,
         checks,
         check_storage=check_storage_now,
+        check_usage=partial(system_checks.check_evidence_usage, async_db_session),
         check_database=partial(system_checks.check_database, async_db_session),
         now=partial(datetime.now, UTC),
     )

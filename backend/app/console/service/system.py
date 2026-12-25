@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from backend.app.console.schema.system import (
+    MAX_EVIDENCE_USAGE_BYTES,
     DatabaseStatus,
     EvidenceStorageStatus,
     SystemInfo,
@@ -32,6 +33,9 @@ def read_system_info(checks: SystemChecks, *, as_of: datetime, channel: Deployme
     storage, database_check = checks.storage, checks.database
     storage_status, storage_time, storage_error = _status(storage, as_of)
     db_status, db_time, db_error = _status(database_check, as_of)
+    usage = storage.value if storage is not None and storage_status == 'connected' else None
+    if usage is not None and usage.used_bytes > MAX_EVIDENCE_USAGE_BYTES:
+        usage = None
     version = database_check.value if database_check is not None and db_status == 'connected' else None
     return SystemInfo(
         as_of=as_of,
@@ -40,8 +44,8 @@ def read_system_info(checks: SystemChecks, *, as_of: datetime, channel: Deployme
             status=storage_status,
             checked_at=storage_time,
             error_code=storage_error,
-            used_bytes=None,
-            last_write_at=None,
+            used_bytes=usage.used_bytes if usage else None,
+            last_write_at=usage.last_registered_at if usage else None,
         ),
         database=DatabaseStatus(
             status=db_status,
