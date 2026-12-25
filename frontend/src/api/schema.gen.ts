@@ -1719,6 +1719,15 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** CauseCounts */
+        CauseCounts: {
+            /** Tcdefect */
+            tcDefect: number;
+            /** Toolenv */
+            toolEnv: number;
+            /** Agentrun */
+            agentRun: number;
+        };
         /** ChangeOwnPassword */
         ChangeOwnPassword: {
             /**
@@ -2890,6 +2899,38 @@ export interface components {
             /** Assigneecandidates */
             assigneeCandidates: components["schemas"]["Assignee"][];
         };
+        /** @enum {string} */
+        RoundPhase: "in_progress" | "awaiting_review" | "finalized";
+        /**
+         * RoundSummary
+         * @description The cases of a round counted by the newest attempt of each.
+         */
+        RoundSummary: {
+            /** Waiting */
+            waiting: number;
+            /** Running */
+            running: number;
+            /** Stopping */
+            stopping: number;
+            /** Unconfirmed */
+            unconfirmed: number;
+            /** Ended */
+            ended: number;
+            /** Unexecuted */
+            unexecuted: number;
+            verdictCounts: components["schemas"]["VerdictCounts"];
+            /** Reviewing */
+            reviewing: number | null;
+            /** Attention */
+            attention: number | null;
+            /** Attentionpct */
+            attentionPct: number | null;
+            /** Unjudgedattention */
+            unjudgedAttention: number | null;
+            /** Canfinalize */
+            canFinalize: boolean | null;
+            causeCounts: components["schemas"]["CauseCounts"] | null;
+        };
         /** RoundView */
         RoundView: {
             /**
@@ -2928,13 +2969,10 @@ export interface components {
              * Format: date-time
              */
             lastActivityAt: string;
-            /**
-             * Phase
-             * @enum {string}
-             */
-            phase: "in_progress" | "finalized";
+            phase: components["schemas"]["RoundPhase"];
             /** Version */
             version: number;
+            summary: components["schemas"]["RoundSummary"];
             /**
              * Assigneereplacement
              * @enum {string}
@@ -3486,6 +3524,17 @@ export interface components {
         };
         /** @enum {string} */
         VerdictCode: "PASS" | "FAIL" | "BLOCKED" | "INCONCLUSIVE";
+        /** VerdictCounts */
+        VerdictCounts: {
+            /** Pass */
+            PASS: number;
+            /** Fail */
+            FAIL: number;
+            /** Blocked */
+            BLOCKED: number;
+            /** Inconclusive */
+            INCONCLUSIVE: number;
+        };
         /** WaitingCancelled */
         WaitingCancelled: {
             /**
@@ -3664,6 +3713,7 @@ export type CategoryItem = components['schemas']['CategoryItem'];
 export type CategoryRef = components['schemas']['CategoryRef'];
 export type CategoryRename = components['schemas']['CategoryRename'];
 export type CategoryResult = components['schemas']['CategoryResult'];
+export type CauseCounts = components['schemas']['CauseCounts'];
 export type ChangeOwnPassword = components['schemas']['ChangeOwnPassword'];
 export type ChangeRole = components['schemas']['ChangeRole'];
 export type ChangeTemporaryPassword = components['schemas']['ChangeTemporaryPassword'];
@@ -3750,6 +3800,8 @@ export type RoundCreate = components['schemas']['RoundCreate'];
 export type RoundCreated = components['schemas']['RoundCreated'];
 export type RoundOption = components['schemas']['RoundOption'];
 export type RoundOptions = components['schemas']['RoundOptions'];
+export type RoundPhase = components['schemas']['RoundPhase'];
+export type RoundSummary = components['schemas']['RoundSummary'];
 export type RoundView = components['schemas']['RoundView'];
 export type RoundViewCase = components['schemas']['RoundViewCase'];
 export type RunAbortCause = components['schemas']['RunAbortCause'];
@@ -3789,6 +3841,7 @@ export type User = components['schemas']['User'];
 export type UserAccess = components['schemas']['UserAccess'];
 export type ValidationError = components['schemas']['ValidationError'];
 export type VerdictCode = components['schemas']['VerdictCode'];
+export type VerdictCounts = components['schemas']['VerdictCounts'];
 export type WaitingCancelled = components['schemas']['WaitingCancelled'];
 export type Workload = components['schemas']['Workload'];
 export type WorkloadJob = components['schemas']['WorkloadJob'];
@@ -7682,6 +7735,7 @@ export interface operations {
         parameters: {
             query: {
                 screen: "S4" | "S6" | "S7";
+                filter?: components["schemas"]["RoundPhase"] | null;
                 search?: string | null;
                 roundId?: string | null;
                 runId?: string | null;

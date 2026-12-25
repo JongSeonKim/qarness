@@ -199,8 +199,13 @@ class StoredCreation(WireOutput):
     assignee_version: Literal[1]
 
 
+type RoundPhase = Literal['in_progress', 'awaiting_review', 'finalized']
+
+
 class RoundQuery(WireModel):
     screen: Literal['S4', 'S6', 'S7']
+    # Compared with the phase of each listed round.
+    filter: RoundPhase | None = None
     search: str | None = None
     round_id: UUID | None = None
     run_id: UUID | None = None
@@ -211,11 +216,43 @@ class RoundQuery(WireModel):
         if (
             listing == (self.round_id is not None)
             or (self.screen == 'S7') != (self.run_id is not None)
-            or (not listing and self.search is not None)
+            or (not listing and (self.search is not None or self.filter is not None))
             or '\x00' in (self.search or '')
         ):
             raise ValueError('Invalid screen parameters')
         return self
+
+
+class VerdictCounts(WireOutput):
+    passed: int = Field(alias='PASS')
+    failed: int = Field(alias='FAIL')
+    blocked: int = Field(alias='BLOCKED')
+    inconclusive: int = Field(alias='INCONCLUSIVE')
+
+
+class CauseCounts(WireOutput):
+    tc_defect: int
+    tool_env: int
+    agent_run: int
+
+
+class RoundSummary(WireOutput):
+    """The cases of a round counted by the newest attempt of each."""
+
+    waiting: int
+    running: int
+    stopping: int
+    unconfirmed: int
+    ended: int
+    unexecuted: int
+    verdict_counts: VerdictCounts
+    # Null, not zero, until there are AI reviews and human judgements to count.
+    reviewing: int | None
+    attention: int | None
+    attention_pct: int | None
+    unjudged_attention: int | None
+    can_finalize: bool | None
+    cause_counts: CauseCounts | None
 
 
 class RoundView(WireOutput):
@@ -230,8 +267,9 @@ class RoundView(WireOutput):
     tc_count: int
     created_at: UtcOutput
     last_activity_at: UtcOutput
-    phase: Literal['in_progress', 'finalized']
+    phase: RoundPhase
     version: int
+    summary: RoundSummary
     assignee_replacement: Literal['access_lost', 'account_disabled'] | SkipJsonSchema[None] = None
     cases: list[RoundViewCase] | None = None
     my_profiles: MyProfiles | SkipJsonSchema[None] = None

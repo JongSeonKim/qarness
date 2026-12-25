@@ -13,10 +13,14 @@ from backend.app.execution.crud import runs as runs_crud
 from backend.app.execution.domain import actions as action_rules
 from backend.app.execution.domain import evidence, job_spec, results
 from backend.app.execution.domain import stop as stop_rules
+from backend.app.execution.domain import summary as summary_rules
 from backend.app.execution.domain.job_spec import Agent as Agent  # ruff:ignore[typing-only-first-party-import]
 from backend.app.execution.domain.runs import OPEN_STATUSES as OPEN_STATUSES
 from backend.app.execution.domain.runs import Latest as Latest
 from backend.app.execution.domain.runs import next_attempt as next_attempt
+from backend.app.execution.domain.summary import RoundPhase as RoundPhase
+from backend.app.execution.domain.summary import round_phase as round_phase
+from backend.app.execution.domain.summary import tally as tally
 from backend.app.execution.model import runs as run_model
 from backend.app.guide.service import guides
 
@@ -323,6 +327,26 @@ async def round_attempts(db: AsyncSession, round_id: UUID) -> dict[UUID, list[At
     found: dict[UUID, list[Attempt]] = {}
     for row in await runs_crud.round_runs(db, round_id, results.STEPS_DONE):
         found.setdefault(row.tc_id, []).append(_attempt(row))
+    return found
+
+
+async def latest_run_groups(
+    db: AsyncSession, round_ids: Collection[UUID]
+) -> dict[UUID, list[summary_rules.LatestRuns]]:
+    """Each round's cases grouped by their newest attempt; a round without a case is left out."""
+    found: dict[UUID, list[summary_rules.LatestRuns]] = {}
+    for row in await runs_crud.latest_run_groups(db, round_ids):
+        found.setdefault(row.round_id, []).append(
+            summary_rules.LatestRuns(
+                status=row.status,
+                verdict=row.verdict,
+                requester_id=row.requester_id,
+                granted=row.granted,
+                stop_requested=row.stop_requested,
+                termination=row.termination,
+                cases=row.cases,
+            )
+        )
     return found
 
 
