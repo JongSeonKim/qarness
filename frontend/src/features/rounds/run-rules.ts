@@ -34,6 +34,11 @@ export function inFlight(tc: RoundViewCase) {
   return status === 'waiting' || status === 'running'
 }
 
+/** 최신 시도의 1차 판정이 FAIL이다. */
+export function failed(tc: RoundViewCase) {
+  return latestAttempt(tc)?.verdict === 'FAIL'
+}
+
 /** 0건인 항목은 적지 않는다. */
 export function counts(items: [string, number][]) {
   return items
