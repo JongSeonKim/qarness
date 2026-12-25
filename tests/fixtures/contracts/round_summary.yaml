@@ -1,0 +1,82 @@
+# qarness-bmad 81adf14 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution
+# contract.yaml의 요약과 조회 쿼리 자료형, contract-tests.yaml의 요약 계산 표와 ViewQuery 사례다.
+$defs:
+  CauseCounts: {type: object, additionalProperties: false, required: [tcDefect, toolEnv, agentRun], properties: {tcDefect: {$ref: '#/$defs/Count'}, toolEnv: {$ref: '#/$defs/Count'}, agentRun: {$ref: '#/$defs/Count'}}}
+  Count: {type: integer, minimum: 0}
+  Id: {type: string, format: uuid}
+  RoundSummary: {type: object, additionalProperties: false, required: [waiting, running, stopping, unconfirmed, ended, unexecuted, verdictCounts, reviewing, attention, attentionPct, unjudgedAttention, canFinalize, causeCounts], properties: {waiting: {$ref: '#/$defs/Count'}, running: {$ref: '#/$defs/Count'}, stopping: {type: integer, minimum: 0, description: running 중 중단 진행 또는 종료 미확인인 TC 수}, unconfirmed: {type: integer, minimum: 0, description: stopping 중 종료 미확인인 TC 수. 화면의 「PC 확인 필요」다.}, ended: {$ref: '#/$defs/Count'}, unexecuted: {$ref: '#/$defs/Count'}, verdictCounts: {$ref: '#/$defs/VerdictCounts'}, reviewing: {type: [integer, 'null'], minimum: 0}, attention: {type: [integer, 'null'], minimum: 0}, attentionPct: {type: [integer, 'null'], minimum: 0, maximum: 100}, unjudgedAttention: {type: [integer, 'null'], minimum: 0, description: 담당자 수·개인별 미루기와 무관하게 회차 전체에서 최신 시도에 사람 판단이 없는 확인 대상 TC 수다.}, canFinalize: {type: [boolean, 'null']}, causeCounts: {oneOf: [{$ref: '#/$defs/CauseCounts'}, {type: 'null'}]}}, allOf: [{if: {properties: {canFinalize: {const: true}}}, then: {properties: {ended: {minimum: 1}, waiting: {const: 0}, running: {const: 0}, unjudgedAttention: {const: 0}}}}], if: {properties: {attention: {type: 'null'}}}, then: {properties: {attentionPct: {type: 'null'}, unjudgedAttention: {type: 'null'}, canFinalize: {type: 'null'}, causeCounts: {type: 'null'}}}, else: {properties: {unjudgedAttention: {type: integer}, canFinalize: {type: boolean}, causeCounts: {type: object}}}}
+  VerdictCounts: {type: object, additionalProperties: false, required: [PASS, FAIL, BLOCKED, INCONCLUSIVE], properties: {PASS: {$ref: '#/$defs/Count'}, FAIL: {$ref: '#/$defs/Count'}, BLOCKED: {$ref: '#/$defs/Count'}, INCONCLUSIVE: {$ref: '#/$defs/Count'}}}
+  ViewQuery: {type: object, additionalProperties: false, required: [screen], properties: {screen: {enum: [S3, S4, S6, S7]}, roundId: {$ref: '#/$defs/Id'}, runId: {$ref: '#/$defs/Id'}, filter: {enum: [in_progress, awaiting_review, finalized], description: S4만 받는다. 회차의 phase와 같은 값이며 생략하면 모든 회차다.}, search: {type: string}}, allOf: [{if: {properties: {screen: {const: S3}}}, then: {maxProperties: 1}}, {if: {properties: {screen: {const: S4}}}, then: {not: {anyOf: [{required: [roundId]}, {required: [runId]}]}}, else: {not: {anyOf: [{required: [filter]}, {required: [search]}]}}}, {if: {properties: {screen: {enum: [S6, S7]}}}, then: {required: [roundId]}}, {if: {properties: {screen: {const: S7}}}, then: {required: [runId]}, else: {not: {required: [runId]}}}]}
+fixtures:
+  id: &id 01010101-0101-4101-8101-010101010101
+  no_verdicts: &noVerdicts {PASS: 0, FAIL: 0, BLOCKED: 0, INCONCLUSIVE: 0}
+  no_causes: &noCauses {tcDefect: 0, toolEnv: 0, agentRun: 0}
+  complete: &complete
+    waiting: 0
+    running: 0
+    stopping: 0
+    unconfirmed: 0
+    ended: 2
+    unexecuted: 0
+    verdictCounts: {<<: *noVerdicts, FAIL: 2}
+    reviewing: 0
+    attention: 2
+    attentionPct: 100
+    unjudgedAttention: 0
+    canFinalize: true
+    causeCounts: {<<: *noCauses, toolEnv: 2}
+view_queries:
+  - [ViewQuery, true, {screen: S3}]
+  - [ViewQuery, false, {screen: S3, filter: finalized}]
+  - [ViewQuery, true, {screen: S4}]
+  - [ViewQuery, true, {screen: S4, filter: awaiting_review, search: '1'}]
+  - [ViewQuery, false, {screen: S4, filter: all}]
+  - [ViewQuery, false, {screen: S4, roundId: *id}]
+  - [ViewQuery, true, {screen: S6, roundId: *id}]
+  - [ViewQuery, false, {screen: S6, roundId: *id, filter: in_progress}]
+  - [ViewQuery, false, {screen: S6, roundId: *id, search: '1'}]
+  - [ViewQuery, false, {screen: S6, roundId: *id, runId: *id}]
+  - [ViewQuery, true, {screen: S7, roundId: *id, runId: *id}]
+  - [ViewQuery, false, {screen: S7, roundId: *id}]
+# 각 입력은 [TC, 시도 번호, 상태, 1차, 선택된 완료 검토, 판단 이력(과거부터), 검토 중, 중단 진행, 종료 미확인].
+# 판단 불가는 원인 코드로 축약한다. 미실행 TC는 tcCount에만 포함한다.
+home_aggregates:
+  - tcCount: 0
+    attempts: []
+    expected: &empty {<<: *complete, ended: 0, verdictCounts: *noVerdicts, attention: 0, attentionPct: null, canFinalize: false, causeCounts: *noCauses}
+  - tcCount: 2
+    attempts: []
+    expected: {<<: *empty, unexecuted: 2, attentionPct: 0}
+  - tcCount: 3
+    attempts:
+      - [a, 2, waiting, null, null, [], false, false, false]
+      - [a, 1, recorded, FAIL, confirmed, [tc_defect], false, false, false]
+      - [b, 1, running, null, null, [], false, true, false]
+    expected: {<<: *empty, waiting: 1, running: 1, stopping: 1, unexecuted: 1, attentionPct: 0}
+  - tcCount: 4
+    attempts:
+      - [a, 1, running, null, null, [], false, false, false]
+      - [b, 1, running, null, null, [], false, true, false]
+      - [c, 1, running, null, null, [], false, false, true]
+      - [d, 1, running, null, null, [], false, true, true]
+    expected: {<<: *empty, running: 4, stopping: 3, unconfirmed: 2, attentionPct: 0}
+  - tcCount: 3
+    attempts:
+      - [a, 1, recorded, FAIL, null, [tc_defect], false, false, false]
+      - [a, 2, recorded, PASS, confirmed, [tool_env, agent_run], true, false, false]
+      - [b, 1, aborted, null, null, [tc_defect, pass], false, false, false]
+    expected: {<<: *complete, unexecuted: 1, verdictCounts: {<<: *noVerdicts, PASS: 1}, reviewing: 1, attention: 1, attentionPct: 33, causeCounts: {<<: *noCauses, agentRun: 1}}
+  - tcCount: 5
+    attempts:
+      - [a, 1, recorded, PASS, null, [], true, false, false]
+      - [b, 1, recorded, PASS, verdict_mismatch, [sut_defect], false, false, false]
+      - [c, 1, recorded, BLOCKED, confirmed, [tool_env], false, false, false]
+      - [d, 1, recorded, INCONCLUSIVE, null, [tc_defect], false, false, false]
+      - [e, 1, aborted, null, null, [], false, false, false]
+    expected: {<<: *complete, ended: 5, verdictCounts: {PASS: 2, FAIL: 0, BLOCKED: 1, INCONCLUSIVE: 1}, reviewing: 1, attention: 5, unjudgedAttention: 2, canFinalize: false, causeCounts: {tcDefect: 1, toolEnv: 1, agentRun: 0}}
+  - tcCount: 2
+    attempts:
+      - [a, 1, recorded, FAIL, null, [tool_env], false, false, false]
+      - [b, 1, recorded, FAIL, null, [tool_env], false, false, false]
+    expected: *complete
+    frozen: {<<: *complete, canFinalize: false}

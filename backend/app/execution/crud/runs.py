@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, case, exists, func, literal, or_, select, tuple_, update
+from sqlalchemy import and_, case, exists, func, literal, or_, select, true, tuple_, update
 from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import aliased
 
@@ -140,6 +140,37 @@ def _attempts(done: Collection[str]) -> Select:
 async def round_runs(db: AsyncSession, round_id: UUID, done: Collection[str]) -> Sequence[Row]:
     """Every attempt of the round in attempt order."""
     query = _attempts(done).where(RoundCase.round_id == round_id).order_by(Run.attempt)
+    return (await db.execute(query)).all()
+
+
+async def latest_run_groups(db: AsyncSession, round_ids: Collection[UUID]) -> Sequence[Row]:
+    """The cases of the rounds, counted here by what their newest attempts read as; a case never run has no status."""
+    newest = (
+        select(Run.id, Run.status, Run.verdict, Run.requester_id)
+        .where(Run.case_id == RoundCase.id)
+        .order_by(Run.attempt.desc())
+        .limit(1)
+        .lateral()
+    )
+    cases = (
+        select(
+            RoundCase.round_id,
+            newest.c.status,
+            newest.c.verdict,
+            case((newest.c.status == 'running', newest.c.requester_id)).label('requester_id'),
+            Launch.id.is_not(None).label('granted'),
+            Stop.run_id.is_not(None).label('stop_requested'),
+            Launch.exit_state.label('termination'),
+        )
+        .select_from(RoundCase)
+        .outerjoin(newest, true())
+        .outerjoin(Job, and_(Job.run_id == newest.c.id, Job.role == 'tc'))
+        .outerjoin(Launch, Launch.job_id == Job.id)
+        .outerjoin(Stop, Stop.run_id == newest.c.id)
+        .where(RoundCase.round_id.in_(round_ids))
+        .subquery()
+    )
+    query = select(*cases.c, func.count().label('cases')).group_by(*cases.c)
     return (await db.execute(query)).all()
 
 

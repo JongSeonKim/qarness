@@ -1,4 +1,4 @@
-"""The attempts of a round as the round screens list them, and the run screen of one of them.
+"""The attempts of a round as the round screens list and count them, and the run screen of one of them.
 
 Other people read these, so of a requester's PC only its name and offer as recorded, whether it is connected and when
 it was last heard are used. Of what was reported in words, only what the executing agent wrote of its verdict and steps
@@ -8,6 +8,7 @@ is shown; the reason a PC gave for an end and the specification it was sent are 
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, cast
 
+from backend.app.console.schema.rounds import RoundSummary, VerdictCounts
 from backend.app.console.schema.runs import (
     Assignment,
     Attempt,
@@ -23,7 +24,7 @@ from backend.app.user.service import accounts
 from backend.app.user.service import daemon as user_daemon
 
 if TYPE_CHECKING:
-    from collections.abc import Collection
+    from collections.abc import Collection, Mapping
     from datetime import datetime
     from uuid import UUID
 
@@ -167,6 +168,43 @@ async def _detail(
 async def _reading(db: AsyncSession, items: list[runs.Attempt], emails: dict[UUID, str], *, now: datetime) -> _Reading:
     followed = {item.requester_id for item in items if item.status in runs.OPEN_STATUSES}
     return _Reading(emails, await user_daemon.read_links(db, followed, now=now) if followed else {})
+
+
+async def summaries(
+    db: AsyncSession, finalized: Mapping[UUID, bool], *, now: datetime
+) -> dict[UUID, tuple[runs.RoundPhase, RoundSummary]]:
+    """The phase and summary of each round, told whether it is finalized.
+
+    Cases are counted in the database, so neither the queries made nor the rows read grow with the attempts.
+    """
+    groups = await runs.latest_run_groups(db, finalized)
+    followed = {group.requester_id for found in groups.values() for group in found if group.requester_id is not None}
+    links = await user_daemon.read_links(db, followed, now=now) if followed else {}
+    connections = {owner: link.connection for owner, link in links.items()}
+    said = {}
+    for round_id, frozen in finalized.items():
+        counted = runs.tally(groups.get(round_id, ()), connections)
+        said[round_id] = (
+            runs.round_phase(counted, finalized=frozen),
+            RoundSummary(
+                waiting=counted.waiting,
+                running=counted.running,
+                stopping=counted.stopping,
+                unconfirmed=counted.unconfirmed,
+                ended=counted.ended,
+                unexecuted=counted.unexecuted,
+                verdict_counts=VerdictCounts.model_validate({
+                    code: counted.verdicts.get(code, 0) for code in ('PASS', 'FAIL', 'BLOCKED', 'INCONCLUSIVE')
+                }),
+                reviewing=None,
+                attention=None,
+                attention_pct=None,
+                unjudged_attention=None,
+                can_finalize=None,
+                cause_counts=None,
+            ),
+        )
+    return said
 
 
 async def listed(db: AsyncSession, items: Collection[runs.Attempt], *, now: datetime) -> dict[UUID, Attempt]:

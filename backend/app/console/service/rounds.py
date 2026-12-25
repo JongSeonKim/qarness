@@ -85,6 +85,11 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
     writable = await project_access.require_qa(db, actor)
     await project_access.project_for(db, actor, project_id)
     rows = await rounds.read(db, project_id, query.search or '', query.round_id)
+    # One moment for the whole response, so that the counts and the attempts read every PC the same way.
+    now = user_daemon.now_utc()
+    counted = await run_view.summaries(db, {row.round_id: row.phase == 'finalized' for row in rows}, now=now)
+    if query.filter:
+        rows = [row for row in rows if counted[row.round_id][0] == query.filter]
     found = await runs.round_attempts(db, query.round_id) if query.round_id else {}
     # Refused before anything about the run is read: it has to be an attempt of this round.
     if query.run_id and not any(item.run_id == query.run_id for items in found.values() for item in items):
@@ -106,8 +111,9 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
             tc_count=row.tc_count,
             created_at=row.created_at,
             last_activity_at=row.last_activity_at,
-            phase='finalized' if row.phase == 'finalized' else 'in_progress',
+            phase=counted[row.round_id][0],
             version=row.version,
+            summary=counted[row.round_id][1],
         )
         for row in rows
     ]
@@ -117,9 +123,7 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
         if reason in ('access_lost', 'account_disabled'):
             items[0].assignee_replacement = reason
         ids = await rounds.case_ids(db, project_id, query.round_id)
-        attempts, detail = await run_view.read(
-            db, found, emails, query.run_id, can_write=writable, now=user_daemon.now_utc()
-        )
+        attempts, detail = await run_view.read(db, found, emails, query.run_id, can_write=writable, now=now)
         items[0].cases = [
             RoundViewCase(tc_id=tc, tc_key=key, name=name, attempts=attempts.get(tc, []))
             for tc, key, name in await test_cases.case_labels(db, project_id, ids)

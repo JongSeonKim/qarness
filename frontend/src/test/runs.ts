@@ -79,6 +79,21 @@ export function runRound(over: Partial<RoundView> = {}): RoundView {
     createdAt: item.updatedAt,
     lastActivityAt: item.updatedAt,
     accountTargets: [],
+    summary: {
+      waiting: 0,
+      running: 0,
+      stopping: 0,
+      unconfirmed: 0,
+      ended: 0,
+      unexecuted: 1,
+      verdictCounts: { PASS: 0, FAIL: 0, BLOCKED: 0, INCONCLUSIVE: 0 },
+      reviewing: null,
+      attention: null,
+      attentionPct: null,
+      unjudgedAttention: null,
+      canFinalize: null,
+      causeCounts: null,
+    },
     ...over,
   }
 }
