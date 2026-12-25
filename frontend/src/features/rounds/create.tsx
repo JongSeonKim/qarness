@@ -123,6 +123,8 @@ function RoundForm({
   const [dirty, setDirty] = useState(false)
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState('')
+  const [failureCount, setFailureCount] = useState(0)
+  const failureNotice = useRef<HTMLDivElement>(null)
   const [attempts, setAttempts] = useState(0)
   const attempted = attempts > 0
   const fields = useRef<HTMLFieldSetElement>(null)
@@ -137,6 +139,9 @@ function RoundForm({
     if (document.activeElement === document.body) returnFocus.current?.focus()
     returnFocus.current = null
   }, [pending])
+  useLayoutEffect(() => {
+    if (failureCount) revealInMain(failureNotice.current)
+  }, [failureCount])
   const submitting = useRef(false)
   const composing = useRef(false)
   const seenKeys = new Set<string>()
@@ -273,6 +278,7 @@ function RoundForm({
       } else {
         setMessage('회차 만들기 요청이 거절되었습니다.')
       }
+      setFailureCount((count) => count + 1)
     } finally {
       submitting.current = false
       if (active.current) setPending(false)
@@ -391,24 +397,23 @@ function RoundForm({
         </p>
       )}
       {failed && <Failure area="options" retry={() => void refresh()} />}
-      {canWrite && message && <p role="alert">{message}</p>}
-      {retryWrite && canWrite && !failed && (
-        <>
-          <p role="alert" id="create-unknown">
-            회차 생성 결과를 확인하지 못했습니다. 다시 시도하세요.
-          </p>
-          <Button onClick={() => heading.current?.focus()} className="self-start" variant="outline" type="submit">
-            다시 시도
-          </Button>
-        </>
+      {canWrite && (message || (retryWrite && !failed)) && (
+        <div ref={failureNotice} className="stack">
+          {message && <p role="alert">{message}</p>}
+          {retryWrite && !failed && (
+            <>
+              <p role="alert" id="create-unknown">
+                회차 생성 결과를 확인하지 못했습니다. 다시 시도하세요.
+              </p>
+              <Button onClick={() => heading.current?.focus()} className="self-start" variant="outline" type="submit">
+                다시 시도
+              </Button>
+            </>
+          )}
+        </div>
       )}
       {removed.length > 0 && <p role="alert">더 이상 선택할 수 없어 제외했습니다. {removed.join(', ')}</p>}
-      <fieldset
-        ref={fields}
-        disabled={pending || !canWrite}
-        className="stack min-w-0"
-        onFocusCapture={(event) => revealInMain(event.target)}
-      >
+      <fieldset ref={fields} disabled={pending || !canWrite} className="stack min-w-0">
         <SectionCard>
           <h2 className="text-sm leading-5 font-semibold">회차 정보</h2>
           <div className="grid gap-4 sm:grid-cols-3">
@@ -633,7 +638,7 @@ function RoundForm({
           restore={() => {
             const focused = invalidConfirmation.current && focusFirstError(fields.current)
             invalidConfirmation.current = false
-            if (!focused) (runButton.current ?? heading.current)?.focus()
+            if (!focused) (runButton.current ?? heading.current)?.focus({ preventScroll: true })
           }}
           confirm={(run) => {
             setConfirming(false)
