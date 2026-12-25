@@ -21,6 +21,7 @@ import type {
   ToolListItem,
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { caseRunHandlers } from '@/test/case-runs'
 import { environmentHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
@@ -107,6 +108,7 @@ const toolDetail = (overrides: Partial<ToolDetail> = {}): ToolDetail => ({
 
 const server = setupServer(
   environmentHandler,
+  ...caseRunHandlers,
   http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
 
   http.get(endpoint('/me'), () => HttpResponse.json(user)),

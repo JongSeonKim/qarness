@@ -15,6 +15,7 @@ import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
 import { SectionCard } from '@/ui/section-card'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
+import { CaseHistoryCard } from './case-history'
 import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from './catalog-edit-page'
 import type { CatalogKind } from './catalog-notice'
 import { isCatalogAccessDenied } from './catalog-refusal'
@@ -563,6 +564,7 @@ function CaseDetail({
       </SectionCard>
       <CaseBodyCard definition={definition} />
       {compareCard}
+      <CaseHistoryCard userId={userId} project={project} tcId={definition.id} tcKey={definition.key} />
     </DetailFrame>
   )
 }

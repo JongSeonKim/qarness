@@ -7,6 +7,7 @@ import type {
   Batch,
   BatchResult,
   CancelWaiting,
+  CaseRuns,
   CasesAdded,
   ChooseProfile,
   ChosenProfile,
@@ -20,6 +21,7 @@ import type {
   RoundOptions,
   RoundView,
   RunDetail,
+  RunHistory,
   StopView,
   WaitingCancelled,
 } from './schema.gen'
@@ -166,6 +168,113 @@ export function runDetail(user: string, project: string, round: string, run: str
         void client.invalidateQueries({ queryKey: details })
       },
     ),
+  })
+}
+
+/** 이미 적용한 값보다 앞서 읽은 응답이다. 버리고 적용한 값을 둔다. */
+function older(next: Position, applied: Position) {
+  return next.projectSeq < applied.projectSeq || next.selfSeq < applied.selfSeq
+}
+
+/** 실행한 적이 있는 TC마다의 최근 실행이다. 신호가 와도 5초에 한 번만 다시 읽는다. */
+export function caseRuns(user: string, project: string) {
+  return queryOptions<CaseRuns>({
+    queryKey: [...roundKey(user, project), 'case-runs'],
+    meta: { liveEvery: 5_000 },
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: withAccessBlocked(
+      discardingOnDenial(user, project, async ({ client, queryKey, signal }) => {
+        const data = await read<CaseRuns>(project, 'case-runs', signal)
+        const applied = client.getQueryData<CaseRuns>(queryKey)
+        return applied && older(data, applied) ? applied : data
+      }),
+    ),
+  })
+}
+
+/** 한 번에 더 보이는 실행 수이며 서버의 한 쪽과 같다. */
+const historyPage = 50
+
+/** 읽어 둔 TC 한 건의 실행 이력이다. */
+export type CaseHistory = RunHistory & {
+  /** 처음 읽었을 때 맨 위였던 실행이다. 그 위에 새로 생긴 만큼 더 보인다. */
+  anchor: string | null
+  /** 「더 보기」로 고른 데까지의 쪽 수다. */
+  pages: number
+}
+
+/** 화면에 보일 실행 수다. 새 실행이 앞에 더해져도 보던 행은 밀려나지 않는다. */
+export function shownRuns({ items, anchor, pages }: Pick<CaseHistory, 'items' | 'anchor' | 'pages'>) {
+  return (
+    pages * historyPage +
+    Math.max(
+      0,
+      items.findIndex((item) => item.attempt.runId === anchor),
+    )
+  )
+}
+
+function readHistory(project: string, tc: string, after: string | null, signal?: AbortSignal) {
+  const page = after ? '?pageAfter=' + encodeURIComponent(after) : ''
+  return consoleRequest<RunHistory>(
+    `/projects/${encodeURIComponent(project)}/test-cases/${encodeURIComponent(tc)}/runs${page}`,
+    'GET',
+    undefined,
+    signal,
+  )
+}
+
+/**
+ * 신호가 와도 1초에 한 번만 다시 읽는다. 다시 읽을 때는 보이던 데까지 앞에서부터 이어 읽어,
+ * 새 실행이 생겨도 행이 사라지거나 겹치지 않는다.
+ */
+export function caseHistory(user: string, project: string, tc: string) {
+  return queryOptions<CaseHistory>({
+    queryKey: [...roundKey(user, project), 'case-history', tc],
+    meta: { liveEvery: 1_000 },
+    retry: false,
+    refetchOnWindowFocus: false,
+    queryFn: withAccessBlocked(
+      discardingOnDenial(user, project, async ({ client, queryKey, signal }) => {
+        // 읽는 동안 「더 보기」가 끝날 수 있어 쓸 때마다 다시 꺼낸다.
+        const held = () => client.getQueryData<CaseHistory>(queryKey)
+        const first = await readHistory(project, tc, null, signal)
+        const applied = held()
+        if (applied && older(first, applied)) return applied
+        const items = [...first.items]
+        let { nextPage } = first
+        while (nextPage) {
+          const { anchor = null, pages = 1 } = held() ?? {}
+          const reached = !anchor || items.some((item) => item.attempt.runId === anchor)
+          if (reached && items.length >= shownRuns({ items, anchor, pages })) break
+          const page = await readHistory(project, tc, nextPage, signal)
+          items.push(...page.items)
+          nextPage = page.nextPage
+        }
+        const now = held()
+        const anchor = now?.anchor ?? items[0]?.attempt.runId ?? null
+        return { ...first, items, nextPage, anchor, pages: now?.pages ?? 1 }
+      }),
+    ),
+  })
+}
+
+/** 「더 보기」다. 이미 읽은 행으로 모자랄 때만 다음 쪽을 읽는다. */
+export async function showOlderRuns(client: QueryClient, user: string, project: string, tc: string) {
+  const { queryKey } = caseHistory(user, project, tc)
+  const held = client.getQueryData(queryKey)
+  if (!held) return
+  const pages = held.pages + 1
+  const short = held.items.length < shownRuns({ ...held, pages })
+  const page = short && held.nextPage ? await readHistory(project, tc, held.nextPage) : undefined
+  client.setQueryData(queryKey, (current) => {
+    if (!current) return current
+    const known = new Set(current.items.map((item) => item.attempt.runId))
+    const added = page?.items.filter((item) => !known.has(item.attempt.runId)) ?? []
+    // 더해진 것이 없으면 그사이 다시 읽은 값이 더 멀리까지 읽은 것이다.
+    const nextPage = page && added.length ? page.nextPage : current.nextPage
+    return { ...current, pages, items: [...current.items, ...added], nextPage }
   })
 }
 

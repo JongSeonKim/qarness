@@ -15,6 +15,8 @@ import { tabUser } from '@/api/accounts'
 import { acceptedRun, type HaltKind, roundKey, runDetail } from '@/api/rounds'
 import type { Attempt, RoundViewCase, RunDetail, Step } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
+import { StatusMark, VerdictMark } from '@/domain/attempt-marks'
+import { attemptState, stateLabels } from '@/domain/attempt-state'
 import { effortName, helpLink, hostLabel, osLabel, providerLabels } from '@/domain/environment'
 import { useEnvironment } from '@/domain/environment-context'
 import { Highlight } from '@/domain/highlight'
@@ -27,18 +29,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/tooltip'
 
-import { OutcomeMark, StatusMark, VerdictMark } from './attempt-marks'
-import {
-  attemptState,
-  elapsedLabel,
-  endNotice,
-  exitNotice,
-  neverStarted,
-  stateLabels,
-  stepCounts,
-  stepMark,
-  waitNotice,
-} from './attempt-rules'
+import { OutcomeMark } from './attempt-marks'
+import { elapsedLabel, endNotice, exitNotice, neverStarted, stepCounts, stepMark, waitNotice } from './attempt-rules'
 import { EvidenceList } from './evidence-list'
 import { findFile, hasFiles, unavailableCount } from './evidence-rules'
 import { EvidenceViewer } from './evidence-viewer'

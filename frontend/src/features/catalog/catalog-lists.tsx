@@ -1,15 +1,23 @@
 import { Link } from '@tanstack/react-router'
-import type { RefObject } from 'react'
+import type { Ref, RefObject } from 'react'
 
 import type { CatalogItem, ProjectView, ToolListItem } from '@/api/schema.gen'
 import { CategoryTags } from '@/domain/category-tags'
+import { HighlightCell } from '@/domain/highlight'
 import { Badge } from '@/ui/badge'
 import { formatDate, formatDateTime } from '@/ui/date-time'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
+import { type LatestRuns, LatestRunValue } from './latest-run'
 import type { RevisionSearch } from './revision-search'
 
 export const catalogListTitleId = 'catalog-list-title'
+
+/** 본인이 바꾼 값을 가려내는 TC와 최근 실행의 ID다. */
+function latestIds(runs: LatestRuns, tcId: string) {
+  const run = typeof runs === 'string' ? undefined : runs.get(tcId)
+  return run ? [tcId, run.runId] : [tcId]
+}
 
 export function CaseListTable({
   items,
@@ -17,8 +25,12 @@ export function CaseListTable({
   project,
   linkRefs,
   onOpen,
+  runs,
+  tableRef,
 }: {
   items: CatalogItem[]
+  runs: LatestRuns
+  tableRef: Ref<HTMLTableElement>
   search: RevisionSearch
   project: ProjectView
   linkRefs: RefObject<Map<string, HTMLAnchorElement>>
@@ -26,13 +38,19 @@ export function CaseListTable({
 }) {
   return (
     <div className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
-      <Table aria-labelledby={catalogListTitleId} className="min-w-[740px] table-fixed">
+      <Table
+        ref={tableRef}
+        tabIndex={-1}
+        aria-labelledby={catalogListTitleId}
+        className="min-w-[788px] table-fixed outline-none focus-visible:outline-none"
+      >
         <colgroup>
           <col />
           <col className="w-[132px]" />
-          <col className="w-[84px]" />
-          <col className="w-[200px]" />
-          <col className="w-[108px]" />
+          <col className="w-[96px]" />
+          <col className="w-[168px]" />
+          <col className="w-[100px]" />
+          <col className="w-[96px]" />
         </colgroup>
         <TableHeader>
           <TableRow>
@@ -40,6 +58,7 @@ export function CaseListTable({
             <TableHead scope="col">분류</TableHead>
             <TableHead scope="col">저장 버전</TableHead>
             <TableHead scope="col">참조 Tool</TableHead>
+            <TableHead scope="col">최근 실행</TableHead>
             <TableHead scope="col">수정</TableHead>
           </TableRow>
         </TableHeader>
@@ -84,6 +103,13 @@ export function CaseListTable({
                   </div>
                 )}
               </TableCell>
+              <HighlightCell
+                cell={`latest-run:${item.id}`}
+                ids={latestIds(runs, item.id)}
+                className="whitespace-normal"
+              >
+                <LatestRunValue runs={runs} tcId={item.id} />
+              </HighlightCell>
               <TableCell className="whitespace-nowrap">
                 <time dateTime={item.updatedAt} title={formatDateTime(item.updatedAt)}>
                   {formatDate(item.updatedAt)}

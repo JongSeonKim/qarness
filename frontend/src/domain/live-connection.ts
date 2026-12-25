@@ -56,6 +56,8 @@ function matches(query: Query, user: string, { change, reading }: Received, batc
   }
   const { type, entityId, projectId } = change
   if (kind !== 'rounds' || third !== projectId) return false
+  // S8의 최근 실행과 실행 이력은 여러 회차를 함께 읽는다.
+  if (part === 'case-runs' || part === 'case-history') return type === 'run.changed'
   const ofRound = type === 'round.changed'
   if (!ofRound && type !== 'run.changed' && type !== 'review.changed') return false
   if (part === 'list') return true
@@ -117,6 +119,8 @@ export function createLiveConnection(client: QueryClient, user: string) {
   let silence: ReturnType<typeof setTimeout> | undefined
   let reopening: ReturnType<typeof setTimeout> | undefined
   let gathering: ReturnType<typeof setTimeout> | undefined
+  /** 간격을 두고 읽는 조회(`meta.liveEvery`)의 밀린 읽기다. */
+  const held = new Map<string, { need: Need; timer?: ReturnType<typeof setTimeout> }>()
   let hidden = false
   let stopWatching: (() => void) | null = null
   const highlights = createHighlightGate()
@@ -149,6 +153,8 @@ export function createLiveConnection(client: QueryClient, user: string) {
     clearTimeout(silence)
     clearTimeout(reopening)
     clearTimeout(gathering)
+    held.forEach(({ timer }) => clearTimeout(timer))
+    held.clear()
   }
 
   function heard() {
@@ -318,6 +324,61 @@ export function createLiveConnection(client: QueryClient, user: string) {
     pump()
   }
 
+  /** 앞 읽기에서 간격이 지나는 시각이다. */
+  const readableAt = (query: Query) =>
+    Math.max(query.state.dataUpdatedAt, query.state.errorUpdatedAt) + (query.meta!.liveEvery as number)
+
+  function arm(query: Query, entry: { need: Need; timer?: ReturnType<typeof setTimeout> }) {
+    entry.timer = setTimeout(() => void readHeld(query, entry), Math.max(0, readableAt(query) - Date.now()))
+  }
+
+  /** 간격을 두고 읽는 조회는 다른 신호의 적용을 막지 않고 따로 읽는다. */
+  function later(query: Query, need: Need) {
+    const waiting = held.get(query.queryHash)
+    if (waiting) {
+      for (const scope of ['project', 'self'] as const) {
+        if (need[scope] !== undefined) waiting.need[scope] = Math.max(waiting.need[scope] ?? 0, need[scope])
+      }
+      return
+    }
+    const entry = { need }
+    held.set(query.queryHash, entry)
+    arm(query, entry)
+  }
+
+  async function readHeld(query: Query, entry: { need: Need; timer?: ReturnType<typeof setTimeout> }) {
+    const current = generation
+    const filter = { queryKey: query.queryKey, exact: true }
+    const joined = query.state.fetchStatus !== 'idle'
+    if (!joined) {
+      if (!query.isActive()) {
+        held.delete(query.queryHash)
+        return void client.invalidateQueries({ ...filter, refetchType: 'none' })
+      }
+      if (covers(query, entry.need)) return void held.delete(query.queryHash)
+      // 그사이 다른 까닭으로 읽었으면 그때부터 간격을 다시 센다.
+      if (Date.now() < readableAt(query)) return arm(query, entry)
+      highlights.reading()
+    }
+    // 앞서 보낸 읽기에 얹혔으면 그 답은 신호보다 앞선 값일 수 있다.
+    const asked = joined ? undefined : { ...entry.need }
+    const reached = await within(readLimit, client.refetchQueries(filter, { cancelRefetch: false })).then(
+      () => !failedToReach(query),
+      () => false,
+    )
+    if (current !== generation) return
+    if (!reached) return drop()
+    if (!joined) {
+      // 함께 적용한 다른 신호가 강조 시간을 먼저 닫았을 수 있다.
+      highlights.reading()
+      highlights.painting()
+    }
+    // 읽는 동안 온 신호가 남았으면 간격 뒤에 한 번 더 읽는다. 읽지 못했으면 다음 신호를 기다린다.
+    const newer = !asked || entry.need.project !== asked.project || entry.need.self !== asked.self
+    if (query.state.status === 'error' || !newer || covers(query, entry.need)) held.delete(query.queryHash)
+    else arm(query, entry)
+  }
+
   /** 신호가 가리키는 조회를 읽는다. 서버에 닿지 않았으면 false다. */
   async function apply(batch: Received[]) {
     const work = client
@@ -335,6 +396,10 @@ export function createLiveConnection(client: QueryClient, user: string) {
           return true
         }
         if (query.isDisabled() || covers(query, need)) return true
+        if (query.meta?.liveEvery) {
+          later(query, need)
+          return true
+        }
         highlights.reading()
         return reread(query, need)
       })
