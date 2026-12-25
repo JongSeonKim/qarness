@@ -7,6 +7,7 @@ import type { DeviceHistory as Device, EnvironmentView } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import { unknownValue } from '@/domain/environment'
 import { useEnvironment, useServerConnection } from '@/domain/environment-context'
+import { loginLostMessage } from '@/domain/failure-messages'
 import { Button } from '@/ui/button'
 import { formatDateTime } from '@/ui/date-time'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
@@ -19,7 +20,6 @@ import { confirmNoticeId } from './sheet-route'
 import { refusalCode, useSettingsWrite } from './use-settings-write'
 
 const failedMessage = '연결을 해제하지 못했습니다. 다시 시도하세요.'
-const loginLostMessage = '이 계정으로 다시 로그인한 뒤 시도하세요.'
 const changedMessage = '그사이 PC 연결이 바뀌어 해제하지 않았습니다. 기기 기록을 다시 확인하세요.'
 
 function Time({ value }: { value: string | null }) {

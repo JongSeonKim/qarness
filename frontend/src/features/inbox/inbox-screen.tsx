@@ -11,6 +11,7 @@ import { AccountError, isSessionFailure, tabUser } from '@/api/accounts'
 import { changeInbox, inboxKey, showMoreInbox } from '@/api/inbox'
 import type { InboxChange, InboxItem, ProjectView } from '@/api/schema.gen'
 import { useEnvironment } from '@/domain/environment-context'
+import { failedMessage, loginLostMessage } from '@/domain/failure-messages'
 import { offlineButton } from '@/domain/offline-button'
 import { Button } from '@/ui/button'
 import { formatDateTime, formatRelative } from '@/ui/date-time'
@@ -31,9 +32,6 @@ const emptyTitles: Record<InboxTab, string> = {
 }
 
 type Mark = Pick<InboxChange, 'snoozed' | 'completed'>
-
-const loginLostMessage = '이 계정으로 다시 로그인한 뒤 시도하세요.'
-const failedMessage = '요청하지 못했습니다. 다시 시도하세요.'
 
 /** 세션이 끝났거나 탭의 계정이 바뀌어 거절됐다. 서버는 탭의 계정이 다르면 FORBIDDEN으로 답한다. */
 function isSessionLost(error: unknown, user: string) {
