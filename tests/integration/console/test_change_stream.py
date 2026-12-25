@@ -354,6 +354,23 @@ async def test_more_waiting_than_the_queue_holds_closes_the_stream(world: World)
     assert await reader.rest() == []
 
 
+async def test_a_backlog_over_the_queue_is_not_read(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stream that is going to be closed for its backlog does not load it first."""
+    read_changes = changes_crud.read_changes
+    reads: list[dict] = []
+
+    async def noting(db: AsyncSession, after: dict) -> list:
+        reads.append(after)
+        return await read_changes(db, after)
+
+    reader = await world.open()
+    monkeypatch.setattr(changes_crud, 'read_changes', noting)
+    await world.record(rounds=QUEUE_MAX + 1)
+    await asyncio.wait_for(reader.stream.stopping.wait(), 5)
+    assert await reader.rest() == []
+    assert reads == []
+
+
 async def test_heartbeats_every_five_seconds_without_moving_the_cursor(world: World) -> None:
     """A quiet stream sends the server time and no event ID."""
     reader = await world.open()

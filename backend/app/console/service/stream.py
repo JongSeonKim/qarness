@@ -78,6 +78,8 @@ class _Read:
     heads: dict[changes_crud.Scope, int]
     found: dict[changes_crud.Scope, list[changes_crud.ChangeRow]]
     live: dict[UUID, sessions.LiveSession]
+    # Streams further behind than their queue holds; their backlog was not read.
+    overflowed: set[Stream]
 
 
 class Stream:
@@ -124,11 +126,12 @@ class Stream:
     def replay(self, rows: Iterable[changes_crud.ChangeRow]) -> None:
         self._replay.extend(self._take(row) for row in rows)
 
+    def overflows(self, incoming: int) -> bool:
+        return len(self._pending) + incoming > QUEUE_MAX
+
     def queue(self, rows: Iterable[changes_crud.ChangeRow]) -> None:
         for row in rows:
             self._pending.append(self._take(row))
-        if len(self._pending) > QUEUE_MAX:
-            self.close()
         self._ready.set()
 
     def _take(self, row: changes_crud.ChangeRow) -> wire.Message:
@@ -372,7 +375,7 @@ class ChangeStreams:
             return
         for stream in read.targets:
             if not stream.stopping.is_set():
-                self._feed(stream, read.live.get(stream.session_id), read.heads, read.found, now)
+                self._feed(stream, read, now)
 
     async def _read(self, streams: list[Stream], *, recheck: bool, now: float) -> _Read | None:
         """Read for all streams from one snapshot: heads, the changes behind them and the sessions to check.
@@ -390,31 +393,29 @@ class ChangeStreams:
             heads = await changes_crud.read_heads(db, scopes)
             behind: dict[changes_crud.Scope, int] = {}
             targets = []
+            overflowed: set[Stream] = set()
             for stream in streams:
                 advanced = {scope: seq for scope, seq in stream.positions.items() if heads[scope] > seq}
-                for scope, seq in advanced.items():
-                    behind[scope] = min(seq, behind.get(scope, seq))
                 if advanced or recheck or stream in idle:
                     targets.append(stream)
+                if stream.overflows(sum(heads[scope] - seq for scope, seq in advanced.items())):
+                    overflowed.add(stream)
+                    continue
+                for scope, seq in advanced.items():
+                    behind[scope] = min(seq, behind.get(scope, seq))
             found: defaultdict[changes_crud.Scope, list[changes_crud.ChangeRow]] = defaultdict(list)
             for row in await changes_crud.read_changes(db, behind) if behind else []:
                 found[row.scope, row.id].append(row)
             live = await sessions.live_sessions(db, [item.session_id for item in targets]) if targets else {}
-        return _Read(targets, heads, found, live)
+        return _Read(targets, heads, found, live, overflowed)
 
     async def _peek_heads(self, scopes: Collection[changes_crud.Scope]) -> dict[changes_crud.Scope, int]:
         async with open_request_session(self._factory) as db:
             await begin_autocommit(db)
             return await changes_crud.read_heads(db, scopes)
 
-    def _feed(
-        self,
-        stream: Stream,
-        session: sessions.LiveSession | None,
-        heads: dict[changes_crud.Scope, int],
-        found: dict[changes_crud.Scope, list[changes_crud.ChangeRow]],
-        now: float,
-    ) -> None:
+    def _feed(self, stream: Stream, read: _Read, now: float) -> None:
+        session = read.live.get(stream.session_id)
         if session is None or session.account_id != stream.user_id:
             stream.close()
             return
@@ -422,13 +423,16 @@ class ChangeStreams:
             stream.reset('scope_changed')
             return
         stream.checked_at = now
+        if stream in read.overflowed:
+            stream.close()
+            return
         rows: list[changes_crud.ChangeRow] = []
         # Project changes first, then personal ones.
         for scope, seq in stream.positions.items():
-            behind = heads[scope] - seq
+            behind = read.heads[scope] - seq
             if behind <= 0:
                 continue
-            new = [row for row in found.get(scope, []) if row.seq > seq]
+            new = [row for row in read.found.get(scope, []) if row.seq > seq]
             if len(new) != behind:
                 stream.reset('expired' if not new or new[0].seq > seq + 1 else 'gap')
                 return
