@@ -5,8 +5,9 @@ See [AGENTS.md](../../../../AGENTS.md#프로젝트-구조) and the spine's
 
 ## Package boundaries
 
-Feature dependencies run from `console` through `proposal`, `review`,
-`execution`, and `catalog` to `guide`. `execution` never imports `review`.
+Feature dependencies run from `daemon` through `author`, `console`,
+`proposal`, `review`, `execution`, and `catalog` to `guide`. `execution`
+never imports `review`.
 `system` and `user` are independent of other features. `user`
 calls no other feature's domain. Cross-feature access goes through the
 owner's public service. Keep model and CRUD imports inside their feature
