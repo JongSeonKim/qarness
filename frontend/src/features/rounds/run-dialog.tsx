@@ -69,7 +69,7 @@ export function RunDialog({
 }) {
   const client = useQueryClient()
   const live = useLive()
-  const { view: liveView, disconnected } = useEnvironment()
+  const { view: liveView, disconnected, reloadSession } = useEnvironment()
   // 창을 연 때의 대상이다. 접수한 TC를 선택에서 빼도 창의 표는 그대로다.
   const [targets] = useState(selected)
   const [snapshot, setSnapshot] = useState<Snapshot>()
@@ -152,8 +152,8 @@ export function RunDialog({
     const refused = `실행 ${count}건을 대기열에 추가하지 못했습니다.`
     const sent = live.mute(request.body.items.map((item) => item.tcId))
     try {
-      const outcome = await sendRun(client, user, request).finally(sent)
-      if (tabUser() !== user) return
+      const outcome = await sendRun(client, user, request, reloadSession).finally(sent)
+      if (outcome.kind === 'left' || tabUser() !== user) return
       if (outcome.kind === 'settled') {
         const codes = outcome.items.map((item) => item.error?.code)
         // PC나 서버 상태 때문에 하나도 받지 않았으면 창에 남긴다.

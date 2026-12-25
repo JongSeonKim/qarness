@@ -1,14 +1,13 @@
 from fastapi import APIRouter, Depends, Request
 
 from backend.app.daemon.api.credentials import bearer_token
-from backend.app.daemon.api.errors import plain_error, rate_limited
+from backend.app.daemon.api.errors import plain_error, plain_errors, rate_limited
 from backend.app.daemon.domain.errors import InvalidMessageError
 from backend.app.daemon.schema.messages import PrepareResponse, parse_prepare
 from backend.app.daemon.service import registration as registration_service
 from backend.app.user.service.daemon import Refusal
 from backend.common.daemon_contract import DAEMON_BODY_MAX_BYTES
 from backend.common.http import ClientIP
-from backend.common.response.contract_error import ContractError
 from backend.database.db import CurrentSessionFactory
 from backend.middleware.body_limit_middleware import RequestBodyLimit
 from backend.utils.serializers import MsgSpecJSONResponse
@@ -21,7 +20,7 @@ router = APIRouter(prefix='/registrations')
     status_code=201,
     response_model=PrepareResponse,
     dependencies=[Depends(RequestBodyLimit(DAEMON_BODY_MAX_BYTES))],
-    responses={status: {'model': ContractError} for status in (400, 413, 422, 429, 503)},
+    responses=plain_errors(400, 413, 422, 429, 503),
 )
 async def prepare_registration(
     request: Request,

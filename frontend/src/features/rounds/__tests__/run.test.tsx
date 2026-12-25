@@ -4,7 +4,7 @@ import { onlineManager } from '@tanstack/react-query'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { toast } from 'sonner'
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 
 import type {
   Batch,
@@ -12,6 +12,7 @@ import type {
   CurrentUser,
   EnvironmentView,
   ExecutionView,
+  LoginResult,
   RoundCreated,
   RoundOptions,
   RoundView,
@@ -442,6 +443,175 @@ test.each([
   const page = await openRound()
   await choose(page, /빠른 확인/)
   expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+})
+
+const sameAccount = () => HttpResponse.json<CurrentUser>(user)
+const unreadable = () => HttpResponse.error()
+
+test.each([
+  ['계정이 그대로면', sameAccount, '회차를 변경할 권한이 없습니다.'],
+  ['세션을 다시 읽지 못하면', unreadable, '다시 시도하세요.'],
+])('실행 확인 창의 요청이 FORBIDDEN이고 %s 그에 맞게 안내한다', async (_, me, message) => {
+  serve()
+  receive(() => {
+    server.use(http.get(endpoint('/me'), me))
+    return refusal('FORBIDDEN', 403)
+  })
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  expect(await screen.findByText(message)).toBeVisible()
+})
+
+test.each([
+  ['계정이 그대로면', sameAccount, '실행하지 않았습니다. 회차를 변경할 권한이 없습니다.'],
+  ['세션을 다시 읽지 못하면', unreadable, '실행하지 못했습니다. 다시 시도하세요.'],
+])('회차를 만들며 보낸 실행 요청이 FORBIDDEN이고 %s 그에 맞게 안내한다', async (_, me, message) => {
+  serve()
+  server.use(
+    http.get(path + '/round-options', () => HttpResponse.json(options)),
+    http.post(path + '/rounds', () => HttpResponse.json(created, { status: 201 })),
+  )
+  receive(() => {
+    server.use(http.get(endpoint('/me'), me))
+    return refusal('FORBIDDEN', 403)
+  })
+  const page = show('/rounds/new?project=QA')
+  await page.input.type(await screen.findByRole('textbox', { name: 'SUT 버전' }), 'v1')
+  await page.input.click(screen.getByRole('checkbox', { name: /QA-001/ }))
+  const run = screen.getByRole('button', { name: '만들고 실행 (1)' })
+  await waitFor(() => expect(run).toHaveAttribute('aria-disabled', 'false'))
+  await page.input.click(run)
+  const dialog = await screen.findByRole('dialog', { name: '회차를 만들고 실행할까요?' })
+  await within(dialog).findByRole('table')
+  await page.input.click(within(dialog).getByRole('button', { name: '만들고 실행' }))
+  expect(await screen.findByText(message)).toBeVisible()
+})
+
+/**
+ * 지금부터 실행 요청이 하는 회차 다시 읽기와 실행 상태 쓰기를 모은다.
+ * 화면이 내려가기 전에 열린 조회가 스스로 다시 읽으므로 보낸 요청으로는 가리지 않는다.
+ */
+function watchRunWork(client: ReturnType<typeof show>['queryClient']) {
+  const done: string[] = []
+  const invalidate = client.invalidateQueries.bind(client)
+  const spy = vi.spyOn(client, 'invalidateQueries').mockImplementation((filters, options) => {
+    if (String(filters?.queryKey).startsWith('rounds,')) done.push('회차 다시 읽기')
+    return invalidate(filters, options)
+  })
+  const stop = client.getQueryCache().subscribe((event) => {
+    if (event.type !== 'updated' || event.action.type !== 'success') return
+    if (String(event.query.queryKey).startsWith('run-request,')) done.push('실행 상태 쓰기')
+  })
+  onTestFinished(() => {
+    spy.mockRestore()
+    stop()
+  })
+  return done
+}
+
+/** 다음 실행 요청을 FORBIDDEN으로 거절하고, 그 뒤 `/me`는 `me`로 답한다. */
+function forbid(me: () => Response) {
+  server.use(http.get(endpoint('/me'), me))
+  return refusal('FORBIDDEN', 403)
+}
+const otherAccount = () => HttpResponse.json<CurrentUser>({ ...user, id: second.tcId })
+
+/** 처음 요청의 답을 잃어 결과를 모르는 상태에서 「결과 다시 확인」이 FORBIDDEN을 받게 한다. */
+async function resendForbidden(me: () => Response) {
+  serve()
+  let done: string[] = []
+  receive((_, index) => {
+    if (!index) return HttpResponse.error()
+    done = watchRunWork(page.queryClient)
+    return forbid(me)
+  })
+  let asked = 0
+  server.use(
+    http.get(endpoint('/me/requests/:key'), () => {
+      asked += 1
+      return refusal('NOT_FOUND', 404)
+    }),
+  )
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  await page.input.click(await screen.findByRole('button', { name: '결과 다시 확인' }))
+  return { page, done: () => done, asked: () => asked }
+}
+
+test.each([
+  ['계정이 그대로면', sameAccount],
+  ['세션을 다시 읽지 못하면', unreadable],
+])('결과 다시 확인이 FORBIDDEN이고 %s 처음 요청의 결과를 모르는 채로 둔다', async (_, me) => {
+  const { asked } = await resendForbidden(me)
+  await waitFor(() => expect(asked()).toBe(2))
+  expect(await screen.findByRole('button', { name: '결과 다시 확인' })).toBeVisible()
+  expect(screen.getByText('요청 결과를 확인하는 중입니다.')).toBeVisible()
+  expect(screen.queryByText(/회차를 변경할 권한이 없습니다/)).not.toBeInTheDocument()
+})
+
+/** 로그인 화면으로 바뀌고, 그 뒤 실행 요청이 읽거나 적은 것이 없는지 본다. */
+async function expectLeft(page: ReturnType<typeof show>, done: () => string[]) {
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+  expect(done()).toEqual([])
+  expect(page.queryClient.getQueriesData({ queryKey: ['run-request'] })).toEqual([])
+}
+
+test('결과 다시 확인이 FORBIDDEN이고 계정이 바뀌었으면 잇지 않고, 다시 로그인하면 실행할 수 있다', async () => {
+  const { page, done, asked } = await resendForbidden(otherAccount)
+  await expectLeft(page, done)
+  expect(asked()).toBe(1)
+
+  server.use(
+    http.post(endpoint('/login'), () => {
+      server.use(http.get(endpoint('/me'), sameAccount))
+      return HttpResponse.json<LoginResult>({ userId: user.id, mustChangePassword: false })
+    }),
+  )
+  await page.input.type(screen.getByLabelText('이메일'), user.email)
+  await page.input.type(screen.getByLabelText('암호', { exact: true }), 'fixture-password')
+  await page.input.click(screen.getByRole('button', { name: '로그인' }))
+  await page.input.click(await screen.findByRole('checkbox', { name: 'QA-001 로그인 검사' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '실행' })).toBeEnabled())
+  expect(screen.queryByText('요청 결과를 확인하는 중입니다.')).not.toBeInTheDocument()
+})
+
+test('실행 확인 창의 요청이 FORBIDDEN이고 계정이 바뀌었으면 잇지 않는다', async () => {
+  serve()
+  let done: string[] = []
+  receive(() => {
+    done = watchRunWork(page.queryClient)
+    return forbid(otherAccount)
+  })
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  await expectLeft(page, () => done)
+})
+
+test('회차를 만들며 보낸 실행 요청이 FORBIDDEN이고 계정이 바뀌었으면 잇지 않는다', async () => {
+  serve()
+  server.use(
+    http.get(path + '/round-options', () => HttpResponse.json(options)),
+    http.post(path + '/rounds', () => HttpResponse.json(created, { status: 201 })),
+  )
+  let done: string[] = []
+  receive(() => {
+    done = watchRunWork(page.queryClient)
+    return forbid(otherAccount)
+  })
+  const page = show('/rounds/new?project=QA')
+  await page.input.type(await screen.findByRole('textbox', { name: 'SUT 버전' }), 'v1')
+  await page.input.click(screen.getByRole('checkbox', { name: /QA-001/ }))
+  const run = screen.getByRole('button', { name: '만들고 실행 (1)' })
+  await waitFor(() => expect(run).toHaveAttribute('aria-disabled', 'false'))
+  await page.input.click(run)
+  const dialog = await screen.findByRole('dialog', { name: '회차를 만들고 실행할까요?' })
+  await within(dialog).findByRole('table')
+  await page.input.click(within(dialog).getByRole('button', { name: '만들고 실행' }))
+  await expectLeft(page, () => done)
 })
 
 test('결과 다시 확인을 연달아 눌러도 한 번만 보낸다', async () => {

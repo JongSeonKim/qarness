@@ -95,13 +95,7 @@ export function isServerUnavailable(error: unknown) {
   return error instanceof AccountError && error.answered && error.code === 'UNAVAILABLE'
 }
 
-const accessDeniedCodes = new Set([
-  'SCOPE_DENIED',
-  'FORBIDDEN',
-  'NOT_FOUND',
-  'SESSION_EXPIRED',
-  'PASSWORD_CHANGE_REQUIRED',
-])
+const accessDeniedCodes = new Set(['FORBIDDEN', 'NOT_FOUND', 'SESSION_EXPIRED', 'PASSWORD_CHANGE_REQUIRED'])
 
 export function isAccessDenied(error: unknown) {
   return error instanceof AccountError && accessDeniedCodes.has(error.code)

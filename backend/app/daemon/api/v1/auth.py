@@ -1,7 +1,8 @@
 from fastapi import APIRouter, Depends, Request, Response
 
-from backend.app.daemon.api.errors import oauth_error, plain_error, rate_limited
+from backend.app.daemon.api.errors import oauth_error, plain_error, plain_errors, rate_limited
 from backend.app.daemon.domain.errors import InvalidMessageError
+from backend.app.daemon.schema.errors import OAuthError
 from backend.app.daemon.schema.messages import (
     DeviceResponse,
     TokenResponse,
@@ -16,7 +17,6 @@ from backend.app.user.service.daemon import (
 )
 from backend.common.daemon_contract import DAEMON_BODY_MAX_BYTES
 from backend.common.http import ClientIP, RequestId
-from backend.common.response.contract_error import ContractError
 from backend.core.conf import settings
 from backend.database.db import CurrentSessionFactory
 from backend.middleware.body_limit_middleware import RequestBodyLimit
@@ -27,8 +27,10 @@ router = APIRouter(prefix='/auth')
 
 @router.post(
     '/authorize',
+    status_code=303,
+    response_class=Response,
     dependencies=[Depends(RequestBodyLimit(DAEMON_BODY_MAX_BYTES))],
-    responses={status: {'model': ContractError} for status in (400, 413, 429, 503)},
+    responses=plain_errors(400, 413, 429, 503),
 )
 async def authorize_browser_login(
     request: Request,
@@ -51,7 +53,7 @@ async def authorize_browser_login(
     '/token',
     response_model=TokenResponse,
     dependencies=[Depends(RequestBodyLimit(DAEMON_BODY_MAX_BYTES))],
-    responses={status: {'model': ContractError} for status in (400, 413, 429, 503)},
+    responses={400: {'model': OAuthError}, **plain_errors(413, 429, 503)},
 )
 async def exchange_authorization_code(
     request: Request,
@@ -84,7 +86,7 @@ async def exchange_authorization_code(
     '/device',
     response_model=DeviceResponse,
     dependencies=[Depends(RequestBodyLimit(DAEMON_BODY_MAX_BYTES))],
-    responses={status: {'model': ContractError} for status in (400, 413, 429, 503)},
+    responses={400: {'model': OAuthError}, **plain_errors(413, 429, 503)},
 )
 async def start_device_code_login(
     request: Request,

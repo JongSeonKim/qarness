@@ -55,6 +55,8 @@ export type RunOutcome =
   | { kind: 'settled'; items: BatchResultItem[] }
   | { kind: 'unknown' }
   | { kind: 'refused'; code: string; status: number }
+  /** 계정이 바뀌었거나 세션이 끝났다. 받은 쪽은 아무것도 읽거나 알리지 않는다. */
+  | { kind: 'left' }
 
 const empty: RunState = { selected: [], pending: null, sending: false, notice: null }
 const runKey = (user: string, round: string) => ['run-request', user, round] as const
@@ -122,6 +124,7 @@ export async function sendRun(
   client: QueryClient,
   user: string,
   request: RunRequest,
+  reloadSession: () => Promise<string | null>,
   resend = false,
 ): Promise<RunOutcome> {
   const set = (change: Partial<RunState>) => updateRunState(client, user, request.roundId, change)
@@ -132,13 +135,19 @@ export async function sendRun(
     const { items } = await requestRuns(request.roundId, request.body, request.key)
     outcome = settled(items) ? { kind: 'settled', items } : { kind: 'unknown' }
   } catch (error) {
+    // 서버는 권한이 없어도, 탭의 계정이 세션과 달라도 FORBIDDEN으로 답한다. 무엇을 읽기 전에 세션부터 확인한다.
+    const forbidden = error instanceof AccountError && error.code === 'FORBIDDEN'
+    const current = forbidden ? await reloadSession().catch(() => undefined) : user
+    // 캐시와 화면은 앱이 치우므로 진행 중 표시도 되돌리지 않는다.
+    if (current !== undefined && current !== user) return { kind: 'left' }
     // 다시 보낸 요청이 로그인·권한·빈도로 거절되면 처음 요청이 어떻게 됐는지는 여전히 모른다.
     const stillUnknown = uncertain(error) || (resend && refusedResend(error))
     if (stillUnknown) {
       const items = tabUser() === user ? await recorded(request.key) : null
       outcome = items ? { kind: 'settled', items } : { kind: 'unknown' }
     } else {
-      const refusal = error as AccountError
+      // 세션을 다시 읽지 못했으면 권한 때문인지 알 수 없어 일반 실패로 알린다.
+      const refusal = current === undefined ? new AccountError('UNAVAILABLE', 0) : (error as AccountError)
       outcome = { kind: 'refused', code: refusal.code, status: refusal.status }
     }
   }
@@ -211,7 +220,7 @@ function presentRefusal(client: QueryClient, user: string, request: RunRequest, 
         ? '이 회차에서 고른 프로필이 삭제됐습니다. 「내 회차 프로필」을 확인한 뒤 다시 실행하세요.'
         : code === 'ROUND_FROZEN'
           ? frozenNotice
-          : code === 'SCOPE_DENIED'
+          : code === 'FORBIDDEN'
             ? `실행하지 않았습니다. ${noChange}`
             : '실행하지 못했습니다. 다시 시도하세요.'
   updateRunState(client, user, request.roundId, {
@@ -230,11 +239,12 @@ export async function sendAndPresent(
   client: QueryClient,
   user: string,
   request: RunRequest,
+  reloadSession: () => Promise<string | null>,
   resend = false,
 ): Promise<BatchResultItem[] | undefined> {
   // 화면이 다시 그려지기 전의 두 번째 누름은 캐시의 값으로 거른다.
   if (resend && client.getQueryData<RunState>(runKey(user, request.roundId))?.sending) return undefined
-  const outcome = await sendRun(client, user, request, resend)
+  const outcome = await sendRun(client, user, request, reloadSession, resend)
   if (outcome.kind === 'settled') {
     await presentResult(client, user, request, outcome.items)
     return outcome.items.filter((item) => item.state === 'accepted')

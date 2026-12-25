@@ -1,7 +1,17 @@
+from typing import TYPE_CHECKING
+
+from backend.app.daemon.schema.errors import PlainError
 from backend.common.daemon_contract import plain_error_body
 from backend.utils.serializers import MsgSpecJSONResponse
 
+if TYPE_CHECKING:
+    from backend.common.response.openapi import OpenAPIResponses
+
 _NO_STORE = {'Cache-Control': 'no-store'}
+
+
+def plain_errors(*statuses: int) -> OpenAPIResponses:
+    return {status: {'model': PlainError} for status in statuses}
 
 
 def plain_error(code: str, *, status: int, retryable: bool, retry_after: int = 0) -> MsgSpecJSONResponse:

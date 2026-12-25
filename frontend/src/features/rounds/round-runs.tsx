@@ -73,7 +73,7 @@ export function RoundRuns({
 }) {
   const client = useQueryClient()
   const live = useLive()
-  const { view, pending: loading, disconnected } = useEnvironment()
+  const { view, pending: loading, disconnected, reloadSession } = useEnvironment()
   const run = useRunState(user, row.roundId)
   const profile = useProfileSave(user, row.roundId, config)
   const saving = profile.state.status === 'saving'
@@ -274,7 +274,7 @@ export function RoundRuns({
       ? () => {
           focusNoticeFallback()
           const sent = live.mute(run.pending!.body.items.map((item) => item.tcId))
-          void sendAndPresent(client, user, run.pending!, true).then((items) => {
+          void sendAndPresent(client, user, run.pending!, reloadSession, true).then((items) => {
             sent()
             if (!items?.length) return
             const first = firstAccepted(items)

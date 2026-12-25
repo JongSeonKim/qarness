@@ -5,11 +5,10 @@ from typing import TYPE_CHECKING
 from fastapi import APIRouter, Depends, Request, Response, WebSocket, WebSocketDisconnect
 
 from backend.app.daemon.api.credentials import bearer_token
-from backend.app.daemon.api.errors import plain_error
+from backend.app.daemon.api.errors import plain_error, plain_errors
 from backend.app.daemon.domain.control import ControlClose, ControlPlainError, ControlReply
 from backend.app.daemon.service import control as control_service
 from backend.common.daemon_contract import DAEMON_BODY_MAX_BYTES
-from backend.common.response.contract_error import ContractError
 from backend.database.db import CurrentSessionFactory
 from backend.middleware.body_limit_middleware import RequestBodyLimit
 from backend.utils.serializers import MsgSpecJSONResponse
@@ -32,7 +31,7 @@ def _recent_requests(request: Request) -> RecentRequests:
 @router.post(
     '/control',
     dependencies=[Depends(RequestBodyLimit(DAEMON_BODY_MAX_BYTES))],
-    responses={status: {'model': ContractError} for status in (400, 401, 413, 503)},
+    responses=plain_errors(400, 401, 413, 503),
 )
 async def control_http(
     request: Request,

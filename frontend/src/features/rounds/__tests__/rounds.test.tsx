@@ -392,7 +392,7 @@ test('옵션 일시 오류에는 초안을 유지하고 쓰기 거절과 읽기 
       access === 'unavailable'
         ? refusal('UNAVAILABLE', 503)
         : access === 'denied'
-          ? refusal('SCOPE_DENIED', 403)
+          ? refusal('FORBIDDEN', 403)
           : HttpResponse.json<RoundOptions>({ ...data, canWriteRounds: access === 'write' }),
     ),
   )
@@ -471,7 +471,7 @@ test.each([
 })
 
 test.each([
-  ['권한이 회수되면', 403, 'SCOPE_DENIED', '접근 권한이 없습니다.'],
+  ['권한이 회수되면', 403, 'FORBIDDEN', '접근 권한이 없습니다.'],
   ['할당이 빠지면', 404, 'NOT_FOUND', '프로젝트 또는 회차를 찾을 수 없습니다.'],
 ] as const)('연결이 끊긴 사이 %s 읽어 둔 회차 목록을 다시 보이지 않는다', async (_, status, code, message) => {
   let denied = false
@@ -587,7 +587,7 @@ test.each(['허용', '거절', '조회 실패'])('쓰기 거절 후 옵션 재�
     }),
     http.post(path + '/rounds', ({ request }) => {
       keys.push(request.headers.get('Idempotency-Key'))
-      return refusal('SCOPE_DENIED', 403)
+      return refusal('FORBIDDEN', 403)
     }),
   )
   const { input } = show('/rounds/new')
@@ -815,7 +815,7 @@ test.each([401, 403, 429])(
         requests.push([request.headers.get('Idempotency-Key'), body])
         if (requests.length === 1) return HttpResponse.error()
         if (requests.length === 2)
-          return refusal(status === 403 ? 'SCOPE_DENIED' : status === 401 ? 'UNAUTHORIZED' : 'RATE_LIMITED', status)
+          return refusal(status === 403 ? 'FORBIDDEN' : status === 401 ? 'UNAUTHORIZED' : 'RATE_LIMITED', status)
         saved = true
         return HttpResponse.json({ added: [], existing: [projectB.id] })
       }),
@@ -936,7 +936,7 @@ test.each([401, 403, 429])('생성 결과가 불확실하면 재시도 거절(%i
     http.post(path + '/rounds', async ({ request }) => {
       sent.push([request.headers.get('Idempotency-Key'), await request.json()])
       return sent.length === 2
-        ? refusal(status === 403 ? 'SCOPE_DENIED' : status === 401 ? 'UNAUTHORIZED' : 'RATE_LIMITED', status)
+        ? refusal(status === 403 ? 'FORBIDDEN' : status === 401 ? 'UNAUTHORIZED' : 'RATE_LIMITED', status)
         : HttpResponse.error()
     }),
   )
@@ -1029,7 +1029,7 @@ test('후보 접근이 회수되면 창 제목으로 초점을 옮긴다', async
   const { input, queryClient } = show('/rounds/12')
   await input.click(await screen.findByRole('button', { name: 'TC 추가' }))
   await screen.findByRole('searchbox')
-  server.use(http.get(path + '/round-options', () => refusal('SCOPE_DENIED', 403)))
+  server.use(http.get(path + '/round-options', () => refusal('FORBIDDEN', 403)))
   await act(() => queryClient.invalidateQueries({ queryKey: ['round-options'] }))
   await waitFor(() => expect(screen.getByRole('heading', { name: '회차에 TC 추가' })).toHaveFocus())
 })
@@ -1080,7 +1080,7 @@ test('상세 접근을 잃어 TC 추가 창이 닫히면 접근 안내로 초점
   const { input, queryClient } = show('/rounds/12')
   await input.click(await screen.findByRole('button', { name: 'TC 추가' }))
   await screen.findByRole('searchbox')
-  server.use(http.get(path + '/execution-view', () => refusal('SCOPE_DENIED', 403)))
+  server.use(http.get(path + '/execution-view', () => refusal('FORBIDDEN', 403)))
   await act(() => queryClient.invalidateQueries({ queryKey: ['rounds'] }))
   const notice = await screen.findByText('접근 권한이 없습니다.')
   await waitFor(() => expect(document.activeElement).not.toBe(document.body))

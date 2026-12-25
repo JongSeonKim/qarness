@@ -86,7 +86,7 @@ function RoundForm({
   const [previous, setPrevious] = useState(data)
   const [removed, setRemoved] = useState<string[]>([])
   const [retryWrite, setRetryWrite] = useState<Create | null>(null)
-  const { view, pending: loadingEnvironment, disconnected } = useEnvironment()
+  const { view, pending: loadingEnvironment, disconnected, reloadSession } = useEnvironment()
   const [profile, setProfile] = useState(builtinValue)
   const choice = profile === builtinValue ? null : profile
   const [confirming, setConfirming] = useState(false)
@@ -201,7 +201,7 @@ function RoundForm({
       accountTargets: data.accountTargets,
     })
     updateRunState(client, user, created.roundId, { selected: run.tcIds })
-    void sendAndPresent(client, user, request)
+    void sendAndPresent(client, user, request, reloadSession)
   }
   async function send(request: Create) {
     setRetryWrite(null)
