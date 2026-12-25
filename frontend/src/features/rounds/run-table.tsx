@@ -62,11 +62,9 @@ export function RunTable({
               TC
             </div>
           </TableHead>
-          <TableHead className={`${head} w-[12%] pl-4 text-center @max-[560px]:w-14 @max-[560px]:pl-2`}>
-            시도 수
-          </TableHead>
-          <TableHead className={`${head} w-[28%] @max-[560px]:w-33`}>실행 상태</TableHead>
-          <TableHead className={`${head} w-1/5 @max-[560px]:w-23`}>1차 판정</TableHead>
+          <TableHead className={`${head} w-[28%] pl-4 @max-[560px]:w-35`}>실행 상태</TableHead>
+          <TableHead className={`${head} w-1/5 @max-[560px]:w-21`}>1차 판정</TableHead>
+          <TableHead className={`${head} w-[12%] text-center @max-[560px]:w-16`}>시도 수</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody {...tip.handlers}>
@@ -124,12 +122,11 @@ export function RunTable({
                   </span>
                 </div>
               </TableCell>
-              <TableCell className="pl-4 text-center @max-[560px]:pl-2">{tc.attempts.length}</TableCell>
               {/* 실행자는 경고 줄을 포함한 상태 칸 전체에서 알린다. */}
               <HighlightCell
                 cell={`status:${tc.tcId}`}
                 ids={own}
-                className="whitespace-normal"
+                className="pl-4 whitespace-normal"
                 data-tip={latest && `실행자 ${latest.requesterName}`}
               >
                 {latest ? (
@@ -144,6 +141,7 @@ export function RunTable({
               <HighlightCell cell={`verdict:${tc.tcId}`} ids={own}>
                 {latest?.verdict ? <VerdictMark verdict={latest.verdict} /> : <EmptyValue />}
               </HighlightCell>
+              <TableCell className="text-center">{tc.attempts.length}</TableCell>
             </TableRow>
           )
         })}
