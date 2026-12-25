@@ -15,6 +15,7 @@ from backend.app.execution.domain import job_spec
 from backend.app.execution.model import dispatch as dispatch_model
 from backend.app.execution.model import runs as run_model
 from tests.support.console_accounts import API, assert_contract_error
+from tests.support.console_actions import cancel_run
 from tests.support.console_execution import (
     app as app,
 )
@@ -300,11 +301,7 @@ async def test_a_run_that_ended_while_offered_is_not_started(
 ) -> None:
     """Refuse as canceled without ending the run again."""
     _, given = await given_offer(person, project)
-    cancelled = await person.client.post(
-        f'{API}/runs/{given["attempt_id"]}/cancel',
-        headers=person.headers | {'Idempotency-Key': 'cancel'},
-        json={'expectedAttemptNo': 1},
-    )
+    cancelled = await cancel_run(person.client, person.headers, given['attempt_id'])
     assert cancelled.status_code == 200, cancelled.text
 
     assert (await start_task(person, given))['body'] == {'granted': False, 'reason': 'canceled'}

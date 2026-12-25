@@ -57,10 +57,10 @@ def ended_report(given: dict[str, Any], *, state: str = 'failed', reason: str = 
     }
 
 
-def held_report(given: dict[str, Any]) -> dict[str, Any]:
-    """Report the offer as held before it is granted."""
+def held_report(given: dict[str, Any], *, state: str = 'start_pending', seq: int = 2) -> dict[str, Any]:
+    """Report the offer as held, by default before it is granted."""
     fingerprint = job_spec.fingerprint(given['job_spec'])
-    return task_key(given) | {'state': 'start_pending', 'seq': 2, 'spec_fingerprint': fingerprint}
+    return task_key(given) | {'state': state, 'seq': seq, 'spec_fingerprint': fingerprint}
 
 
 async def given_offer(person: Person, project: UUID) -> tuple[World, dict[str, Any]]:
@@ -238,3 +238,8 @@ def late_confirmation(given: dict[str, Any], result_seq: int, *, observed_at: st
         'termination': 'confirmed',
         'observed_at': observed_at,
     }
+
+
+def confirmation_body(*updates: dict[str, Any]) -> dict[str, Any]:
+    """A reconcile body that holds no task and carries only these termination updates."""
+    return {'held_task_ids': [], 'held': [], 'termination_updates': list(updates)}

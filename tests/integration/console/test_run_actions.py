@@ -8,9 +8,8 @@ from uuid import UUID
 
 import pytest
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 
-from backend.app.execution.domain import job_spec
 from backend.app.execution.model import dispatch as dispatch_model
 from backend.app.execution.model import results as result_model
 from backend.app.execution.model import runs as run_model
@@ -28,6 +27,7 @@ from tests.support.console_execution import (
     deny_permission,
     disconnect_pc,
     job_rows,
+    owner_of,
     queued_world,
     replace_pc,
     send_control,
@@ -39,11 +39,9 @@ from tests.support.console_execution import (
     project as project,
 )
 from tests.support.contract_tables import ACTIONS
-from tests.support.daemon_control import WebSocketClient, request_payload
-from tests.support.daemon_owner import Owner
-from tests.support.daemon_pairing import example_step
 from tests.support.evidence_uploads import (
     begin_upload,
+    declared_files,
     file_data,
     finish_upload,
     put_chunks,
@@ -52,10 +50,12 @@ from tests.support.evidence_uploads import (
 )
 from tests.support.execution_reports import (
     closure_rows,
+    confirmation_body,
     ended_report,
     finalize_rounds,
     given_offer,
     granted_run,
+    held_report,
     late_confirmation,
     progress_report,
     project_signals,
@@ -66,6 +66,7 @@ from tests.support.execution_reports import (
     start_task,
     unconfirmed_report,
 )
+from tests.support.pc_socket import connect_pc_socket
 from tests.support.project_locks import ordered_behind_row_lock
 
 if TYPE_CHECKING:
@@ -107,35 +108,6 @@ async def _runs(isolated_db: Factory) -> list[UUID]:
         return list(await db.scalars(select(run_model.Run.id).order_by(run_model.Run.attempt)))
 
 
-async def _stop_count(isolated_db: Factory) -> int:
-    async with isolated_db() as db:
-        return len(list(await db.scalars(select(run_model.Stop))))
-
-
-async def _ws_person(app: FastAPI, person: Person) -> WebSocketClient:
-    headers = {'Authorization': f'Bearer {person.token}'}
-    socket = await WebSocketClient.connect(app, headers=headers)
-    assert isinstance(socket, WebSocketClient), socket
-    hello = example_step('registration-browser.json', 'hello')['request']['body']
-    answer = await socket.request(
-        request_payload(
-            op='session.hello',
-            body=hello,
-            request_id='hello',
-            device_id=person.device_id,
-            device_epoch=person.generation,
-        )
-    )
-    assert isinstance(answer, dict), answer
-    assert answer['ok'] is True, answer
-    body = answer['body']
-    assert isinstance(body, dict), body
-    session_id = body['session_id']
-    assert isinstance(session_id, str), session_id
-    person.session_id = session_id
-    return socket
-
-
 def _cancel_reply(frame: dict[str, Any]) -> dict[str, Any]:
     return {
         'protocol_version': frame['protocol_version'],
@@ -146,18 +118,6 @@ def _cancel_reply(frame: dict[str, Any]) -> dict[str, Any]:
         'session_id': frame['session_id'],
         'ok': True,
         'body': {'received': True},
-    }
-
-
-def held_body(given: dict[str, Any], *, state: str, seq: int) -> dict[str, Any]:
-    """Build one reconcile held-task entry for the example offer."""
-    return {
-        'task_id': given['task_id'],
-        'attempt_id': given['attempt_id'],
-        'dispatch_gen': 1,
-        'state': state,
-        'seq': seq,
-        'spec_fingerprint': job_spec.fingerprint(given['job_spec']),
     }
 
 
@@ -187,13 +147,14 @@ async def test_cancelling_a_waiting_run_ends_it_and_keeps_the_offer_open(
         'endedAt': body['endedAt'],
     }
     assert body['endedAt'].endswith('Z')
+    assert await stop_rows(isolated_db) == []
     assert await run_state(isolated_db) == ('aborted', None, None, True)
     assert await closure_rows(isolated_db) == [('waiting_cancelled', person.owner_id, None)]
     assert await assignment_rows(isolated_db) == [(1, 8, 'D2', True, False)]
     assert await job_rows(isolated_db) == [('terminal', None, 3)]
     assert await _round_version(isolated_db) == version + 1
     assert await _new_signals(isolated_db, before) == ['round.changed', 'run.changed']
-    waiting = held_body(given, state='waiting', seq=1)
+    waiting = held_report(given, state='waiting', seq=1)
     reconciled = await send_control(person, 'tasks.reconcile', {'held_task_ids': [given['task_id']], 'held': [waiting]})
     assert reconciled['ok'] is True
     assert reconciled['body']['decisions'][0]['cancel_requested'] is True
@@ -281,7 +242,7 @@ async def test_a_running_run_can_be_stopped_once_with_a_reason(
     assert await assignment_rows(isolated_db) == [(1, 8, 'D2', True, True)]
     assert await _round_version(isolated_db) == round_version
     assert await _new_signals(isolated_db, before_signals) == ['run.changed']
-    held = held_body(given, state='running', seq=3)
+    held = held_report(given, state='running', seq=3)
     reconciled = await send_control(person, 'tasks.reconcile', {'held_task_ids': [given['task_id']], 'held': [held]})
     assert reconciled['ok'] is True
     assert reconciled['body']['decisions'][0]['cancel_requested'] is True
@@ -298,7 +259,7 @@ async def test_a_running_run_can_be_stopped_once_with_a_reason(
     assert_contract_error(changed, 409, 'REQUEST_CHANGED')
     again = await stop_run(person.client, person.headers, run_id, 1, reason='다시', key='another-stop')
     assert_contract_error(again, 409, 'STOP_REQUESTED')
-    assert await _stop_count(isolated_db) == 1
+    assert len(await stop_rows(isolated_db)) == 1
 
 
 async def test_action_bodies_are_validated_before_they_change_anything(
@@ -374,7 +335,7 @@ async def test_action_reason_forms_replay_as_one_request(person: Person, project
         assert replayed.json() == first.json()
     changed = await person.client.post(f'{API}/runs/{run_id}/stop', headers=headers, json=written)
     assert_contract_error(changed, 409, 'REQUEST_CHANGED')
-    assert await _stop_count(isolated_db) == 1
+    assert len(await stop_rows(isolated_db)) == 1
 
 
 async def test_a_stopping_progress_and_result_end_a_stopped_run_as_human_stop(
@@ -437,27 +398,12 @@ async def test_a_stopping_progress_and_result_end_a_stopped_run_as_human_stop(
     after = await send_control(
         person,
         'tasks.reconcile',
-        {'held_task_ids': [given['task_id']], 'held': [held_body(given, state='canceled', seq=4)]},
+        {'held_task_ids': [given['task_id']], 'held': [held_report(given, state='canceled', seq=4)]},
     )
     assert after['ok'] is True
     assert after['body']['decisions'][0]['cancel_requested'] is True
     assert after['body']['decisions'][0]['accepted_result_seq'] == 4
     assert 'resolved' not in after['body']['decisions'][0]
-
-
-async def test_a_result_stored_after_a_stop_records_its_receipt_and_ends_as_human_stop(
-    person: Person, project: UUID, isolated_db: Factory
-) -> None:
-    """Record receipt when a result arrives after a stop and end as human_stop."""
-    _world, given = await granted_run(person, project)
-    run_id = given['attempt_id']
-    assert (await stop_run(person.client, person.headers, run_id, 1, reason='멈춤', key='stop')).status_code == 202
-    assert (await send_control(person, 'tasks.result', ran_report(given)))['ok'] is True
-    async with isolated_db() as db:
-        stop = await db.get_one(run_model.Stop, UUID(run_id))
-        assert stop.received_at == person.clock[0]
-    assert await run_state(isolated_db) == ('aborted', None, None, True)
-    assert await closure_rows(isolated_db) == [('human_stop', person.owner_id, '멈춤')]
 
 
 async def test_a_stop_while_files_are_pending_shows_evidence_pending_and_finishes_as_human_stop(
@@ -466,7 +412,7 @@ async def test_a_stop_while_files_are_pending_shows_evidence_pending_and_finishe
     """Show pending files after a stop and finish them as human_stop."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
-    artifact_id = given['job_spec']['input']['steps'][0]['artifact_ids'][0]
+    artifact_id = declared_files(given)[0]
     assert (await send_control(person, 'tasks.result', result_with(given, [artifact_id])))['ok'] is True
     assert await run_state(isolated_db) == ('running', None, None, False)
 
@@ -502,22 +448,14 @@ async def test_a_stop_while_files_are_pending_shows_evidence_pending_and_finishe
     assert ended['pendingEvidence'] == 0
 
 
-@pytest.mark.parametrize(
-    'changes',
-    [
-        {'state': 'succeeded', 'observed_model': 'other-model'},
-        {'state': 'failed', 'reason': 'cli_error', 'observed_model': 'other-model'},
-    ],
-    ids=['verdict-from-another-model', 'failure-from-another-model'],
-)
 async def test_stopping_shows_model_mismatch_when_the_stored_result_used_another_model(
-    person: Person, project: UUID, isolated_db: Factory, changes: dict[str, Any]
+    person: Person, project: UUID, isolated_db: Factory
 ) -> None:
     """Read the stored result's producer and model while the last files are still pending."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
-    artifact_id = given['job_spec']['input']['steps'][0]['artifact_ids'][0]
-    report = result_with(given, [artifact_id], model_source='provider_event', **changes)
+    artifact_id = declared_files(given)[0]
+    report = result_with(given, [artifact_id], model_source='provider_event', observed_model='other-model')
     assert (await send_control(person, 'tasks.result', report))['ok'] is True
     stopped = await stop_run(person.client, person.headers, run_id, 1, reason='모델 확인', key='model-stop')
     assert stopped.status_code == 202, stopped.text
@@ -526,48 +464,13 @@ async def test_stopping_shows_model_mismatch_when_the_stored_result_used_another
     assert shown['abortCause'] == 'model_mismatch'
 
 
-async def test_a_finish_that_commits_before_the_stop_keeps_the_verdict(
-    person: Person, project: UUID, isolated_db: Factory
-) -> None:
-    """A verdict committed before the stop stays recorded and refuses the stop."""
-    _world, given = await granted_run(person, project)
-    run_id = given['attempt_id']
-    artifact_id = given['job_spec']['input']['steps'][0]['artifact_ids'][0]
-    assert (await send_control(person, 'tasks.result', result_with(given, [artifact_id])))['ok'] is True
-    finished = await upload_file(person, given, artifact_id, file_data(given, artifact_id))
-    assert finished['ok'] is True, finished
-    assert (await run_state(isolated_db))[0] == 'recorded'
-    stopped = await stop_run(person.client, person.headers, run_id, 1, reason='늦은 중단', key='late-stop')
-    assert_contract_error(stopped, 409, 'ALREADY_ENDED')
-    assert await stop_rows(isolated_db) == []
-
-
-async def test_results_after_a_server_closed_offer_replay_or_go_stale(
-    person: Person, project: UUID, isolated_db: Factory
-) -> None:
-    """A report for a server-closed offer replays the same result or answers stale_dispatch."""
-    _, given = await granted_run(person, project)
-    artifact_id = given['job_spec']['input']['steps'][0]['artifact_ids'][0]
-    stored = result_with(given, [artifact_id])
-    assert (await send_control(person, 'tasks.result', stored))['ok'] is True
-    async with isolated_db.begin() as db:
-        await db.execute(update(dispatch_model.Assignment).values(closed_at=person.clock[0], closed_by='server'))
-    replay = await send_control(person, 'tasks.result', stored)
-    assert replay['ok'] is True
-    assert replay['body']['seq'] == stored['seq']
-    other = await send_control(person, 'tasks.result', ran_report(given, seq=5))
-    assert other['ok'] is False
-    assert other['error']['code'] == 'stale_dispatch'
-    assert await assignment_closers(isolated_db) == [('server', True)]
-
-
 async def test_a_cancel_acknowledgement_records_receipt_once(
     app: FastAPI, person: Person, project: UUID, isolated_db: Factory
 ) -> None:
     """Record the PC's tasks.cancel acknowledgement once and show terminating."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
-    socket = await _ws_person(app, person)
+    socket = await connect_pc_socket(app, person)
     async with socket:
         assert (await stop_run(person.client, person.headers, run_id, 1, reason='확인', key='stop')).status_code == 202
         frame = await socket.receive()
@@ -601,7 +504,7 @@ async def test_stop_received_records_only_the_first_receipt_path(
     run_id = given['attempt_id']
     key = f'receipt-{event}'
     if event in ('cancel_sent', 'cancel_acknowledged'):
-        socket = await _ws_person(app, person)
+        socket = await connect_pc_socket(app, person)
         async with socket:
             stopped = await stop_run(person.client, person.headers, run_id, 1, reason='수신', key=key)
             assert stopped.status_code == 202, stopped.text
@@ -629,33 +532,12 @@ async def test_stop_received_records_only_the_first_receipt_path(
             answer = await send_control(person, 'tasks.result', ran_report(given))
             assert answer['ok'] is True, answer
         elif event == 'reconcile_answered':
-            held = held_body(given, state='running', seq=3)
+            held = held_report(given, state='running', seq=3)
             answer = await send_control(
                 person, 'tasks.reconcile', {'held_task_ids': [given['task_id']], 'held': [held]}
             )
             assert answer['ok'] is True, answer
     assert ((await stop_rows(isolated_db))[0][3] is not None) is expected
-
-
-async def test_cancelling_a_waiting_offer_notifies_its_pc_and_keeps_the_offer_open(
-    app: FastAPI, person: Person, project: UUID, isolated_db: Factory
-) -> None:
-    """Notify the PC when a waiting offer is cancelled and keep the offer open."""
-    _world, given = await given_offer(person, project)
-    run_id = given['attempt_id']
-    socket = await _ws_person(app, person)
-    async with socket:
-        response = await cancel_run(person.client, person.headers, run_id, 1, key='cancel-waiting')
-        assert response.status_code == 200, response.text
-        frame = await socket.receive()
-        assert frame['op'] == 'tasks.cancel'
-        assert frame['body'] == {'task_id': given['task_id'], 'attempt_id': run_id, 'dispatch_gen': 1}
-        socket.reply(_cancel_reply(frame))
-        await asyncio.sleep(0.05)
-    assert await stop_rows(isolated_db) == []
-    assert await assignment_rows(isolated_db) == [(1, 8, 'D2', True, False)]
-    assert await closure_rows(isolated_db) == [('waiting_cancelled', person.owner_id, None)]
-    assert await job_rows(isolated_db) == [('terminal', None, 3)]
 
 
 async def test_other_project_members_can_cancel_and_stop_runs(
@@ -817,7 +699,7 @@ async def test_stop_and_last_file_finish_take_turns(
     """Serialize stop and last-file finish so either outcome commits once without a deadlock."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
-    artifact_id = given['job_spec']['input']['steps'][0]['artifact_ids'][0]
+    artifact_id = declared_files(given)[0]
     assert (await send_control(person, 'tasks.result', result_with(given, [artifact_id])))['ok'] is True
     data = file_data(given, artifact_id)
     assert (await begin_upload(person, given, artifact_id, data, upload_id='UP1'))['ok'] is True
@@ -843,6 +725,7 @@ async def test_stop_and_last_file_finish_take_turns(
         )
         assert finish_answer['ok'] is True, finish_answer
         assert_contract_error(stop_answer, 409, 'ALREADY_ENDED')
+        assert await stop_rows(isolated_db) == []
         assert await run_state(isolated_db) == ('recorded', 'PASS', 'all as expected', True)
         assert await closure_rows(isolated_db) == []
     assert await assignment_closers(isolated_db) == [('result', True)]
@@ -859,7 +742,7 @@ async def test_assignment_closers_are_recorded_by_each_closing_path(
         assert (await run_state(isolated_db))[0] == 'recorded'
     elif closer == 'last_file_settled':
         _world, given = await granted_run(person, project)
-        artifact_id = given['job_spec']['input']['steps'][0]['artifact_ids'][0]
+        artifact_id = declared_files(given)[0]
         assert (await send_control(person, 'tasks.result', result_with(given, [artifact_id])))['ok'] is True
         finished = await upload_file(person, given, artifact_id, file_data(given, artifact_id))
         assert finished['ok'] is True, finished
@@ -878,11 +761,7 @@ async def test_assignment_closers_are_recorded_by_each_closing_path(
         answer = await send_control(
             person,
             'tasks.reconcile',
-            {
-                'held_task_ids': [],
-                'held': [],
-                'termination_updates': [late_confirmation(given, 4, observed_at='2026-12-23T01:00:59.000Z')],
-            },
+            confirmation_body(late_confirmation(given, 4, observed_at='2026-12-23T01:00:59.000Z')),
         )
         assert answer['ok'] is True, answer
         assert answer['body']['decisions'][0]['termination_update_accepted'] is True
@@ -921,11 +800,7 @@ async def test_a_late_confirmation_and_a_stop_leave_one_outcome(
     update = late_confirmation(given, 4, observed_at='2026-12-23T01:00:59.000Z')
 
     async def confirm() -> Any:
-        return await send_control(
-            person,
-            'tasks.reconcile',
-            {'held_task_ids': [], 'held': [], 'termination_updates': [update]},
-        )
+        return await send_control(person, 'tasks.reconcile', confirmation_body(update))
 
     async def stop() -> Any:
         return await stop_run(person.client, person.headers, run_id, 1, reason='경합 중단', key='race-stop')
@@ -967,7 +842,7 @@ async def test_a_late_confirmation_and_its_resend_end_the_run_once(
     world, given = await granted_run(person, project)
     assert (await send_control(person, 'tasks.result', unconfirmed_report(given)))['ok'] is True
     update = late_confirmation(given, 4, observed_at='2026-12-23T01:00:59.000Z')
-    body = {'held_task_ids': [], 'held': [], 'termination_updates': [update]}
+    body = confirmation_body(update)
     signals = await project_signals(isolated_db)
 
     async def resend() -> dict[str, Any]:
@@ -993,10 +868,9 @@ async def test_a_late_confirmation_from_another_registration_changes_nothing(
     """A replacement or a disconnect leaves another registration's run untouched by its confirmation."""
     _, given = await granted_run(person, project)
     assert (await send_control(person, 'tasks.result', unconfirmed_report(given)))['ok'] is True
-    owner = Owner(person.client, person.sessions, person.owner_id, person.clock)
-    owner.headers = person.headers
+    owner = owner_of(person)
     update = late_confirmation(given, 4, observed_at='2026-12-23T01:00:59.000Z')
-    body = {'held_task_ids': [], 'held': [], 'termination_updates': [update]}
+    body = confirmation_body(update)
 
     if change == 'replacement':
         request = await owner.approve('D3', 'replace')

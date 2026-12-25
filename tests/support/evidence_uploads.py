@@ -20,6 +20,11 @@ PNG = sample_png()
 TEXT = b'[test] complete\n'
 
 
+def declared_files(given: dict[str, Any]) -> list[str]:
+    """The artifact IDs the offered work's steps declare, in step order."""
+    return [artifact for step in given['job_spec']['input']['steps'] for artifact in step['artifact_ids']]
+
+
 def file_data(given: dict[str, Any], artifact_id: str) -> bytes:
     """Return the valid sample bytes for the place's declared file form."""
     paths = {item['artifact_id']: item['path'] for item in given['job_spec']['artifacts']}
