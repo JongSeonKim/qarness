@@ -66,7 +66,9 @@ class Project:
 
     async def case(self, *vectors: str, fields: dict[str, object] | None = None) -> dict:
         body = _case() | {'categoryIds': self.selected(list(vectors))} | (fields or {})
-        response = await self.client.post(f'{self.root}/test-cases', headers=self.admin, json=body)
+        response = await self.client.post(
+            f'{self.root}/test-cases', headers=self.admin | {'Idempotency-Key': str(uuid4())}, json=body
+        )
         assert response.status_code == 201
         return response.json()
 
@@ -215,7 +217,9 @@ async def test_case_category_sets(
         project = await Project.create(client, admin)
         sent: dict[str, Any] = {key: [project.ids[vector] for vector in value] for key, value in fields.items()}
         if current is None:
-            response = await client.post(f'{project.root}/test-cases', headers=admin, json=_case(**sent))
+            response = await client.post(
+                f'{project.root}/test-cases', headers=admin | {'Idempotency-Key': str(uuid4())}, json=_case(**sent)
+            )
             assert response.status_code == 201
             assert (response.json()['categoryIds'] != []) is changed
         else:
@@ -267,10 +271,14 @@ async def test_case_category_limits(administrator: UUID, isolated_db: async_sess
         extra = [(await client.post(url, headers=admin, json={'name': f'분류 {n}'})).json()['id'] for n in range(8)]
         ids = [*project.ids.values(), *extra]
         cases = f'{project.root}/test-cases'
-        saved = await client.post(cases, headers=admin, json=_case(categoryIds=ids[:10]))
+        saved = await client.post(
+            cases, headers=admin | {'Idempotency-Key': str(uuid4())}, json=_case(categoryIds=ids[:10])
+        )
         assert len(saved.json()['categoryIds']) == 10
         for refused in (ids, [ids[0], ids[0].upper()], None, ids[0]):
-            response = await client.post(cases, headers=admin, json=_case(categoryIds=refused))
+            response = await client.post(
+                cases, headers=admin | {'Idempotency-Key': str(uuid4())}, json=_case(categoryIds=refused)
+            )
             assert_contract_error(response, 422, 'INVALID_PAYLOAD')
 
 

@@ -291,9 +291,11 @@ class Console:
         body: dict | None = None,
         expected: dict | None = None,
         retry: bool = False,
+        key: str | None = None,
     ) -> dict:
         data = json.dumps(body).encode() if body is not None else None
-        request = Request(self.origin + path, data, self.headers, method=method)  # ruff:ignore[suspicious-url-open-usage]
+        headers = self.headers if key is None else self.headers | {'Idempotency-Key': key}
+        request = Request(self.origin + path, data, headers, method=method)  # ruff:ignore[suspicious-url-open-usage]
         while True:
             failure = 'connection_failed'
             received_status = None
@@ -392,7 +394,7 @@ class Console:
                 'toolIds': [tools[key] for key in case['toolIds']],
                 'categoryIds': [categories[key] for key in case.get('categoryIds', [])],
             }
-            self.request('POST', path + '/test-cases', 201, 'tc_failed', body=body)
+            self.request('POST', path + '/test-cases', 201, 'tc_failed', body=body, key=str(uuid4()))
 
 
 def accept_public(origin: str, sha: str, email: str, password: str) -> None:

@@ -179,12 +179,18 @@ async def test_catalog_scope_and_revisions(administrator: UUID, isolated_db: asy
         tool_id = created_tool.json()['id']
         assert_contract_error(await client.get(f'{second_url}/tools/{tool_id}', headers=admin), 404, 'NOT_FOUND')
         assert_contract_error(
-            await client.post(f'{second_url}/test-cases', headers=admin, json=case_input | {'toolIds': [tool_id]}),
+            await client.post(
+                f'{second_url}/test-cases',
+                headers=admin | {'Idempotency-Key': str(uuid4())},
+                json=case_input | {'toolIds': [tool_id]},
+            ),
             404,
             'NOT_FOUND',
         )
         case_body = case_input | {'toolIds': [tool_id]}
-        created_case = await client.post(f'{first_url}/test-cases', headers=member, json=case_body)
+        created_case = await client.post(
+            f'{first_url}/test-cases', headers=member | {'Idempotency-Key': str(uuid4())}, json=case_body
+        )
         assert created_case.status_code == 201
         case = created_case.json()
         assert (case['key'], case['revision'], case['steps'][0]['stepNo']) == ('AA-001', 1, 1)
@@ -219,7 +225,9 @@ async def test_catalog_scope_and_revisions(administrator: UUID, isolated_db: asy
         private = await client.post(f'{second_url}/tc-categories', headers=admin, json={'name': 'Private'})
         assert_contract_error(await client.get(f'{second_url}/tc-categories', headers=member), 404, 'NOT_FOUND')
         hidden = await client.post(
-            f'{second_url}/test-cases', headers=admin, json=case_input | {'categoryIds': [private.json()['id']]}
+            f'{second_url}/test-cases',
+            headers=admin | {'Idempotency-Key': str(uuid4())},
+            json=case_input | {'categoryIds': [private.json()['id']]},
         )
         for suffix in ('', '/' + hidden.json()['id']):
             denied = await client.get(f'{second_url}/test-cases{suffix}', headers=member)
@@ -561,7 +569,9 @@ async def test_catalog_lists_follow_contract_fixture(
             }
             if case_key not in case_ids:
                 created_case = await client.post(
-                    f'{API}/projects/{project_ids[project_label]}/test-cases', headers=admin, json=body
+                    f'{API}/projects/{project_ids[project_label]}/test-cases',
+                    headers=admin | {'Idempotency-Key': str(uuid4())},
+                    json=body,
                 )
                 assert created_case.status_code == 201
                 assert created_case.json()['key'] == tc_key
@@ -637,7 +647,11 @@ async def test_catalog_case_updated_at_survives_unchanged_save_and_tool_edit(
         root = f'{API}/projects/{project_id}'
         tool_id = (await client.post(f'{root}/tools', headers=admin, json=tool_input)).json()['id']
         case_id = (
-            await client.post(f'{root}/test-cases', headers=admin, json=case_input | {'toolIds': [tool_id]})
+            await client.post(
+                f'{root}/test-cases',
+                headers=admin | {'Idempotency-Key': str(uuid4())},
+                json=case_input | {'toolIds': [tool_id]},
+            )
         ).json()['id']
     async with isolated_db.begin() as db:
         await db.execute(
@@ -695,7 +709,11 @@ async def test_catalog_list_query_count_is_constant(
         first_tool = (await client.post(f'{root}/tools', headers=admin, json=tool_input)).json()['id']
         category = (await client.post(f'{root}/tc-categories', headers=admin, json={'name': '주문'})).json()['id']
         case_input = case_input | {'categoryIds': [category]}
-        created = await client.post(f'{root}/test-cases', headers=admin, json=case_input | {'toolIds': [first_tool]})
+        created = await client.post(
+            f'{root}/test-cases',
+            headers=admin | {'Idempotency-Key': str(uuid4())},
+            json=case_input | {'toolIds': [first_tool]},
+        )
         assert created.status_code == 201
 
         one_case_count, one_cases = await _count_queries(client, f'{root}/test-cases', admin)
@@ -710,7 +728,9 @@ async def test_catalog_list_query_count_is_constant(
         ]
         for name, tool_ids in [('두 번째', [second_tool, third_tool]), ('세 번째', [first_tool])]:
             created = await client.post(
-                f'{root}/test-cases', headers=admin, json=case_input | {'name': name, 'toolIds': tool_ids}
+                f'{root}/test-cases',
+                headers=admin | {'Idempotency-Key': str(uuid4())},
+                json=case_input | {'name': name, 'toolIds': tool_ids},
             )
             assert created.status_code == 201
 
