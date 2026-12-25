@@ -4,6 +4,7 @@ import asyncio
 
 from contextlib import suppress
 from datetime import timedelta
+from hashlib import sha256
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -13,7 +14,11 @@ from sqlalchemy import event
 from sqlalchemy.orm import Session
 
 from backend.app.console.service import task_wake
-from backend.common.control_connections import ControlConnections
+from backend.app.execution.crud import queue_changes
+from backend.app.user.model import AccountProject, DaemonRegistration
+from backend.app.user.service import accounts, add_human
+from backend.common.control_connections import ControlConnections, WakeTarget
+from tests.support.console_accounts import API
 from tests.support.console_actions import cancel_run, clean_up_run
 from tests.support.console_execution import (
     accept_runs,
@@ -26,6 +31,7 @@ from tests.support.console_execution import (
     replace_pc,
     request_new_attempt,
     send_control,
+    set_builtin,
 )
 from tests.support.console_execution import (
     app as app,
@@ -38,7 +44,8 @@ from tests.support.console_execution import (
 )
 from tests.support.contract_tables import WAKE
 from tests.support.daemon_control import request_payload
-from tests.support.daemon_person import iso
+from tests.support.daemon_pairing import START
+from tests.support.daemon_person import iso, with_pc
 from tests.support.execution_reports import (
     confirmation_body,
     ended_report,
@@ -307,6 +314,92 @@ async def test_an_opened_retry_wakes_the_person_waiting_for_it(
 
             assert await waiting_pc.wakes() == 1
             assert await cleaner_pc.wakes() == 0
+
+
+async def _member(
+    person: Person, project: UUID, isolated_db: Factory, name: str, *, wake: bool
+) -> tuple[Person, dict[str, Any]]:
+    """One more member with a connected PC, and the profiles their run request shows."""
+    async with isolated_db.begin() as db:
+        member_id = await add_human(db, email=f'{name}@example.org', hashed_password='fixture', role='user')
+        db.add(AccountProject(account_id=member_id, project_id=project))
+    member = await with_pc(person.client, isolated_db, member_id, person.clock, token=f'{name}-token')
+    await member.hello(capabilities=['exec', 'artifacts', *(['wake'] if wake else [])])
+    await member.report()
+    await member.reconcile()
+    async with isolated_db.begin() as db:
+        profile_id = await set_builtin(db, member_id, 'tc_default', 'C')
+        profile = await accounts.find_profile(db, member_id, profile_id)
+        assert profile is not None
+    return member, {'tc': {'profileId': str(profile_id), 'revision': profile.revision}, 'review': None}
+
+
+def _registration(owner_id: UUID, epoch: int) -> DaemonRegistration:
+    """A registration that has been retired."""
+    return DaemonRegistration(
+        owner_id=owner_id,
+        epoch=epoch,
+        device_id=f'D{epoch}',
+        device_name='retired',
+        os='macos',
+        arch='arm64',
+        approved_at=START,
+        credential_hash=sha256(f'{owner_id}:{epoch}'.encode()).digest(),
+        credential_expires_at=START + timedelta(days=30),
+        retired_at=START,
+        retire_reason='revoked',
+    )
+
+
+async def test_the_targets_of_many_owners_are_found_with_two_queries(
+    person: Person, project: UUID, isolated_db: Factory
+) -> None:
+    """One query keeps the owners with waiting work, one their current PCs that negotiated wake notices."""
+    world = await build_world(person, project, case_count=4)
+    await accept_runs(world)
+    await person.hello(capabilities=['exec', 'artifacts', 'wake'])
+    members = {}
+    for case, name in enumerate(('waiting', 'mute', 'gone'), start=1):
+        members[name], seen = await _member(person, project, isolated_db, name, wake=name != 'mute')
+        response = await person.client.post(
+            f'{API}/rounds/{world.round_id}/runs',
+            json={'expectedProfiles': seen, 'items': [world.item(case)]},
+            headers=members[name].headers | {'Idempotency-Key': str(uuid4())},
+        )
+        assert [item['state'] for item in response.json()['items']] == ['accepted'], response.text
+    idle, _ = await _member(person, project, isolated_db, 'idle', wake=True)
+    async with isolated_db.begin() as db:
+        # An earlier generation does not count, and a retired latest one hides the generation before it.
+        db.add(_registration(person.owner_id, person.generation - 1))
+        db.add(_registration(members['gone'].owner_id, members['gone'].generation + 1))
+
+    async def targets(*owners: Person) -> tuple[set[WakeTarget], int]:
+        statements: list[str] = []
+
+        def count(_connection: object, _cursor: object, statement: str, *_rest: object) -> None:
+            statements.append(statement)
+
+        async with isolated_db.begin() as db:
+            for owner in owners:
+                queue_changes.note(db, owner.owner_id)
+            connection = (await db.connection()).sync_connection
+            event.listen(connection, 'before_cursor_execute', count)
+            try:
+                found = await task_wake.targets(db)
+            finally:
+                event.remove(connection, 'before_cursor_execute', count)
+        return set(found), len(statements)
+
+    waiting = members['waiting']
+    assert await targets(person, waiting, members['mute'], members['gone'], idle) == (
+        {
+            WakeTarget(person.owner_id, person.generation, person.session_id),
+            WakeTarget(waiting.owner_id, waiting.generation, waiting.session_id),
+        },
+        2,
+    )
+    assert await targets(idle) == (set(), 1)
+    assert await targets() == (set(), 0)
 
 
 async def test_a_cleanup_wakes_the_requester_for_the_slot_it_frees(app: FastAPI, person: Person, project: UUID) -> None:

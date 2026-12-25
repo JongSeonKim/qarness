@@ -236,11 +236,10 @@ async def owners_to_wake(db: AsyncSession) -> list[UUID]:
     That is work queued, a waiting run removed, a slot freed, or a retry opened. An owner is returned once, so call
     this when the transaction has made its changes.
     """
-    return [
-        owner_id
-        for owner_id in sorted(queue_changes_crud.take(db))
-        if await dispatch_crud.queued(db, owner_id, roles=('tc',), projects=None)
-    ]
+    changed = queue_changes_crud.take(db)
+    if not changed:
+        return []
+    return list(await dispatch_crud.owners_with_queued(db, changed, roles=('tc',)))
 
 
 async def unstarted_rounds(db: AsyncSession, owner_id: UUID) -> set[UUID]:

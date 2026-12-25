@@ -104,9 +104,9 @@ async def cancel(
     answer, notice, woken = await _once(
         factory, identity, run_id, body, key, operation=operation, answers=WaitingCancelled, act=act
     )
-    wake(woken)
     if notice is not None:
         await notify(notice)
+    wake(woken)
     return answer
 
 

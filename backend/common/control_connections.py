@@ -99,6 +99,7 @@ class ControlConnections:
             self._wake_sessions.pop(key, None)
             if waiting := self._waking.pop(key, None):
                 waiting.cancel()
+        self._forget_passed_intervals()
         for request_id in [request for request, (owner, _) in self._pending.items() if owner is connection]:
             self._pending.pop(request_id, None)
 
@@ -140,6 +141,7 @@ class ControlConnections:
 
         What is signalled while a notice waits for its interval to end is covered by that notice.
         """
+        self._forget_passed_intervals()
         for target in targets:
             key = (target.owner_id, target.generation)
             connection = self._current.get(key)
@@ -153,6 +155,12 @@ class ControlConnections:
             self._waking[key] = task
             self._sending.add(task)
             task.add_done_callback(self._sending.discard)
+
+    def _forget_passed_intervals(self) -> None:
+        """Drop the times that no longer delay anything; one still ahead also holds for a PC that reconnects."""
+        now = self._clock()
+        for key in [key for key, after in self._wake_after.items() if after <= now]:
+            del self._wake_after[key]
 
     async def _send_wake(self, key: tuple[UUID, int], delay: float) -> None:
         if delay:

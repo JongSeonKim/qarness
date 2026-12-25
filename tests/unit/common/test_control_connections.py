@@ -143,6 +143,34 @@ async def test_closing_the_connection_drops_the_notice_that_was_waiting() -> Non
     assert sent == [0]
 
 
+async def test_reconnecting_generations_keep_their_interval_and_leave_nothing_behind() -> None:
+    """The interval holds for a PC that reconnects within it, and is forgotten once it has passed."""
+    clock, sent = _Clock(), []
+
+    async def send(_text: str) -> None:  # ruff:ignore[unused-async]
+        sent.append(round(clock.now * 1000))
+
+    connections = ControlConnections(clock=clock, sleep=clock.sleep)
+    owner_id = uuid4()
+    for generation in (8, 9, 10):
+        for session_id in ('first', 'reconnected'):
+            connection = connections.open(owner_id=owner_id, epoch=generation, device_id='D2', send=send)
+            connections.attach_session(connection, session_id)
+            connections.wake([WakeTarget(owner_id, generation, session_id)])
+            await clock.run_until(clock.now + 1 if session_id == 'reconnected' else clock.now)
+            connections.close(connection)
+        clock.now += 1
+    connections.wake([])
+
+    assert sent == [0, 1000, 2000, 3000, 4000, 5000]
+    assert (connections._current, connections._waking, connections._wake_sessions, connections._wake_after) == (
+        {},
+        {},
+        {},
+        {},
+    )
+
+
 async def test_a_wake_notice_that_cannot_be_sent_holds_nobody_up_and_is_not_sent_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
