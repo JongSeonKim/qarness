@@ -442,11 +442,13 @@ test('간격을 둔 조회를 읽는 동안 온 신호는 간격 뒤에 한 번 
 test('회차 신호와 검토 신호에는 최근 실행과 실행 이력을 읽지 않는다', async () => {
   const { client } = await connect()
   const runs = screenQuery(client, ['rounds', user, 'qa', 'case-runs'], { projectSeq: 0 }, 5_000)
+  const history = screenQuery(client, ['rounds', user, 'qa', 'case-history', 'tc'], { projectSeq: 0 }, 1_000)
   await pass(5_000)
   runs.reads = 0
+  history.reads = 0
 
   send('round.changed', round, 1)
   send('review.changed', 'run-1', 2)
   await pass(10_000)
-  expect(runs.reads).toBe(0)
+  expect([runs.reads, history.reads]).toEqual([0, 0])
 })

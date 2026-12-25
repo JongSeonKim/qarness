@@ -58,7 +58,7 @@ async def insert_human(
 async def find_human(db: AsyncSession, email: str, *, lock: bool = False) -> Account | None:
     query = select(Account).where(Account.kind == 'human', Account.email_norm == email)
     if lock:
-        query = query.with_for_update().execution_options(populate_existing=True)
+        query = query.with_for_update(key_share=True).execution_options(populate_existing=True)
     return await db.scalar(query)
 
 
@@ -108,7 +108,7 @@ async def lock_accounts(db: AsyncSession, ids: list[UUID], *, nowait: bool = Fal
             select(Account)
             .where(Account.id.in_(ids), Account.kind == 'human')
             .order_by(Account.id)
-            .with_for_update(nowait=nowait)
+            .with_for_update(nowait=nowait, key_share=True)
             .execution_options(populate_existing=True)
         )
     except DBAPIError as exc:
