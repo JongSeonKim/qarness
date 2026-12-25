@@ -404,13 +404,9 @@ inline-quotes = "single"
 runtime-evaluated-base-classes = [
   "pydantic.BaseModel",
   "pydantic_settings.BaseSettings",
-  "backend.common.model.DataClassBase",
-  "backend.common.model.MappedBase",
-  "backend.common.model.TimestampedModelBase",
-  "backend.common.schema.SchemaBase",
+  "backend.database.base.Base",
   "backend.common.schema.WireModel",
   "backend.common.schema.WireOutput",
-  "backend.app.console.schema.common.ViewSchema",
   "sqlalchemy.orm.DeclarativeBase"
 ]
 # FastAPI reads route signatures at registration, so their annotations must import at runtime.

@@ -1,5 +1,5 @@
-from datetime import datetime  # ruff:ignore[typing-only-standard-library-import]
-from uuid import UUID  # ruff:ignore[typing-only-standard-library-import] - inferred ORM types need runtime lookup
+from datetime import datetime
+from uuid import UUID
 
 from sqlalchemy import (
     BigInteger,
