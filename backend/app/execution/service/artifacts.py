@@ -86,6 +86,17 @@ class EvidenceOriginal:
     content_type: str
 
 
+@dataclass(frozen=True, slots=True)
+class EvidenceUsage:
+    used_bytes: int
+    last_registered_at: datetime | None
+
+
+async def read_evidence_usage(db: AsyncSession) -> EvidenceUsage:
+    total, latest = await artifacts_crud.evidence_usage(db)
+    return EvidenceUsage(total, latest)
+
+
 def _upload_state(artifact_id: str, upload_id: str | None, state: str) -> dict[str, object]:
     return {'artifact_id': artifact_id, 'upload_id': upload_id, 'state': rules.upload_state(state)}
 

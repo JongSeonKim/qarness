@@ -17,6 +17,7 @@ from sqlalchemy import select, text, update
 from backend.app.catalog.model import Project
 from backend.app.console.api.v1.operations import audit as audit_route
 from backend.app.console.schema.audit import AuditItem
+from backend.app.execution.model.results import Artifact, Evidence
 from backend.app.system.model import Audit, Instance
 from backend.app.user.model import Account, AccountPermission, AccountProject, AccountRole
 from backend.app.user.service import add_human
@@ -32,15 +33,22 @@ from tests.support.console_accounts import (
     issue_session_headers,
     session_cookie,
 )
+from tests.support.console_execution import app as app
+from tests.support.console_execution import person as person
+from tests.support.console_execution import project as project
+from tests.support.execution_reports import granted_run
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+    from tests.support.daemon_person import Person
 
 pytestmark = pytest.mark.integration
 _CASES = yaml.safe_load(
     (Path(__file__).parents[2] / 'fixtures' / 'contracts' / 'operations.yaml').read_text(encoding='utf-8')
 )
 _AT = datetime.now(UTC) - timedelta(days=1)
+_USAGE_AT = datetime(2026, 12, 17, 3, 59, tzinfo=UTC)
 
 
 async def _audit_reader(db: AsyncSession, role: str, session: str, permissions: list[str]) -> str:
@@ -512,27 +520,76 @@ async def test_audit_cursor_reauthorizes_after_permission_revocation(
     assert_contract_error(second, 403, 'FORBIDDEN')
 
 
+@pytest.mark.parametrize(('rows', 'used_bytes', 'last_second'), _CASES['web_system_usage'])
 async def test_system_uses_startup_checks_across_tabs(
-    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    person: Person,
+    project: UUID,
+    rows: list[tuple[str, int, int, str]] | None,
+    used_bytes: int | None,
+    last_second: int | None,
 ) -> None:
-    """Share the injected storage client with readiness and reuse startup diagnostics across views."""
+    """Publish retained evidence usage through the cached storage check."""
     headers = await issue_session_headers(isolated_db, administrator)
+    if rows:
+        _, given = await granted_run(person, project)
+        async with isolated_db.begin() as db:
+            for key, size, second, state in rows:
+                if state in ('committed', 'deleted') and size > 0:
+                    original = Evidence(
+                        id=uuid4(),
+                        run_id=UUID(given['attempt_id']),
+                        step_id='1',
+                        artifact_id=key,
+                        object_key=f'evidence/{key}',
+                        bytes=size,
+                        sha256=b'0' * 32,
+                        registered_at=_USAGE_AT + timedelta(seconds=second),
+                    )
+                    db.add(original)
+                    if state == 'deleted':
+                        await db.flush()
+                        await db.delete(original)
+                elif state in ('pending', 'quarantined') or (state == 'committed' and size == 0):
+                    # The receiver treats an empty upload as missing and never registers it.
+                    db.add(
+                        Artifact(
+                            job_id=UUID(given['task_id']),
+                            assignment_no=1,
+                            artifact_id=key,
+                            step_id='1',
+                            state={'pending': 'uploading', 'quarantined': 'quarantined', 'committed': 'missing'}[state],
+                            size=size if state == 'pending' else None,
+                            reason={'quarantined': 'named_secret', 'committed': 'empty'}.get(state),
+                        )
+                    )
+    expected_last = (
+        (_USAGE_AT + timedelta(seconds=last_second)).isoformat().replace('+00:00', 'Z')
+        if last_second is not None and used_bytes != 0
+        else None
+    )
     evidence = storage.create_evidence_client(registrar.settings)
     assert evidence is not None
     factory = Mock()
     storage_probe = AsyncMock(wraps=storage.check_evidence_storage)
     database = AsyncMock(wraps=system_checks.check_database)
+    usage = AsyncMock(wraps=system_checks.check_evidence_usage)
+    if rows is None:
+        usage.side_effect = RuntimeError('aggregate unavailable')
     monkeypatch.setattr(storage, 'create_evidence_client', factory)
     monkeypatch.setattr(storage, 'check_evidence_storage', storage_probe)
     monkeypatch.setattr(system_checks, 'check_database', database)
-    app = registrar.register_app(evidence_client=evidence)
-    clockwork = app.state.system_context.checks
-    async with app.router.lifespan_context(app):
+    monkeypatch.setattr(system_checks, 'check_evidence_usage', usage)
+    checked_app = registrar.register_app(evidence_client=evidence)
+    clockwork = checked_app.state.system_context.checks
+    async with checked_app.router.lifespan_context(checked_app):
         async with asyncio.timeout(5):
             # Wait for the published snapshots, which are also what HTTP readers observe.
             while clockwork.storage is None or clockwork.database is None:  # ruff:ignore[async-busy-wait]
                 await asyncio.sleep(0.01)
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=checked_app), base_url=ORIGIN) as client:
             assert (await client.head('/ready')).status_code == 200
             for _ in range(3):
                 response = await client.get(f'{API}/system', headers=headers)
@@ -541,12 +598,15 @@ async def test_system_uses_startup_checks_across_tabs(
                 assert info['database']['status'] == 'connected'
                 assert info['database']['schemaRevision'] == '0001'
                 assert info['evidenceStorage']['status'] == 'connected'
-                assert info['evidenceStorage']['usedBytes'] is None
+                assert info['evidenceStorage']['usedBytes'] == used_bytes
+                assert info['evidenceStorage']['lastWriteAt'] == expected_last
 
-            clockwork.storage = system_checks.CheckResult(datetime.now(UTC), None, 'access_denied')
+            clockwork.storage = system_checks.CheckResult(datetime.now(UTC), clockwork.storage.value, 'access_denied')
             response = await client.get(f'{API}/system', headers=headers)
             assert response.status_code == 200
             assert response.json()['evidenceStorage']['errorCode'] == 'access_denied'
+            assert response.json()['evidenceStorage']['usedBytes'] is None
+            assert response.json()['evidenceStorage']['lastWriteAt'] is None
             assert response.json()['database']['status'] == 'connected'
     factory.assert_not_called()
     assert (
@@ -555,3 +615,4 @@ async def test_system_uses_startup_checks_across_tabs(
         == [call(evidence, registrar.settings.S3_BUCKET, registrar.settings.INSTANCE_ID)] * 2
     )
     database.assert_awaited_once()
+    usage.assert_awaited_once()

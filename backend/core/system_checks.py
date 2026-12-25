@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 from botocore.exceptions import ClientError, ConnectTimeoutError, EndpointConnectionError, ReadTimeoutError
 from fastapi import Depends, Request
 
+from backend.app.execution.service import artifacts
 from backend.app.system.service import database as database_service
 from backend.common.log import log
 from backend.core.storage import EvidenceBucketOwnerMismatchError
@@ -58,9 +59,15 @@ async def check_database(sessions: async_sessionmaker[AsyncSession]) -> database
         return await database_service.read_database_version(db)
 
 
+async def check_evidence_usage(sessions: async_sessionmaker[AsyncSession]) -> artifacts.EvidenceUsage:
+    async with sessions.begin() as db:
+        await begin_read_snapshot(db)
+        return await artifacts.read_evidence_usage(db)
+
+
 @dataclass(slots=True)
 class SystemChecks:
-    storage: CheckResult[None] | None = None
+    storage: CheckResult[artifacts.EvidenceUsage] | None = None
     database: CheckResult[database_service.DatabaseVersion] | None = None
 
 
@@ -81,44 +88,63 @@ async def run_checks(
     results: SystemChecks,
     *,
     check_storage: Callable[[], Awaitable[None]],
+    check_usage: Callable[[], Awaitable[artifacts.EvidenceUsage]],
     check_database: Callable[[], Awaitable[database_service.DatabaseVersion]],
     now: Callable[[], datetime],
     interval: float = _INTERVAL,
     timeout: float = _TIMEOUT,
 ) -> None:
-    probes = (
-        ('evidenceStorage', 'storage', check_storage, True),
-        ('database', 'database', check_database, False),
+    storage_cycle = partial(_run_storage_cycle, results, check_storage, check_usage, now=now, timeout=timeout)
+    database_cycle = partial(
+        _run_once,
+        'database',
+        check_database,
+        partial(setattr, results, 'database'),
+        now=now,
+        timeout=timeout,
     )
     async with asyncio.TaskGroup() as workers:
-        for name, field, check, threaded in probes:
-            workers.create_task(
-                _repeat(
-                    name,
-                    check,
-                    partial(setattr, results, field),
-                    now=now,
-                    interval=interval,
-                    timeout=timeout,
-                    threaded=threaded,
-                )
-            )
+        workers.create_task(_repeat(storage_cycle, interval))
+        workers.create_task(_repeat(database_cycle, interval))
 
 
-async def _repeat[T](
-    name: str,
-    check: Callable[[], Awaitable[T]],
-    publish: Callable[[CheckResult[T]], None],
+async def _run_storage_cycle(
+    results: SystemChecks,
+    check_storage: Callable[[], Awaitable[None]],
+    check_usage: Callable[[], Awaitable[artifacts.EvidenceUsage]],
     *,
     now: Callable[[], datetime],
-    interval: float,
     timeout: float,
-    threaded: bool,
 ) -> None:
+    access: CheckResult[None] | None = None
+    usage: CheckResult[artifacts.EvidenceUsage] | None = None
+
+    def publish() -> None:
+        if access is not None and usage is not None:
+            results.storage = CheckResult(now(), usage.value if access.error is None else None, access.error)
+
+    def record_access(result: CheckResult[None]) -> None:
+        nonlocal access
+        access = result
+        publish()
+
+    def record_usage(result: CheckResult[artifacts.EvidenceUsage]) -> None:
+        nonlocal usage
+        usage = result
+        publish()
+
+    async with asyncio.TaskGroup() as probes:
+        probes.create_task(
+            _run_once('evidenceStorage', check_storage, record_access, now=now, timeout=timeout, threaded=True)
+        )
+        probes.create_task(_run_once('evidenceUsage', check_usage, record_usage, now=now, timeout=timeout))
+
+
+async def _repeat(check: Callable[[], Awaitable[None]], interval: float) -> None:
     loop = asyncio.get_running_loop()
     while True:
         next_start = loop.time() + interval
-        await _run_once(name, check, publish, now=now, timeout=timeout, threaded=threaded)
+        await check()
         await asyncio.sleep(max(0, next_start - loop.time()))
 
 
@@ -129,7 +155,7 @@ async def _run_once[T](
     *,
     now: Callable[[], datetime],
     timeout: float,
-    threaded: bool,
+    threaded: bool = False,
 ) -> None:
     task = asyncio.ensure_future(check())
     try:
