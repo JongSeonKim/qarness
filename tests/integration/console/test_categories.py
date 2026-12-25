@@ -121,7 +121,11 @@ async def test_category_names_projects_and_management_rights(
         url = f'{project.root}/tc-categories'
         item = f'{url}/{project.ids[_VECTOR_A]}'
         assert_contract_error(await client.get(url, headers=member), 404, 'NOT_FOUND')
-        await client.put(f'{API}/users/{member_id}/projects', headers=admin, json={'projectIds': [project.id]})
+        await client.put(
+            f'{API}/users/{member_id}/projects',
+            headers=admin,
+            json={'expectedProjectIds': [], 'projectIds': [project.id]},
+        )
 
         assert len((await client.get(url, headers=member)).json()) == 3
         assert_contract_error(await client.get(f'{other.root}/tc-categories', headers=member), 404, 'NOT_FOUND')
@@ -416,7 +420,11 @@ async def test_category_deletion_and_case_save_serialize(
     member_id, member = await _writer(isolated_db, 'writer@example.org', 'user')
     async with client_for_console() as client:
         project = await Project.create(client, admin)
-        await client.put(f'{API}/users/{member_id}/projects', headers=admin, json={'projectIds': [project.id]})
+        await client.put(
+            f'{API}/users/{member_id}/projects',
+            headers=admin,
+            json={'expectedProjectIds': [], 'projectIds': [project.id]},
+        )
         holder = await project.case(_VECTOR_A, fields={'name': '기존'})
         if operation == 'keep':
             edited, fields, count = holder, {'outlineMarkdown': '고침'}, 1

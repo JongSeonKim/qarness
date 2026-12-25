@@ -168,7 +168,9 @@ async def test_catalog_scope_and_revisions(administrator: UUID, isolated_db: asy
         first_url, second_url = f'{API}/projects/{first}', f'{API}/projects/{second}'
         assert_contract_error(await client.get(first_url, headers=member), 404, 'NOT_FOUND')
         access = f'{API}/users/{member_id}/projects'
-        assert (await client.put(access, headers=admin, json={'projectIds': [first]})).status_code == 204
+        assert (
+            await client.put(access, headers=admin, json={'expectedProjectIds': [], 'projectIds': [first]})
+        ).status_code == 204
         assert {row['id'] for row in (await client.get(f'{API}/projects', headers=member)).json()} == {first}
         assert_contract_error(await client.get(second_url, headers=member), 404, 'NOT_FOUND')
 
@@ -231,7 +233,7 @@ async def test_catalog_scope_and_revisions(administrator: UUID, isolated_db: asy
         )
         async with isolated_db.begin() as db:
             await db.execute(update(Project).where(Project.id == UUID(first)).values(retired_at=datetime.now(UTC)))
-        removed = await client.put(access, headers=admin, json={'projectIds': []})
+        removed = await client.put(access, headers=admin, json={'expectedProjectIds': [first], 'projectIds': []})
         assert removed.status_code == 204
         assert_contract_error(await client.get(case_url, headers=member), 404, 'NOT_FOUND')
     async with isolated_db() as db:

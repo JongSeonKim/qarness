@@ -2617,6 +2617,8 @@ export interface components {
         };
         /** ProjectAssignments */
         ProjectAssignments: {
+            /** Expectedprojectids */
+            expectedProjectIds: string[];
             /** Projectids */
             projectIds: string[];
         };

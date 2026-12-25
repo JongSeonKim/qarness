@@ -83,7 +83,7 @@ class CatalogSetup:
             'CreateProject': {'name': 'New project', 'key': 'NEW'},
             'ProjectName': {'name': 'Renamed project'},
             'TargetListChange': {'expectedVersion': 0, 'targets': [_TARGET]},
-            'ProjectAssignments': {'projectIds': [self.project_id]},
+            'ProjectAssignments': {'expectedProjectIds': [], 'projectIds': [self.project_id]},
             'ChangeRole': {'role': 'admin'},
             'AddCases': {'tcIds': [self.case_id]},
             'ReplaceAssignees': {'assigneeIds': [str(self.member_id)], 'expectedAssigneeVersion': 1},
@@ -380,7 +380,7 @@ async def test_catalog_rejections(
                     'expectedVersion': 0,
                     'targets': [_TARGET, _TARGET | {'url': 'https://example.org'}],
                 },
-                'missing_project': {'projectIds': [str(uuid4())]},
+                'missing_project': {'expectedProjectIds': [], 'projectIds': [str(uuid4())]},
                 'non_human': {'role': 'admin'},
             }[condition]
         assert_contract_error(await client.request(method, url, headers=setup.admin, json=body), status, code)
@@ -654,7 +654,7 @@ async def test_write_use_cases_recheck_after_authentication(
             identity,
             isolated_db,
             setup.member_id,
-            payloads.ProjectAssignments.model_validate({'projectIds': [project_id]}),
+            payloads.ProjectAssignments.model_validate({'expectedProjectIds': [], 'projectIds': [project_id]}),
             request_id,
         ),
         'create_user': lambda: user_management.create_user(

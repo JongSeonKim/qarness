@@ -676,7 +676,13 @@ async def test_detail_writes(project: UUID, administrator: UUID, isolated_db: Fa
         assert (
             await client.put(path + '/assignees', headers=headers, json=team | {'expectedAssigneeVersion': 2})
         ).json() == saved[0].json()
-        assert (await client.put(f'{API}/users/{user}/projects', headers=admin, json={'projectIds': []})).is_success
+        assert (
+            await client.put(
+                f'{API}/users/{user}/projects',
+                headers=admin,
+                json={'expectedProjectIds': [str(project)], 'projectIds': []},
+            )
+        ).is_success
         view = await client.get(f'{API}/projects/{project}/execution-view?screen=S6&roundId={key}', headers=admin)
         current = view.json()['rounds'][0]
         assert current['assigneeReplacement'] == 'access_lost'
@@ -733,7 +739,9 @@ async def test_replace_race(project: UUID, administrator: UUID, isolated_db: Fac
                     client.put(
                         f'{API}/users/{user}/{loss}',
                         headers=admin,
-                        json={'role': 'user'} if loss == 'role' else {'projectIds': []},
+                        json={'role': 'user'}
+                        if loss == 'role'
+                        else {'expectedProjectIds': [str(project)], 'projectIds': []},
                     )
                 )
         result = await pending
@@ -776,7 +784,9 @@ async def test_bulk_loss(project: UUID, administrator: UUID, isolated_db: Factor
                 db.add(AccountPermission(account_id=administrator, code='console.project.manage', effect='deny'))
             elif failure != 'none':
                 await db.execute(text(f'ALTER TABLE {failure} ADD CONSTRAINT reject_loss CHECK(false) NOT VALID'))
-        result = await client.put(f'{API}/users/{user}/projects', headers=admin, json={'projectIds': []})
+        result = await client.put(
+            f'{API}/users/{user}/projects', headers=admin, json={'expectedProjectIds': [str(project)], 'projectIds': []}
+        )
         if failure == 'no_candidate':
             assert_contract_error(result, 409, 'ROUND_ASSIGNEE_REQUIRED')
         elif failure == 'none':
@@ -826,7 +836,13 @@ async def test_loss_across_projects(project: UUID, administrator: UUID, isolated
             409,
             'ROUND_FROZEN',
         )
-        assert (await client.put(f'{API}/users/{user}/projects', headers=admin, json={'projectIds': []})).is_success
+        assert (
+            await client.put(
+                f'{API}/users/{user}/projects',
+                headers=admin,
+                json={'expectedProjectIds': [str(project), str(other.id)], 'projectIds': []},
+            )
+        ).is_success
         for i, (pid, expected) in enumerate([
             (project, second),
             (other.id, min(second, administrator)),
@@ -894,7 +910,13 @@ async def test_creator_precedes_manager(project: UUID, administrator: UUID, isol
             json=BODY | {'assigneeIds': [str(user)]},
         )
         assert created.status_code == 201
-        assert (await client.put(f'{API}/users/{user}/projects', headers=admin, json={'projectIds': []})).is_success
+        assert (
+            await client.put(
+                f'{API}/users/{user}/projects',
+                headers=admin,
+                json={'expectedProjectIds': [str(project)], 'projectIds': []},
+            )
+        ).is_success
     async with isolated_db() as db:
         assert list(await db.scalars(select(RoundAssignee.user_id))) == [creator]
 
@@ -969,7 +991,13 @@ async def test_loss_restarts_after_team_change(
             return members
 
         monkeypatch.setattr(rounds, 'participants', discover)
-        assert (await client.put(f'{API}/users/{target}/projects', headers=admin, json={'projectIds': []})).is_success
+        assert (
+            await client.put(
+                f'{API}/users/{target}/projects',
+                headers=admin,
+                json={'expectedProjectIds': [str(project)], 'projectIds': []},
+            )
+        ).is_success
     assert len(attempts) == len(set(attempts)) == 2
     async with isolated_db() as db:
         assert list(await db.scalars(select(RoundAssignee.user_id))) == [other]

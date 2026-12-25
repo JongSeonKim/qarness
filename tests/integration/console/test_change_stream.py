@@ -466,7 +466,9 @@ async def _revoke(world: World, how: str, headers: dict[str, str]) -> None:
         )
     else:
         response = await world.client.put(
-            f'{API}/users/{world.member}/projects', headers=admin, json={'projectIds': []}
+            f'{API}/users/{world.member}/projects',
+            headers=admin,
+            json={'expectedProjectIds': [str(world.project)], 'projectIds': []},
         )
     assert response.status_code == 204, response.text
 
