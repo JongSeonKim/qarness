@@ -4,11 +4,14 @@ import { InboxIcon, X } from 'lucide-react'
 import { type CompositionEvent, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 
 import { testCases, tools } from '@/api/catalog'
+import { caseRuns } from '@/api/rounds'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
+import { useAccessBlocked } from '@/domain/access-blocked'
 import { catalogToolOptions, filterCases, filterTools } from '@/domain/catalog-filter'
 import { categoryFilterText, filterIds, UNCATEGORIZED } from '@/domain/category'
 import { CategoryFilter } from '@/domain/category-filter'
 import { useListFocus } from '@/domain/list-focus'
+import { useFollowProject } from '@/domain/live-context'
 import { useTcCategories } from '@/domain/tc-categories'
 import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/ui/empty'
@@ -25,7 +28,9 @@ import {
   CatalogRefusalNotice,
 } from './catalog-notice'
 import { refusalNotice } from './catalog-refusal'
+import type { LatestRuns } from './latest-run'
 import type { RevisionSearch } from './revision-search'
+import { RunReadFailure } from './run-read-failure'
 
 const ALL_TOOLS = '__all__'
 
@@ -69,6 +74,21 @@ function CatalogItems({
   const refusal = refusalNotice(active.error)
   const loading = (active.isFetching && (active.isError || !active.data)) || (!active.isError && !active.data)
   const hasItems = !refusal && !loading && !active.isError && !!active.data && active.data.length > 0
+
+  // 최근 실행은 목록과 따로 읽어, 읽는 중이거나 실패해도 목록을 막지 않는다.
+  const runsConfig = caseRuns(user.id, project.id)
+  const runs = useQuery({ ...runsConfig, enabled: kind === 'tc' })
+  const { blocked: runsBlocked } = useAccessBlocked(runsConfig.queryKey, runs)
+  useFollowProject(kind !== 'tc' || runsBlocked || refusal ? null : project.id, runs.data, runs.isFetchedAfterMount)
+  const runsData = runsBlocked ? undefined : runs.data
+  // 읽은 값이 없으면 다시 읽는 동안에도 안내를 두어, 누른 버튼이 사라지지 않게 한다.
+  const runsFailed = runsBlocked || runs.isError || (!runsData && runs.errorUpdateCount > 0)
+  const latestRuns = useMemo<LatestRuns | undefined>(
+    () => runsData && new Map(runsData.items.map((run) => [run.tcId, run])),
+    [runsData],
+  )
+  const runsColumn = latestRuns ?? (runsBlocked || runs.isError ? 'failed' : 'loading')
+  const tableRef = useRef<HTMLTableElement>(null)
 
   const urlQuery = search.q ?? ''
   const [query, setQuery] = useState(urlQuery)
@@ -290,6 +310,14 @@ function CatalogItems({
             </Button>
           </div>
         )}
+        {kind === 'tc' && runsFailed && (
+          <RunReadFailure
+            onRetry={() => void runs.refetch({ cancelRefetch: false })}
+            onRecovered={() => (tableRef.current ?? container.current)?.focus()}
+          >
+            최근 실행을 불러오지 못했습니다.
+          </RunReadFailure>
+        )}
         {filtered.length === 0 ? (
           kind === 'tc' ? (
             <Empty className="border border-solid">
@@ -344,6 +372,8 @@ function CatalogItems({
           )
         ) : kind === 'tc' ? (
           <CaseListTable
+            runs={runsColumn}
+            tableRef={tableRef}
             search={search}
             items={filteredCases}
             project={project}

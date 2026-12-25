@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'vitest'
 
 import type { EnvironmentView, SavedProfile } from '@/api/schema.gen'
+import contract from '@/test/contracts/workload.json'
 import { connectedEnvironment } from '@/test/environment'
-import { formatDateTime } from '@/ui/date-time'
+import { formatDateTime, formatTime } from '@/ui/date-time'
 
 import {
   chipContent,
@@ -12,6 +13,7 @@ import {
   runVerdict,
   setupNote,
   tcRoleLabel,
+  workText,
 } from '../environment'
 
 const saved = (kind: 'tc_default' | 'review_default', extra: Partial<SavedProfile>): SavedProfile => ({
@@ -50,6 +52,8 @@ const unsetReview = {
   value: null,
 } as const
 
+const live = { disconnected: false, reconnecting: false }
+
 describe('연결과 새 실행 상태', () => {
   test.each([
     [{}, '연결됨', 'success', '슬롯 1/2'],
@@ -82,11 +86,59 @@ describe('연결과 새 실행 상태', () => {
   ] as const)('%o는 %s로 보인다', (change, label, tone, chip) => {
     const view = { ...connected, ...change } as EnvironmentView
     expect(runState(view)).toEqual({ label, tone })
-    expect(chipContent(view, false).long).toMatch(chip)
+    expect(chipContent(view, live, undefined).long).toMatch(chip)
   })
 
   test('서버에 닿지 않으면 마지막 상태 대신 슬롯 미확인을 보인다', () => {
-    expect(chipContent(connected, true)).toMatchObject({ long: '슬롯 미확인', tone: 'warning' })
+    expect(chipContent(connected, { ...live, disconnected: true }, undefined)).toMatchObject({
+      long: '슬롯 미확인',
+      tone: 'warning',
+    })
+  })
+})
+
+describe('칩의 내 작업', () => {
+  // 검토는 아직 제공하지 않아 검토가 든 행은 뺀다.
+  const rows = contract.workload_chip.filter((row) => row[2] === 0)
+
+  test.each(rows)(
+    '실행 %s, 대기 %s, 검토 %s, 예약 %s, 슬롯 %s/%s의 문구',
+    (running, waiting, _, reserved, used, total, text) => {
+      const slots = used === null ? null : { used: used as number, total: total as number }
+      expect(
+        workText({ running: running as number, waiting: waiting as number, reserved: reserved as number, slots }),
+      ).toBe(text)
+    },
+  )
+
+  const work = { slots: { used: 1, total: 3 }, running: 1, reserved: 0, waiting: 2 }
+
+  test.each(['unconfirmed', 'offline', 'update_required', 'reconnect_required', 'disconnected'] as const)(
+    'PC 연결이 %s이면 상태 이름 뒤에 멈춘 대기를 적는다',
+    (connection) => {
+      const view: EnvironmentView = { ...connected, connection }
+      const { label } = runState(view)
+      const content = chipContent(view, live, work)
+      expect(content.long).toMatch(/ · 대기 2건 멈춤$/)
+      expect(content.short).toBe(`${label} · 대기 2건 멈춤`)
+      expect(chipContent(view, live, { ...work, waiting: 0 }).long).not.toContain('멈춤')
+    },
+  )
+
+  test('마지막 확인 시각은 그대로 두고 멈춘 대기를 잇는다', () => {
+    const view: EnvironmentView = { ...connected, connection: 'offline' }
+    expect(chipContent(view, live, work).long).toBe(`오프라인 · ${formatTime(view.lastSeenAt!)} · 대기 2건 멈춤`)
+  })
+
+  test('새 실행이 막히면 건수 대신 상태 이름을 보인다', () => {
+    const view: EnvironmentView = { ...connected, tcExecution: { state: 'blocked', reason: 'tc_unset' } }
+    expect(chipContent(view, live, work).long).toBe('기본 프로필 확인 필요')
+  })
+
+  test('서버에 닿지 않으면 마지막으로 받은 진행과 대기의 합을 적고, 다시 읽는 동안에는 중립 점이다', () => {
+    const lost = { disconnected: true, reconnecting: false }
+    expect(chipContent(connected, lost, work)).toMatchObject({ long: '슬롯 미확인 · 남은 작업 3건', tone: 'warning' })
+    expect(chipContent(connected, { ...lost, reconnecting: true }, work).tone).toBe('neutral')
   })
 })
 
