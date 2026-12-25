@@ -1,9 +1,9 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Check, Circle } from 'lucide-react'
-import { type ReactElement, type ReactNode, useRef } from 'react'
+import { type ReactElement, type ReactNode, useRef, useState } from 'react'
 
-import { isUnreachable } from '@/api/accounts'
+import { isAccessDenied, isUnreachable } from '@/api/accounts'
 import { catalogError, projectList } from '@/api/catalog'
 import { roundList } from '@/api/rounds'
 import type { CurrentUser, EnvironmentView, ProjectView } from '@/api/schema.gen'
@@ -83,6 +83,7 @@ function useRounds(userId: string, projects: ProjectView[]) {
   return {
     pending: queries.some((query) => query.isPending && query.errorUpdateCount === 0),
     created: queries.some((query) => (query.data?.rounds.length ?? 0) > 0),
+    read: queries.every((query) => query.data && !query.isFetching),
     target: writable?.project,
   }
 }
@@ -99,13 +100,25 @@ function environmentWait(view: EnvironmentView | undefined) {
   return unlinked ? 'PC 연결 필요' : setupNote(view)
 }
 
-export function StartChecklist({ user }: { user: CurrentUser }) {
+/** `home`은 네 줄을 모두 마친 사람에게 체크리스트 대신 보이는 화면이다. */
+export function StartChecklist({ user, home }: { user: CurrentUser; home: ReactNode }) {
   const query = useQuery(projectList(user.id))
   const projects = query.data ?? []
-  const rounds = useRounds(user.id, projects)
+  // 이번에 홈을 열며 처음 읽어 확인한 결과다. 체크리스트를 보이는 동안 끝난 줄은 다음에 열 때부터 반영한다.
+  const [done, setDone] = useState<boolean>()
+  const rounds = useRounds(user.id, done ? [] : projects)
   const { view, pending } = useEnvironment()
   const { writeBlocked, describedBy: noticeId } = useServerConnection()
   const title = useRef<HTMLHeadingElement>(null)
+  const first = projects[0]
+  const hasCase = projects.some((project) => project.tcCount > 0)
+  // 「실행 환경」 줄의 완료는 서버가 기록한 설정 완료만 본다.
+  const setup = !!view?.setupCompletedAt
+  const complete = !!first && hasCase && setup && rounds.created
+  // 이전에 읽어 둔 값으로 미완료를 정하지 않도록 다시 읽기가 끝나기를 기다린다.
+  if (done === undefined && (complete || (query.isSuccess && !query.isFetching && !!view && rounds.read)))
+    setDone(complete)
+  if (done && projects.length > 0 && !isAccessDenied(query.error)) return home
   const header = (
     <>
       <h1 ref={title} tabIndex={-1}>
@@ -129,11 +142,7 @@ export function StartChecklist({ user }: { user: CurrentUser }) {
         <p role="alert">{catalogError(query.error)}</p>
       </section>
     )
-  const first = projects[0]
-  const hasCase = projects.some((project) => project.tcCount > 0)
   const blocked = !first ? noProject(user.isAdmin) : !hasCase ? '먼저 TC를 하나 이상 준비하세요.' : null
-  // 「실행 환경」 줄의 완료는 서버가 기록한 설정 완료만 본다.
-  const setup = !!view?.setupCompletedAt
   const current = !first ? 0 : !hasCase ? 1 : !setup ? 2 : !rounds.created ? 3 : -1
   // 선행 조건과 막는 이유는 끝나지 않은 줄에만 건다.
   const environmentBlocked = setup ? null : blocked

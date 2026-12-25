@@ -250,15 +250,13 @@ test('끝난 실행 환경 줄은 TC가 없어도 막지 않고, 끝나지 않�
 })
 
 test('만든 회차가 있으면 첫 회차 줄을 완료로 표시한다', async () => {
-  view = { ...connected, setupCompletedAt: '2026-12-24T04:00:00Z' }
   server.use(
     http.get(endpoint('/projects/:projectId/execution-view'), () =>
       HttpResponse.json({ screen: 'S4', canWriteRounds: true, rounds: [{ roundId: 'round' }] }),
     ),
   )
   show('/')
-  await screen.findByRole('link', { name: '새 회차' })
-  expect(screen.getAllByRole('img', { name: '완료' })).toHaveLength(4)
+  await waitFor(() => expect(screen.getAllByRole('img', { name: '완료' })).toHaveLength(3))
 })
 
 test('AI 검토 설명은 눌러서 열고, Esc나 바깥을 눌러 닫으면 초점이 아이콘에 돌아온다', async () => {
