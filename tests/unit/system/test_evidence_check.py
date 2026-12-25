@@ -155,8 +155,8 @@ async def test_call_after_a_newer_failure_does_not_join_an_older_read() -> None:
     assert client.get_object.call_count == 3
 
 
-async def test_success_belongs_to_one_bucket_and_instance() -> None:
-    """Check another bucket or instance ID by itself after one has passed."""
+async def test_success_belongs_to_one_client_bucket_and_instance() -> None:
+    """Check another bucket, instance ID or client by itself after one has passed."""
     client = _client()
     await storage.EvidenceStorageCheck(client, 'bucket', _ID)()
     await storage.EvidenceStorageCheck(client, 'other-bucket', _ID)()
@@ -168,3 +168,5 @@ async def test_success_belongs_to_one_bucket_and_instance() -> None:
         'other-bucket',
         'bucket',
     ]
+    with pytest.raises(storage.EvidenceBucketOwnerMismatchError):
+        await storage.EvidenceStorageCheck(_client('other-instance'), 'bucket', _ID)()

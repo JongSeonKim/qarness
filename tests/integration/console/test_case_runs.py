@@ -47,6 +47,7 @@ from tests.support.console_execution import (
     project as project,
 )
 from tests.support.contract_tables import CASE_RUNS
+from tests.support.daemon_person import reported_provider
 from tests.support.evidence_uploads import declared_files, result_with
 from tests.support.execution_reports import finalize_rounds, ran_report, start_task
 from tests.support.sql_statements import statements_sent
@@ -251,7 +252,7 @@ async def test_each_state_reads_as_the_round_screen_says_it(
 
 
 async def test_a_finalized_round_keeps_what_each_run_froze(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Show a finalized round's run as it was accepted after its TC, Tool and profile were edited."""
+    """Show a finalized round's run as it was accepted after its TC, Tool and profile were edited and run again."""
     world = await queued_world(person, project)
     [tc] = world.cases
     before = (await _history(person, project, tc))['items']
@@ -277,6 +278,19 @@ async def test_a_finalized_round_keeps_what_each_run_froze(person: Person, proje
 
     assert (await _history(person, project, tc))['items'] == before
     assert [item['tcId'] for item in (await _latest(person, project))['items']] == [str(tc)]
+
+    def offer_the_other_model(body: dict[str, Any]) -> None:
+        models = reported_provider(body, 'claude')['models']
+        models.append(models[0] | {'id': 'mock-other'})
+
+    await person.report(offer_the_other_model)
+    later = await another_round(person, world)
+    later.revisions['C'] += 1
+    await _request(person, later)
+
+    history = (await _history(person, project, tc))['items']
+    assert [(item['requestedModel'], item['tcRevision']) for item in history] == [('mock-other', 2), ('mock-exec', 1)]
+    assert history[1:] == before
 
 
 async def test_what_the_model_was_is_shown_once_the_run_has_ended(person: Person, project: UUID) -> None:
