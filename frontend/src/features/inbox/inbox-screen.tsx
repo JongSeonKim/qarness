@@ -2,7 +2,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { cn } from 'cn'
-import { Inbox, TriangleAlert, X } from 'lucide-react'
+import { Inbox, TriangleAlert, Undo2, X } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -260,9 +260,9 @@ export function InboxScreen({
 
   function move(id: string, change: Mark) {
     const { message, failure, undo } = moved(change)
-    const offerUndo = (text: string, focused = false) => {
+    const offerUndo = (text: string, failed = false, focused = false) => {
       dismissUndo()
-      undoToast.current = toast(text, { action: <UndoButton undo={restore} focused={focused} /> })
+      undoToast.current = toast(text, { action: <UndoButton undo={restore} icon={!failed} focused={focused} /> })
     }
     const restore = (button: HTMLElement, keyboard: boolean) => {
       // 토스트는 안의 초점이 밖으로 나가면 들어오기 전 자리로 되돌린다. 먼저 빼 두어야 되돌린 행에 초점이 간다.
@@ -292,7 +292,7 @@ export function InboxScreen({
           if (held) focusLater('title')
         },
         // 안내는 하나만 보여, 따로 알리면 「되돌리기」를 가린 채 시간이 지난다.
-        failed: () => offerUndo('되돌리지 못했습니다. 다시 시도하세요.', document.activeElement === button),
+        failed: () => offerUndo('되돌리지 못했습니다. 다시 시도하세요.', true, document.activeElement === button),
       })
     }
     send(id, change, {
@@ -621,9 +621,12 @@ function Detail({
 /** 토스트의 「되돌리기」다. 연결이 끊기면 토스트를 남긴 채 막는다. */
 function UndoButton({
   undo,
+  icon,
   focused,
 }: {
   undo: (button: HTMLElement, keyboard: boolean) => void
+  /** 실패 안내에서는 글자로 둔다. */
+  icon: boolean
   /** 다시 보인 안내라 누르던 초점을 이어 받는다. */
   focused: boolean
 }) {
@@ -633,17 +636,30 @@ function UndoButton({
   useEffect(() => {
     if (focused) button.current?.focus()
   }, [focused])
-  return (
+  const content = (
     <Button
       ref={button}
       type="button"
       variant="ghost"
+      size={icon ? 'icon' : 'default'}
+      aria-label={icon ? '되돌리기' : undefined}
+      data-icon-action={icon || undefined}
       {...lock}
-      className={cn('hover:bg-accent ml-auto shrink-0 rounded-md px-2', lock?.className)}
+      className={cn('hover:bg-accent ml-auto shrink-0 rounded-md', !icon && 'px-2', lock?.className)}
       // 키보드로 누른 click은 detail이 0이다.
       onClick={lock?.onClick ?? ((event) => undo(event.currentTarget, event.detail === 0))}
     >
-      되돌리기
+      {icon ? <Undo2 aria-hidden="true" /> : '되돌리기'}
     </Button>
+  )
+  if (!icon) return content
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>{content}</TooltipTrigger>
+      {/* 토스트 위에 보여야 한다. 화살표 높이 10px이 더해져 상자는 버튼 아래 6px에 온다. */}
+      <TooltipContent side="bottom" sideOffset={-4} className="z-[1000000000]">
+        되돌리기
+      </TooltipContent>
+    </Tooltip>
   )
 }
