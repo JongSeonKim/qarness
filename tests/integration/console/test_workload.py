@@ -432,6 +432,18 @@ async def test_taking_back_an_offer_the_pc_never_reported_changes_only_the_detai
     assert await _listed(person) == [('waiting', 'queued')]
 
 
+async def test_cancelling_a_waiting_run_is_signalled_once(person: Person, project: UUID, isolated_db: Factory) -> None:
+    """Signal the work that left the list before the PC was offered it."""
+    world = await queued_world(person, project)
+    [(run_id, _, _)] = await world.runs()
+    assert await _listed(person) == [('waiting', 'queued')]
+
+    cancelled = cancel_run(person.client, person.headers, run_id)
+    assert (await _one_signal(person, isolated_db, 'summary', cancelled)).status_code == 200
+
+    assert await _listed(person) == []
+
+
 @pytest.mark.parametrize('commit', [disconnect_pc, replace_pc, remove_from_project])
 async def test_a_change_of_the_pc_or_of_access_is_signalled_once(
     person: Person,
