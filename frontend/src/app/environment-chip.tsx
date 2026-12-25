@@ -1,11 +1,13 @@
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { cn } from 'cn'
-import { useState } from 'react'
+import { type MouseEvent, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 
-import type { EnvironmentView } from '@/api/schema.gen'
+import type { EnvironmentView, Workload } from '@/api/schema.gen'
+import { workloadKey, workloadSummaryQuery } from '@/api/workload'
+import { WorkloadJobs } from '@/app/workload-list'
 import {
   chipContent,
-  connectionState,
   isolationIssue,
   lastSeenLabel,
   runState,
@@ -14,28 +16,55 @@ import {
   unknownValue,
 } from '@/domain/environment'
 import { useEnvironment } from '@/domain/environment-context'
+import { EnvironmentLinkView } from '@/domain/environment-link'
+import { useLive } from '@/domain/live-context'
 import { Button } from '@/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 
 const noDevice = '연결된 실행 환경이 없습니다.'
 
-function Details({ view }: { view: EnvironmentView }) {
+/** 연결된 PC에서 새 실행을 막는 원인과 그 해결 링크다. */
+function Blocked({ view }: { view: EnvironmentView }) {
   const issue = isolationIssue(view)
-  const blocked = view.connection === 'connected' && view.tcExecution.state === 'blocked'
+  if (!issue && (view.connection !== 'connected' || view.tcExecution.state !== 'blocked')) return null
+  const { text, link } = issue
+    ? { text: `새로 실행할 수 없습니다. ${issue.message}`, link: issue.link }
+    : runVerdict(view)
+  return (
+    <p className="text-sm leading-5">
+      {text} {link && <EnvironmentLinkView link={link} />}
+    </p>
+  )
+}
+
+function Status({ view, work }: { view: EnvironmentView; work: Workload | undefined }) {
   return (
     <>
-      <p className="text-sm leading-5 font-semibold [overflow-wrap:anywhere]">{view.deviceName ?? unknownValue}</p>
-      <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm leading-5">
-        <dt className="text-muted-foreground">상태</dt>
-        <dd>{runState(view).label}</dd>
-        <dt className="text-muted-foreground">PC 연결</dt>
-        <dd>{connectionState(view).label}</dd>
-        <dt className="text-muted-foreground">마지막 확인</dt>
-        <dd>{lastSeenLabel(view)}</dd>
-      </dl>
-      {(issue !== null || blocked) && <p className="text-sm leading-5">{issue?.message ?? runVerdict(view).text}</p>}
+      <p className="text-sm leading-5 [overflow-wrap:anywhere]">
+        {view.deviceName ?? unknownValue} · {runState(view).label}
+      </p>
+      {view.connection !== 'none' && (
+        <p className="text-muted-foreground text-xs leading-4">마지막 확인 {lastSeenLabel(view)}</p>
+      )}
+      <Blocked view={view} />
+      {!!work?.reserved && (
+        <p className="text-muted-foreground text-xs leading-4">예약 {work.reserved}건 · 실행 시작 대기</p>
+      )}
     </>
   )
+}
+
+/** 기기가 바뀌면 이전 PC의 목록과 페이지 키를 지운다. */
+function useDropListOnNewDevice(userId: string, generation: number | undefined) {
+  const client = useQueryClient()
+  const seen = useRef(generation)
+  useEffect(() => {
+    if (generation === undefined) return
+    if (seen.current !== undefined && seen.current !== generation) {
+      void client.resetQueries({ queryKey: workloadKey(userId, 'jobs'), exact: true })
+    }
+    seen.current = generation
+  }, [client, userId, generation])
 }
 
 /**
@@ -71,9 +100,25 @@ export function EnvironmentChip() {
 }
 
 function Chip() {
-  const { view, disconnected } = useEnvironment()
+  const { userId, view, disconnected, reconnecting } = useEnvironment()
+  const live = useLive()
+  const { ready } = useSyncExternalStore(live.subscribe, live.state)
   const [open, setOpen] = useState(false)
-  const content = chipContent(view, disconnected)
+  const title = useId()
+  // 연결한 PC가 없으면 펼쳐 보일 것이 없으므로 칩이 실행 환경 화면을 연다.
+  const none = !disconnected && view?.connection === 'none'
+  if (none && open) setOpen(false)
+  // 펼친 동안에는 목록이 합계까지 읽는다.
+  const { data: work } = useQuery({ ...workloadSummaryQuery(userId), enabled: ready && !open })
+  useDropListOnNewDevice(userId, view?.generation)
+  const content = chipContent(view, { disconnected, reconnecting }, work)
+  // 서버가 끊겨 팝오버의 줄을 감추면 초점을 팝오버에 둔다.
+  const popover = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const active = document.activeElement
+    if (active === document.body || active?.closest('[hidden]')) popover.current?.focus()
+  }, [disconnected])
+  const known = !!view && !disconnected
   const inside = (
     <>
       <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', toneDotClass[content.tone])} />
@@ -87,8 +132,12 @@ function Chip() {
     </>
   )
   const name = `실행 환경 · ${content.long}`
-  // 연결한 PC가 없으면 펼쳐 보일 것이 없으므로 칩이 실행 환경 화면을 연다.
-  const none = !disconnected && view?.connection === 'none'
+
+  /** 팝오버의 링크를 따라가면 닫는다. 새 탭으로 여는 누름은 그대로 둔다. */
+  function closeOnLink(event: MouseEvent) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return
+    if ((event.target as Element).closest('a')) setOpen(false)
+  }
 
   return (
     <>
@@ -106,17 +155,30 @@ function Chip() {
             </Button>
           </PopoverTrigger>
           <PopoverContent
+            ref={popover}
             align="end"
             sideOffset={8}
-            aria-label="실행 환경"
-            className="flex max-w-[340px] flex-col gap-3"
+            collisionPadding={8}
+            aria-labelledby={title}
+            className="flex max-h-[min(570px,75dvh,var(--radix-popover-content-available-height))] w-[340px] max-w-[calc(100vw-24px)] flex-col p-0"
+            onClick={closeOnLink}
           >
-            {view && !disconnected ? <Details view={view} /> : <p className="text-sm leading-5">{content.long}</p>}
-            <Button asChild variant="outline" className="text-foreground no-underline hover:no-underline">
-              <Link to="/environment" onClick={() => setOpen(false)}>
-                실행 환경 열기
-              </Link>
-            </Button>
+            <div className="flex min-h-0 flex-col gap-3 overflow-y-auto p-4">
+              <h2 id={title} className="text-sm leading-5 font-semibold">
+                내 PC 작업
+              </h2>
+              {known ? <Status view={view} work={work} /> : <p className="text-sm leading-5">{content.long}</p>}
+              {/* 끊긴 동안에도 펼친 상태와 불러온 페이지를 두고, 다시 연결하며 함께 읽는다. */}
+              <div hidden={!known}>
+                <WorkloadJobs userId={userId} />
+              </div>
+            </div>
+            {/* 목록을 스크롤해도 아래에 남는다. */}
+            <div className="shrink-0 border-t p-2">
+              <Button asChild variant="outline" className="text-foreground w-full no-underline hover:no-underline">
+                <Link to="/environment">실행 환경 자세히 보기</Link>
+              </Button>
+            </div>
           </PopoverContent>
         </Popover>
       )}

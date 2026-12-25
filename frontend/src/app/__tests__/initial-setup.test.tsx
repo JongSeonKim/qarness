@@ -11,7 +11,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import type { ContractError, CurrentUser, ExecutionView, ProjectView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
-import { environmentHandler, noEnvironment } from '@/test/environment'
+import { environmentHandler, noEnvironment, workloadHandler } from '@/test/environment'
 import { streamPosition } from '@/test/event-source'
 import { helpHtml } from '@/test/help-html'
 import { holdResponse } from '@/test/hold-response'
@@ -42,6 +42,7 @@ const secondProject: ProjectView = {
   tcCount: 0,
 }
 const server = setupServer(
+  workloadHandler,
   environmentHandler,
   http.get(endpoint('/projects/:projectId/execution-view'), () =>
     HttpResponse.json<ExecutionView>({

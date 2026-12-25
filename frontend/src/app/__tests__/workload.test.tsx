@@ -1,0 +1,413 @@
+import '@testing-library/jest-dom/vitest'
+
+import { onlineManager } from '@tanstack/react-query'
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { setupServer } from 'msw/node'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
+
+import type { EnvironmentView, ProjectView, Workload, WorkloadJob } from '@/api/schema.gen'
+import { owner as user } from '@/test/account'
+import { refusal } from '@/test/contract-error'
+import contract from '@/test/contracts/workload.json'
+import { connectedEnvironment, noWorkload } from '@/test/environment'
+import { environmentChanged, returnToTab, signal, streams } from '@/test/event-source'
+import { holdResponse } from '@/test/hold-response'
+import { renderRoute as show } from '@/test/render-route'
+
+const endpoint = (path: string) => `*/api/v1/console${path}`
+const project: ProjectView = { id: '11111111-1111-4111-8111-111111111111', key: 'QA', name: '웹 검사', tcCount: 1 }
+const other: ProjectView = { id: '22222222-2222-4222-8222-222222222222', key: 'PAY', name: '결제', tcCount: 1 }
+
+const slots = { used: 1, total: 3, byProvider: { codex: null, claude: null }, observedAt: '2026-12-25T00:00:00Z' }
+const connected: EnvironmentView = { ...connectedEnvironment, slots }
+
+const asOf = '2026-12-25T00:10:00Z'
+function job(number: number, change: Partial<WorkloadJob> = {}): WorkloadJob {
+  return {
+    jobId: `job-${number}`,
+    projectId: project.id,
+    projectName: project.name,
+    roundId: 'round-12',
+    roundNo: 12,
+    roundName: null,
+    tcId: `tc-${number}`,
+    tcKey: `TC-${number}`,
+    tcName: `작업 ${number}`,
+    runId: `run-${number}`,
+    attemptNo: 1,
+    role: 'tc',
+    state: 'waiting',
+    phase: 'queued',
+    since: '2026-12-25T00:00:00Z',
+    waitReason: null,
+    ...change,
+  }
+}
+const running = (number: number, change: Partial<WorkloadJob> = {}) =>
+  job(number, { state: 'running', phase: 'executing', since: '2026-12-25T00:08:00Z', ...change })
+
+const server = {
+  view: connected,
+  jobs: [] as WorkloadJob[],
+  connection: 'connected' as Workload['connection'],
+  version: 0,
+  /** 읽은 조회다. `summary`, `jobs`, `jobs@p50`처럼 적는다. */
+  reads: [] as string[],
+}
+
+function totals(view: Workload['view']): Workload {
+  return {
+    ...noWorkload,
+    view,
+    asOf,
+    connection: server.connection,
+    slots: server.view.slots,
+    running: server.jobs.filter((item) => item.state === 'running').length,
+    waiting: server.jobs.filter((item) => item.state === 'waiting').length,
+    reserved: server.jobs.filter((item) => item.phase === 'reserved').length,
+    selfSeq: server.version,
+    version: server.version,
+  }
+}
+
+function workload(request: Request) {
+  const search = new URL(request.url).searchParams
+  const view = search.get('view') === 'jobs' ? 'jobs' : 'summary'
+  const after = search.get('pageAfter')
+  server.reads.push(after ? `${view}@${after}` : view)
+  if (view === 'summary') return HttpResponse.json(totals(view))
+  const from = after ? Number(after.slice(1)) : 0
+  const next = from + 50
+  return HttpResponse.json<Workload>({
+    ...totals(view),
+    items: server.jobs.slice(from, next),
+    nextPage: server.jobs.length > next ? `p${next}` : null,
+  })
+}
+
+const msw = setupServer(
+  http.get(endpoint('/me'), () => HttpResponse.json(user)),
+  http.get(endpoint('/me/daemon'), () => HttpResponse.json(server.view)),
+  http.get(endpoint('/me/workload'), ({ request }) => workload(request)),
+  http.get(endpoint('/projects'), () => HttpResponse.json([project, other])),
+  http.get(endpoint('/me/author-key'), () => HttpResponse.json(null)),
+)
+
+beforeAll(() => {
+  vi.stubGlobal('scrollTo', vi.fn())
+  msw.listen({ onUnhandledFrame: 'error' })
+})
+beforeEach(() => {
+  Object.assign(server, { view: connected, jobs: [], connection: 'connected', version: 1, reads: [] })
+})
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+  onlineManager.setOnline(true)
+  sessionStorage.clear()
+  localStorage.clear()
+  msw.resetHandlers()
+})
+afterAll(() => {
+  vi.unstubAllGlobals()
+  msw.close()
+})
+
+const chip = (name: string | RegExp) => screen.findByRole('button', { name })
+const popover = async () => within(await screen.findByRole('dialog', { name: '내 PC 작업' }))
+const changed = (impact: 'summary' | 'detail') => {
+  server.version += 1
+  signal({ type: 'workload.changed', entityId: user.id, impact, version: server.version }, server.version)
+}
+const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+const row = (name: string | RegExp) => screen.getByRole('link', { name })
+
+async function open(path = '/account?project=QA') {
+  const shown = show(path)
+  await shown.input.click(await chip(/^실행 환경 · 슬롯 /))
+  return { ...shown, list: await popover() }
+}
+
+describe('읽는 조회', () => {
+  test('닫힌 칩은 합계만 읽고, 펼치면 목록을 읽으며, 신호가 없으면 다시 읽지 않는다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    server.jobs = [running(1)]
+    const { input } = show('/account')
+    expect(await chip('실행 환경 · 슬롯 1/3 · 실행 중 1')).toBeVisible()
+    await wait(60_000)
+    expect(server.reads).toEqual(['summary'])
+
+    await input.click(await chip(/^실행 환경 · 슬롯 /))
+    expect(await (await popover()).findByRole('link', { name: 'TC-1 · 작업 1' })).toBeVisible()
+    await wait(60_000)
+    expect(server.reads).toEqual(['summary', 'jobs'])
+  })
+
+  test('닫힌 칩은 합계가 달라지는 신호에만, 펼친 목록은 두 신호 모두에 그 뷰를 읽는다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const { input } = show('/account')
+    await chip('실행 환경 · 슬롯 1/3')
+
+    server.reads = []
+    changed('detail')
+    await wait(2_000)
+    expect(server.reads).toEqual([])
+
+    server.jobs = [job(1)]
+    changed('summary')
+    expect(await chip('실행 환경 · 슬롯 1/3 · 대기 1')).toBeVisible()
+    expect(server.reads).toEqual(['summary'])
+
+    await input.click(await chip(/^실행 환경 · 슬롯 /))
+    await (await popover()).findByRole('link', { name: /TC-1/ })
+    server.reads = []
+    changed('detail')
+    await wait(2_000)
+    server.jobs = [job(1), job(2)]
+    changed('summary')
+    await wait(2_000)
+    expect(server.reads).toEqual(['jobs', 'jobs'])
+    // 목록에서 읽은 합계가 칩의 값이다.
+    expect(screen.getByRole('button', { name: '실행 환경 · 슬롯 1/3 · 대기 2', hidden: true })).toBeInTheDocument()
+  })
+
+  test.each(contract.workload_tabs.filter(([state]) => state !== 'restricted'))(
+    '%s 탭에 1초 구간마다 %j번 신호가 오면 자동 조회는 %s번까지이고 연결을 더 열지 않는다',
+    async (state, changes, limit, extra) => {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      show('/account')
+      await chip('실행 환경 · 슬롯 1/3')
+      await wait(100)
+      const connections = streams.all.filter((source) => !source.closed).length
+      server.reads = []
+
+      const visibility = vi.spyOn(document, 'visibilityState', 'get')
+      if (state === 'hidden') {
+        visibility.mockReturnValue('hidden')
+        act(() => void document.dispatchEvent(new Event('visibilitychange')))
+      }
+      if (state === 'resume') returnToTab()
+      for (const count of changes as number[]) {
+        for (let index = 0; index < count; index += 1) changed('summary')
+        await wait(1_000)
+      }
+      await wait(2_000)
+
+      expect(server.reads.length).toBeLessThanOrEqual(limit as number)
+      if (state === 'visible' && limit) expect(server.reads.length).toBeGreaterThan(0)
+      expect(streams.all.filter((source) => !source.closed)).toHaveLength(connections + (extra as number))
+      visibility.mockRestore()
+    },
+  )
+
+  test('암호를 바꿔야 하는 세션에서는 읽지 않는다', async () => {
+    msw.use(http.get(endpoint('/me'), () => refusal('PASSWORD_CHANGE_REQUIRED', 403)))
+    show('/')
+    await screen.findByRole('heading', { name: /암호/ })
+    expect(server.reads).toEqual([])
+  })
+})
+
+describe('목록의 줄', () => {
+  test('진행과 대기를 나눠 상태와 경과 시간, 대기 사유를 적고 다른 프로젝트는 이름을 붙여 그 시도로 연다', async () => {
+    server.jobs = [
+      running(1, { phase: 'starting' }),
+      running(2, { phase: 'stopping', projectId: other.id, projectName: other.name, roundNo: 3, attemptNo: 2 }),
+      running(3, { phase: 'exit_unconfirmed' }),
+      job(4, { waitReason: 'person_limit' }),
+      job(5, { phase: 'reserved' }),
+    ]
+    const { list, input, router } = await open()
+
+    expect(await list.findByRole('heading', { name: '진행 중' })).toBeVisible()
+    expect(row('TC-1 · 작업 1')).toHaveAccessibleDescription('12회차 · 시작하는 중 · 2분 경과')
+    expect(row('TC-2 · 작업 2')).toHaveAccessibleDescription('결제 · 3회차 · 중단하는 중 · 2분 경과')
+    expect(row('TC-3 · 작업 3')).toHaveAccessibleDescription('12회차 · PC 확인 필요 · 2분 경과')
+    expect(row('TC-4 · 작업 4')).toHaveAccessibleDescription('12회차 · 동시 실행 한도 대기')
+    expect(row('TC-5 · 작업 5')).toHaveAccessibleDescription('12회차')
+    expect(list.getByText('예약 1건 · 실행 시작 대기')).toBeVisible()
+    expect(row('TC-2 · 작업 2')).toHaveAttribute('href', '/rounds/3/runs/TC-2/2?project=PAY')
+
+    await input.click(row('TC-2 · 작업 2'))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/rounds/3/runs/TC-2/2'))
+    expect(screen.queryByRole('dialog', { name: '내 PC 작업' })).not.toBeInTheDocument()
+  })
+
+  test.each([
+    ['pc', 'claude', '12회차 · 슬롯 대기'],
+    ['provider', 'codex', '12회차 · Codex CLI 동시 실행 한도 도달'],
+    ['both', 'claude', '12회차 · 슬롯 대기 · Claude Code 동시 실행 한도 도달'],
+    ['unknown', 'codex', '12회차'],
+  ] as const)('슬롯 대기는 찬 한도가 %s이면 %s 작업에 「%s」로 적는다', async (scope, provider, text) => {
+    server.jobs = [job(1, { waitReason: 'slot', slotWait: { scope, provider } })]
+    const { list } = await open()
+    expect(await list.findByRole('link', { name: 'TC-1 · 작업 1' })).toHaveAccessibleDescription(text)
+  })
+
+  test('경과 시간은 흐르고, 종료를 확인하지 못한 실행은 읽은 값에 머문다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    server.jobs = [running(1, { since: '2026-12-25T00:09:30Z' }), running(2, { phase: 'exit_unconfirmed' })]
+    const { list } = await open()
+    await list.findByRole('link', { name: 'TC-1 · 작업 1' })
+    expect(row('TC-1 · 작업 1')).toHaveAccessibleDescription(/ · 3\d초 경과$/)
+
+    await wait(60_000)
+    expect(row('TC-1 · 작업 1')).toHaveAccessibleDescription(/ · 1분 경과$/)
+    expect(row('TC-2 · 작업 2')).toHaveAccessibleDescription(/ · 2분 경과$/)
+  })
+
+  test('작업이 없으면 그렇게 적고, 읽지 못하면 다시 시도한다', async () => {
+    msw.use(
+      http.get(endpoint('/me/workload'), ({ request }) =>
+        new URL(request.url).searchParams.get('view') === 'jobs' ? refusal('INVALID_PAYLOAD', 422) : workload(request),
+      ),
+    )
+    const { list, input } = await open()
+    expect(await list.findByText('작업 목록을 불러오지 못했습니다.')).toBeVisible()
+
+    const held = holdResponse()
+    msw.use(
+      http.get(endpoint('/me/workload'), async ({ request }) => {
+        await held.pending
+        return workload(request)
+      }),
+    )
+    await input.click(list.getByRole('button', { name: '다시 시도' }))
+    expect(list.getByRole('button', { name: '다시 시도' })).toHaveAttribute('aria-disabled', 'true')
+    held.release()
+    expect(await list.findByText('작업 없음')).toBeVisible()
+  })
+
+  test('첫 응답을 받기 전에는 불러오는 중이다', async () => {
+    const held = holdResponse()
+    msw.use(
+      http.get(endpoint('/me/workload'), async ({ request }) => {
+        if (new URL(request.url).searchParams.get('view') === 'jobs') await held.pending
+        return workload(request)
+      }),
+    )
+    const { list } = await open()
+    expect(list.getByText('불러오는 중')).toBeVisible()
+    held.release()
+    expect(await list.findByText('작업 없음')).toBeVisible()
+  })
+})
+
+const many = (count: number) => Array.from({ length: count }, (_, index) => job(index + 1))
+const rows = () => screen.queryAllByRole('link', { name: /^TC-/ })
+
+describe('긴 목록', () => {
+  test('세 건 뒤를 펼치고, 다음 50건은 새로 나온 첫 작업에 초점을 둔다', async () => {
+    server.jobs = many(60)
+    const { list, input } = await open()
+    const more = await list.findByRole('button', { name: '57건 더 보기' })
+    expect(rows()).toHaveLength(3)
+    expect(list.queryByRole('button', { name: '다음 작업 보기' })).not.toBeInTheDocument()
+
+    await input.click(more)
+    expect(rows()).toHaveLength(50)
+    await input.click(list.getByRole('button', { name: '다음 작업 보기' }))
+    await waitFor(() => expect(row('TC-51 · 작업 51')).toHaveFocus())
+    expect(rows()).toHaveLength(60)
+    expect(server.reads).toEqual(['summary', 'jobs', 'jobs@p50'])
+    expect(list.queryByRole('button', { name: '다음 작업 보기' })).not.toBeInTheDocument()
+
+    await input.click(list.getByRole('button', { name: '접기' }))
+    expect(rows()).toHaveLength(3)
+  })
+
+  test('다음 페이지를 읽지 못하면 받은 줄을 남기고, 키가 거절되면 첫 페이지부터 다시 읽는다', async () => {
+    server.jobs = many(60)
+    const { list, input } = await open()
+    await input.click(await list.findByRole('button', { name: '57건 더 보기' }))
+
+    msw.use(http.get(endpoint('/me/workload'), () => new HttpResponse(null, { status: 500 })))
+    await input.click(list.getByRole('button', { name: '다음 작업 보기' }))
+    expect(await list.findByText('다음 작업을 불러오지 못했습니다.')).toBeVisible()
+    expect(rows()).toHaveLength(50)
+
+    server.reads = []
+    // 앞 목록의 키는 거절하고, 새로 읽은 첫 페이지의 키는 받는다.
+    let rejected = false
+    msw.use(
+      http.get(endpoint('/me/workload'), ({ request }) => {
+        if (rejected || !new URL(request.url).searchParams.has('pageAfter')) return workload(request)
+        rejected = true
+        return refusal('INVALID_PAYLOAD', 422)
+      }),
+    )
+    await input.click(list.getByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(row('TC-51 · 작업 51')).toHaveFocus())
+    expect(server.reads).toEqual(['jobs', 'jobs@p50'])
+    expect(rows()).toHaveLength(60)
+  })
+
+  test('서버 연결이 끊겼다 돌아와도 펼친 상태와 불러온 페이지가 남는다', async () => {
+    server.jobs = many(60)
+    const { list, input } = await open()
+    await input.click(await list.findByRole('button', { name: '57건 더 보기' }))
+    await input.click(list.getByRole('button', { name: '다음 작업 보기' }))
+    await waitFor(() => expect(rows()).toHaveLength(60))
+
+    act(() => onlineManager.setOnline(false))
+    await waitFor(() => expect(rows()).toHaveLength(0))
+    act(() => onlineManager.setOnline(true))
+    await waitFor(() => expect(rows()).toHaveLength(60))
+    expect(list.getByRole('button', { name: '접기' })).toBeVisible()
+  })
+
+  test('다시 읽어도 펼친 상태와 초점이 남고, 초점을 둔 작업이 사라지면 가까운 줄로 옮긴다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    server.jobs = many(60)
+    const { list, input } = await open()
+    await input.click(await list.findByRole('button', { name: '57건 더 보기' }))
+    await input.click(list.getByRole('button', { name: '다음 작업 보기' }))
+    await waitFor(() => expect(row('TC-51 · 작업 51')).toHaveFocus())
+
+    // 단계만 바뀌면 불러온 페이지를 그대로 읽는다.
+    server.reads = []
+    changed('detail')
+    await wait(2_000)
+    expect(server.reads).toEqual(['jobs', 'jobs@p50'])
+    expect(rows()).toHaveLength(60)
+    expect(row('TC-51 · 작업 51')).toHaveFocus()
+
+    // 작업 구성이 바뀌면 첫 페이지부터 읽는다.
+    act(() => row('TC-5 · 작업 5').focus())
+    server.jobs = server.jobs.filter((item) => item.jobId !== 'job-5')
+    server.reads = []
+    changed('summary')
+    await waitFor(() => expect(row('TC-6 · 작업 6')).toHaveFocus())
+    expect(server.reads).toEqual(['jobs'])
+    expect(rows()).toHaveLength(50)
+    expect(list.getByRole('button', { name: '접기' })).toBeVisible()
+    expect(list.getByRole('button', { name: '다음 작업 보기' })).toBeVisible()
+  })
+})
+
+describe('끊긴 상태', () => {
+  test('PC가 끊기면 칩에 멈춘 대기를 잇고, 서버에 닿지 않으면 남은 작업만 적는다', async () => {
+    server.jobs = [running(1), job(2)]
+    const { list } = await open()
+    await list.findByRole('link', { name: 'TC-1 · 작업 1' })
+    act(() => row('TC-1 · 작업 1').focus())
+
+    server.view = { ...connected, connection: 'offline', slots: null }
+    server.connection = 'offline'
+    environmentChanged(user.id)
+    expect(
+      await screen.findByRole('button', { name: /^실행 환경 · 오프라인 · \d\d:\d\d · 대기 1건 멈춤$/, hidden: true }),
+    ).toBeInTheDocument()
+
+    act(() => onlineManager.setOnline(false))
+    expect(await list.findByText('슬롯 미확인 · 남은 작업 2건')).toBeVisible()
+    expect(list.queryByRole('link', { name: /^TC-/ })).not.toBeInTheDocument()
+    // 초점은 감춘 줄에서 팝오버로 옮긴다.
+    expect(screen.getByRole('dialog', { name: '내 PC 작업' })).toHaveFocus()
+
+    act(() => onlineManager.setOnline(true))
+    expect(await list.findByRole('link', { name: 'TC-1 · 작업 1' })).toBeVisible()
+    expect(list.getByRole('link', { name: '실행 환경 자세히 보기' })).toBeVisible()
+  })
+})
