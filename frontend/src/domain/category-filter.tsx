@@ -22,6 +22,8 @@ export function CategoryFilter({
   className?: string
 }) {
   const [open, setOpen] = useState(false)
+  // Radix는 화면만 경계로 보므로, 넘치는 부분을 자르는 대화상자는 따로 알려 준다.
+  const [dialog, setDialog] = useState<Element | null>(null)
   const id = useId()
   const trigger = useRef<HTMLButtonElement>(null)
   const sorted = sortCategories(options)
@@ -58,7 +60,13 @@ export function CategoryFilter({
   return (
     <div className={cn('flex min-w-0 flex-col gap-2', className)}>
       <span className="text-sm leading-5 font-medium">분류</span>
-      <Popover open={open} onOpenChange={setOpen}>
+      <Popover
+        open={open}
+        onOpenChange={(next) => {
+          if (next) setDialog(trigger.current?.closest('[data-slot="dialog-content"]') ?? null)
+          setOpen(next)
+        }}
+      >
         <PopoverTrigger asChild>
           <button
             ref={trigger}
@@ -75,11 +83,11 @@ export function CategoryFilter({
           inline
           align="start"
           collisionPadding={8}
+          collisionBoundary={dialog}
           aria-label="분류 필터"
-          className="flex max-h-[min(300px,var(--radix-popover-content-available-height))] w-max max-w-[min(300px,calc(100vw-32px))] min-w-[236px] flex-col gap-4 overflow-y-auto rounded-[14px] p-3"
+          className="flex max-h-[min(300px,var(--radix-popover-content-available-height))] w-max max-w-[min(300px,var(--radix-popover-content-available-width))] min-w-[236px] flex-col gap-4 overflow-y-auto rounded-[14px] p-3"
           onKeyDown={leave}
         >
-          <p className="text-muted-foreground text-xs leading-4">고른 분류를 모두 가진 TC가 나옵니다.</p>
           {chosen.size > 0 && (
             <div className="flex min-w-0 flex-wrap gap-1">
               {sorted
