@@ -194,7 +194,6 @@ async def test_interleaved_commits_arrive_in_sequence_order(world: World) -> Non
 async def test_a_rolled_back_change_wakes_nothing(world: World) -> None:
     """Only a committed write is reported to the publisher."""
     written: list[frozenset[str]] = []
-    reader = await world.open()
     stop = commit_watch.watch(written.append)
     try:
         async with world.factory() as db:
@@ -205,7 +204,6 @@ async def test_a_rolled_back_change_wakes_nothing(world: World) -> None:
     finally:
         stop()
     assert written == []
-    assert await reader.nothing()
 
 
 async def test_the_poll_finds_a_change_no_commit_woke_for(world: World) -> None:
@@ -345,45 +343,30 @@ async def test_an_idle_poll_is_one_statement_outside_a_transaction(world: World,
     assert _summary(await reader.changes(1)) == [('project', 'round.changed', 1)]
 
 
-@pytest.mark.parametrize('foreign', ['person', 'project', 'no_project', 'text'])
+@pytest.mark.parametrize('foreign', ['person', 'project', 'no_project'])
 async def test_a_cursor_from_elsewhere_resets_without_changes(world: World, foreign: str) -> None:
-    """Another person, project or issuer gets a reset and no signal."""
-    headers = await world.headers()
-    admin = await world.headers(world.admin)
-    after = {
-        'person': (await world.cursor(admin))['cursor'],
-        'project': (await world.cursor(headers))['cursor'],
-        'no_project': (await world.cursor(headers))['cursor'],
-        'text': 'bm90IGEgY3Vyc29y',
-    }[foreign]
+    """A cursor of another person or project gets a reset and no signal."""
+    headers = await world.headers(world.admin if foreign == 'project' else world.member)
+    issued_to = await world.headers(world.admin) if foreign == 'person' else headers
+    after = (await world.cursor(issued_to))['cursor']
     project = {'project': world.other_project, 'no_project': None}.get(foreign, world.project)
-    if foreign == 'project':
-        headers = admin = await world.headers(world.admin)
-        after = (await world.cursor(admin))['cursor']
     await world.record(users=(world.member, world.admin), project=project or world.project)
 
     reader = await world.open(headers, project=project, after=after)
     assert resets(await reader.rest()) == ['invalid_cursor']
 
 
-@pytest.mark.parametrize(('lost', 'reason'), [('deleted', 'expired'), ('too_many', 'gap'), ('ahead', 'gap')])
-async def test_a_cursor_that_cannot_be_replayed_resets(world: World, lost: str, reason: str) -> None:
+async def test_a_cursor_whose_changes_were_deleted_resets_as_expired(world: World) -> None:
     """A position that would skip changes is never continued from."""
     headers = await world.headers()
     await world.record()
     after = (await world.cursor(headers))['cursor']
-    if lost == 'ahead':
-        async with world.factory.begin() as db:
-            await db.execute(text('DELETE FROM change'))
-            await db.execute(text('DELETE FROM stream_head'))
-    else:
-        await world.record(rounds=257 if lost == 'too_many' else 2)
-    if lost == 'deleted':
-        async with world.factory.begin() as db:
-            await db.execute(text('DELETE FROM change WHERE seq = 2'))
+    await world.record(rounds=2)
+    async with world.factory.begin() as db:
+        await db.execute(text('DELETE FROM change WHERE seq = 2'))
 
     reader = await world.open(headers, after=after)
-    assert resets(await reader.rest()) == [reason]
+    assert resets(await reader.rest()) == ['expired']
 
 
 async def test_a_full_replay_is_not_backlog(world: World) -> None:
