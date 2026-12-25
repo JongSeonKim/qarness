@@ -2,7 +2,7 @@
 import { useRef, useState } from 'react'
 
 import { AccountError, isSessionFailure, tabUser } from '@/api/accounts'
-import { cancelRun, cleanUpRun, stopRun } from '@/api/rounds'
+import { type HaltKind, haltRun } from '@/api/rounds'
 import type { CancelWaiting, Reason } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import { useEnvironment } from '@/domain/environment-context'
@@ -13,8 +13,8 @@ import { lockedButtonClass } from '@/ui/form'
 import { Textarea } from '@/ui/textarea'
 import { useMountedRef } from '@/ui/use-mounted-ref'
 
-import { type HaltKind, haltRefusalCodes, type HaltRejection, type HaltTarget } from './run-halt-rules'
-import { deviceParticle } from './run-rules'
+import { haltRefusalCodes, type HaltRejection, type HaltTarget } from './run-halt-rules'
+import { restartToEnd } from './run-rules'
 
 const loginLostMessage = '이 계정으로 다시 로그인한 뒤 시도하세요.'
 const failedMessage = '요청하지 못했습니다. 다시 시도하세요.'
@@ -92,31 +92,23 @@ export function HaltDialog({
     setSubmitting(true)
     setProblem('')
     try {
-      if (kind === 'cancel') await cancelRun(target.runId, body, key)
-      else if (kind === 'stop') await stopRun(target.runId, body, key)
-      else await cleanUpRun(target.runId, body, key)
+      await haltRun(kind, target.runId, body, key)
       if (tabUser() !== user) return
       succeeded(target.runId)
       if (active.current) accepted()
     } catch (error) {
       if (!active.current) return
-      if (isSessionFailure(error) || (error instanceof AccountError && error.status === 401)) {
-        setProblem(loginLostMessage)
-        await reloadSession().catch(() => null)
-        return
-      }
-      if (tabUser() !== user) {
+      if (
+        isSessionFailure(error) ||
+        (error instanceof AccountError && (error.status === 401 || error.code === 'WRONG_OWNER')) ||
+        tabUser() !== user
+      ) {
         setProblem(loginLostMessage)
         await reloadSession().catch(() => null)
         return
       }
       if (error instanceof AccountError && error.status === 409 && haltRefusalCodes[kind].has(error.code)) {
         rejected({ runId: target.runId, kind, code: error.code })
-        return
-      }
-      if (error instanceof AccountError && error.code === 'WRONG_OWNER') {
-        setProblem(loginLostMessage)
-        await reloadSession().catch(() => null)
         return
       }
       setProblem(failedMessage)
@@ -166,9 +158,8 @@ export function HaltDialog({
           {kind === 'cleanup' && (
             <Alert variant="warning" role={undefined}>
               <p>
-                <strong>프로그램이 PC에서 아직 돌고 있을 수 있습니다.</strong> 이 버튼은 프로그램을 끝내지 않습니다.
-                PC를 쓸 수 있으면 {pc}
-                {deviceParticle(pc)} 다시 시작해 끝내세요. 그 PC의 다른 실행도 멈춥니다.
+                <strong>프로그램이 PC에서 아직 돌고 있을 수 있습니다.</strong> 이 버튼은 프로그램을 끝내지 않습니다.{' '}
+                {restartToEnd(pc)}
               </p>
             </Alert>
           )}

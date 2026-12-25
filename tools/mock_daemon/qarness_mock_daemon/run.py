@@ -23,7 +23,7 @@ from websockets.sync.client import connect as ws_connect
 from qarness_mock_daemon import constants
 from qarness_mock_daemon.connect import format_contract_time, isolation_report
 from qarness_mock_daemon.errors import MockDaemonError
-from qarness_mock_daemon.execute import execute, restarted, stopped
+from qarness_mock_daemon.execute import Outcome, execute, restarted, stopped
 from qarness_mock_daemon.origin import normalize_origin
 from qarness_mock_daemon.state import (
     Assignments,
@@ -276,6 +276,40 @@ def _named(task_id: str, task: dict[str, Any]) -> dict[str, object]:
     return {'task_id': task_id, 'attempt_id': task['attempt_id'], 'dispatch_gen': task['dispatch_gen']}
 
 
+def _ended(task: dict[str, Any]) -> bool:
+    return 'result' in task or task['state'] in _TERMINAL_STATES
+
+
+def _ends_at(task: dict[str, Any]) -> datetime:
+    """When a running task has run its time."""
+    duration = float(task.get('execute_seconds', constants.EXECUTE_SECONDS))
+    return datetime.fromisoformat(task['started_at']) + timedelta(seconds=duration)
+
+
+def _end_report(
+    task_id: str, task: dict[str, Any], outcome: Outcome, *, stage: str, producer: str, termination: str
+) -> dict[str, object]:
+    """The body of one end report; work that never started reports nothing of a start."""
+    spec = task['job_spec']
+    started = termination != 'not_started'
+    return _named(task_id, task) | {
+        'seq': task['seq'] + 1,
+        'state': outcome.state,
+        'stage': stage,
+        'producer': producer,
+        'observed_at': _now_text(),
+        'role': 'exec',
+        'started_at': task['started_at'] if started else None,
+        'termination': termination,
+        'reason': outcome.reason,
+        'requested_model': spec['requested_model'],
+        'observed_model': outcome.observed_model,
+        'model_source': outcome.model_source,
+        'applied_config_version': spec['config_version'] if started else None,
+        'output': outcome.output,
+    }
+
+
 @dataclass(frozen=True, slots=True)
 class _Tasks:
     """The task requests of one session, about the work the daemon holds."""
@@ -310,33 +344,14 @@ class _Tasks:
             if task['state'] != 'running':
                 self.assignments.update(task_id, crash_pending=False)
                 continue
-            spec = task['job_spec']
-            outcome = restarted(spec)
-            result = _named(task_id, task) | {
-                'seq': task['seq'] + 1,
-                'state': outcome.state,
-                'stage': 'report',
-                'producer': 'daemon',
-                'observed_at': _now_text(),
-                'role': 'exec',
-                'started_at': task['started_at'],
-                'termination': 'unconfirmed',
-                'reason': outcome.reason,
-                'requested_model': spec['requested_model'],
-                'observed_model': outcome.observed_model,
-                'model_source': outcome.model_source,
-                'applied_config_version': spec['config_version'],
-                'output': outcome.output,
-            }
-            self.assignments.update(
+            self._end(
                 task_id,
-                state=outcome.state,
-                seq=result['seq'],
-                result=result,
-                result_accepted=False,
+                restarted(task['job_spec']),
+                stage='report',
+                producer='daemon',
+                termination='unconfirmed',
                 crash_pending=False,
             )
-            self._report(task_id)
 
     def claim_and_start(self) -> None:
         """Take new work while a slot is free, and start what may be started."""
@@ -403,24 +418,17 @@ class _Tasks:
         if task_id not in self.assignments.ids():
             return False, False
         task = self.assignments.task(task_id)
-        if task.get('resolved'):
-            return False, self._confirm_if_due(task_id, now)
-        state = task['state']
         finished = False
-        if state == 'running':
-            duration = float(task.get('execute_seconds', constants.EXECUTE_SECONDS))
-            started = datetime.fromisoformat(task['started_at'])
-            if started + timedelta(seconds=duration) <= now:
+        if not task.get('resolved'):
+            state = task['state']
+            if state == 'running' and _ends_at(task) <= now:
                 self._finish(task_id)
                 finished = True
-        elif state == 'stopping' and _due_at(task.get('stop_due_at'), now):
-            self._finish_stop(task_id)
-            finished = True
-        if task_id not in self.assignments.ids():
-            return finished, False
-        task = self.assignments.task(task_id)
-        if task.get('resolved'):
-            return finished, False
+            elif state == 'stopping' and _due_at(task.get('stop_due_at'), now):
+                self._finish_stop(task_id)
+                finished = True
+            if task_id not in self.assignments.ids():
+                return finished, False
         return finished, self._confirm_if_due(task_id, now)
 
     def _confirm_if_due(self, task_id: str, now: datetime) -> bool:
@@ -441,22 +449,17 @@ class _Tasks:
     @staticmethod
     def _task_deadlines(task: dict[str, Any], now: datetime, scene: str) -> list[float]:
         deadlines: list[float] = []
-        if task.get('resolved'):
-            if not task.get('confirmed_at'):
-                left = _seconds_until(task.get('confirm_due_at'), now)
+        if not task.get('resolved'):
+            if task['state'] == 'running':
+                deadlines.append((_ends_at(task) - now).total_seconds())
+                if scene == 'crash':
+                    started = datetime.fromisoformat(task['started_at'])
+                    crashes_at = started + timedelta(seconds=constants.CRASH_RESTART_SECONDS)
+                    deadlines.append((crashes_at - now).total_seconds())
+            elif task['state'] == 'stopping':
+                left = _seconds_until(task.get('stop_due_at'), now)
                 if left is not None:
                     deadlines.append(left)
-            return deadlines
-        if task['state'] == 'running':
-            started = datetime.fromisoformat(task['started_at'])
-            duration = float(task.get('execute_seconds', constants.EXECUTE_SECONDS))
-            deadlines.append((started + timedelta(seconds=duration) - now).total_seconds())
-            if scene == 'crash':
-                deadlines.append((started + timedelta(seconds=constants.CRASH_RESTART_SECONDS) - now).total_seconds())
-        elif task['state'] == 'stopping':
-            left = _seconds_until(task.get('stop_due_at'), now)
-            if left is not None:
-                deadlines.append(left)
         if not task.get('confirmed_at'):
             left = _seconds_until(task.get('confirm_due_at'), now)
             if left is not None:
@@ -520,76 +523,48 @@ class _Tasks:
         return True
 
     def _finish(self, task_id: str) -> None:
-        """Store the one end report of a task that ran, then send it."""
+        """End a task that ran its time as the scene says."""
         task = self.assignments.task(task_id)
-        spec = task['job_spec']
-        outcome = execute(spec, read_scene(self.paths))
-        result = _named(task_id, task) | {
-            'seq': task['seq'] + 1,
-            'state': outcome.state,
-            'stage': 'execute',
-            'producer': spec['provider'],
-            'observed_at': _now_text(),
-            'role': 'exec',
-            'started_at': task['started_at'],
-            'termination': 'confirmed',
-            'reason': outcome.reason,
-            'requested_model': spec['requested_model'],
-            'observed_model': outcome.observed_model,
-            'model_source': outcome.model_source,
-            'applied_config_version': spec['config_version'],
-            'output': outcome.output,
-        }
-        files = {item.artifact_id: base64.b64encode(item.data).decode('ascii') for item in outcome.files}
-        changes: dict[str, object] = {
-            'state': outcome.state,
-            'seq': result['seq'],
-            'result': result,
-            'result_accepted': False,
-        }
-        if files:
-            changes['files'] = files
-            if read_scene(self.paths) == 'file-missing':
-                ordered = self._ordered_artifacts(result, files)
-                if ordered:
-                    changes['missing_artifact'] = ordered[0]
-        self.assignments.update(task_id, **changes)
-        self._report(task_id)
+        outcome = execute(task['job_spec'], read_scene(self.paths))
+        kept: dict[str, object] = {}
+        if outcome.files and read_scene(self.paths) == 'file-missing':
+            kept['missing_artifact'] = outcome.files[0].artifact_id
+        self._end(
+            task_id,
+            outcome,
+            stage='execute',
+            producer=task['job_spec']['provider'],
+            termination='confirmed',
+            **kept,
+        )
 
     def _finish_stop(self, task_id: str) -> None:
-        """Store and send the end report of a stopped task."""
+        """End a stopped task."""
         task = self.assignments.task(task_id)
-        spec = task['job_spec']
-        confirmed = not bool(task.get('stop_unconfirmed'))
-        outcome = stopped(spec, confirmed=confirmed)
-        result = _named(task_id, task) | {
-            'seq': task['seq'] + 1,
-            'state': outcome.state,
-            'stage': 'stop',
-            'producer': 'daemon',
-            'observed_at': _now_text(),
-            'role': 'exec',
-            'started_at': task['started_at'],
-            'termination': 'confirmed' if confirmed else 'unconfirmed',
-            'reason': outcome.reason,
-            'requested_model': spec['requested_model'],
-            'observed_model': outcome.observed_model,
-            'model_source': outcome.model_source,
-            'applied_config_version': spec['config_version'],
-            'output': outcome.output,
-        }
-        files = {item.artifact_id: base64.b64encode(item.data).decode('ascii') for item in outcome.files}
-        changes: dict[str, object] = {
-            'state': outcome.state,
-            'seq': result['seq'],
-            'result': result,
-            'result_accepted': False,
-        }
-        if files:
-            changes['files'] = files
+        confirmed = not task.get('stop_unconfirmed')
+        kept: dict[str, object] = {}
         if not confirmed:
-            changes['confirm_due_at'] = _time_after(constants.STOP_UNCONFIRMED_SECONDS)
-        self.assignments.update(task_id, **changes)
+            kept['confirm_due_at'] = _time_after(constants.STOP_UNCONFIRMED_SECONDS)
+        self._end(
+            task_id,
+            stopped(task['job_spec'], confirmed=confirmed),
+            stage='stop',
+            producer='daemon',
+            termination='confirmed' if confirmed else 'unconfirmed',
+            **kept,
+        )
+
+    def _end(
+        self, task_id: str, outcome: Outcome, *, stage: str, producer: str, termination: str, **kept: object
+    ) -> None:
+        """Store the one end report of a task with the files it made, then send it."""
+        task = self.assignments.task(task_id)
+        result = _end_report(task_id, task, outcome, stage=stage, producer=producer, termination=termination)
+        if outcome.files:
+            kept['files'] = {item.artifact_id: base64.b64encode(item.data).decode('ascii') for item in outcome.files}
+        self.assignments.update(
+            task_id, state=outcome.state, seq=result['seq'], result=result, result_accepted=False, **kept
+        )
         self._report(task_id)
 
     def _send(self, op: str, body: dict[str, object], *, request_id: str | None = None) -> dict[str, object]:
@@ -645,29 +620,17 @@ class _Tasks:
         ):
             raise _PermanentError('invalid_response', 'the controller reconcile response has invalid decisions')
         recorded = {item['task_id']: item for item in decisions}
-        held_ids = [task_id for task_id in self.assignments.ids() if not self.assignments.task(task_id).get('resolved')]
-        for task_id in held_ids:
-            if task_id not in self.assignments.ids():
-                continue
-            decision = recorded.get(task_id)
-            if decision is None:
-                self.assignments.drop(task_id)
-                continue
-            self._follow_decision(task_id, decision)
-        for task_id in list(self.assignments.ids()):
-            if task_id not in self.assignments.ids():
-                continue
-            task = self.assignments.task(task_id)
-            if not task.get('resolved'):
-                continue
+        for task_id in self.assignments.ids():
             decision = recorded.get(task_id)
             if decision is not None and decision.get('termination_update_accepted') is True:
                 self.assignments.drop(task_id)
+            elif not self.assignments.task(task_id).get('resolved'):
+                if decision is None:
+                    self.assignments.drop(task_id)
+                else:
+                    self._follow_decision(task_id, decision)
 
     def _follow_decision(self, task_id: str, decision: dict[str, object]) -> None:
-        if decision.get('termination_update_accepted') is True:
-            self.assignments.drop(task_id)
-            return
         if decision.get('resolved') is True:
             self._resolve(task_id, decision)
             return
@@ -680,7 +643,7 @@ class _Tasks:
         state = task['state']
         if decision.get('cancel_requested') is not True:
             return False
-        if 'result' in task or state in ('stopping', *_TERMINAL_STATES):
+        if state == 'stopping' or _ended(task):
             return False
         if state == 'start_pending' and decision['start_decision'] == 'denied':
             self._ask_to_start(task_id)
@@ -716,20 +679,20 @@ class _Tasks:
             return
         changes: dict[str, object] = {'resolved': True, 'crash_pending': False}
         if not task.get('confirmed_at'):
-            changes['confirm_due_at'] = _time_after(constants.RESOLVED_CONFIRM_SECONDS)
+            result = task.get('result')
+            if isinstance(result, dict) and result.get('termination') == 'confirmed':
+                # The exit is already over, so the slot stays free and the next reconcile says so again.
+                changes['confirmed_at'] = result['observed_at']
+            else:
+                changes['confirm_due_at'] = _time_after(constants.RESOLVED_CONFIRM_SECONDS)
         if decision.get('accepted_result_seq') is not None:
             changes['result_accepted'] = True
         self.assignments.update(task_id, **changes)
 
     def _cancel_task(self, task_id: str) -> None:
-        if task_id not in self.assignments.ids():
-            return
+        """Cancel a held task that has neither ended nor begun to stop."""
         task = self.assignments.task(task_id)
-        if task.get('resolved') or 'result' in task:
-            return
         state = task['state']
-        if state == 'stopping':
-            return
         if state in ('waiting', 'start_pending'):
             self._end_unstarted(task_id, state='canceled', reason='cancel')
             return
@@ -778,7 +741,7 @@ class _Tasks:
             else:
                 self._reply_cancel(frame, error='stale_dispatch')
             return
-        terminal = bool(task.get('resolved')) or 'result' in task or task['state'] in _TERMINAL_STATES
+        terminal = bool(task.get('resolved')) or _ended(task)
         reply: dict[str, object] = {'received': True}
         if terminal:
             reply['status'] = 'already_terminal'
@@ -856,26 +819,9 @@ class _Tasks:
             raise _PermanentError('invalid_response', 'the controller start response has no decision')
 
     def _end_unstarted(self, task_id: str, *, state: str, reason: str) -> None:
-        """Store the one end report of a task that started nothing, then send it."""
-        task = self.assignments.task(task_id)
-        result = _named(task_id, task) | {
-            'seq': task['seq'] + 1,
-            'state': state,
-            'stage': 'prepare',
-            'producer': 'daemon',
-            'observed_at': _now_text(),
-            'role': 'exec',
-            'started_at': None,
-            'termination': 'not_started',
-            'reason': reason,
-            'requested_model': task['job_spec']['requested_model'],
-            'observed_model': None,
-            'model_source': 'unconfirmed',
-            'applied_config_version': None,
-            'output': {},
-        }
-        self.assignments.update(task_id, state=state, seq=result['seq'], result=result, result_accepted=False)
-        self._report(task_id)
+        """End a task that started nothing."""
+        outcome = Outcome(state, reason, None, {})
+        self._end(task_id, outcome, stage='prepare', producer='daemon', termination='not_started')
 
     def _report(self, task_id: str) -> None:
         """Send the stored end report until the controller has answered it."""

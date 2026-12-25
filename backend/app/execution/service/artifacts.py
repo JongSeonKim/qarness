@@ -119,24 +119,6 @@ async def _offer(
     return await artifacts_crud.offer(db, owner_id, epoch, key.job_id, key.attempt_id, key.assignment_no)
 
 
-def _ran(found: Any) -> results.Ran:
-    launch_id = found.launch_id
-    assert launch_id is not None
-    return results.Ran(
-        job_id=found.job_id,
-        assignment_no=found.no,
-        run_id=found.run_id,
-        requester_id=found.requester_id,
-        launch_id=launch_id,
-        cli_version=found.cli_version,
-        profile_id=found.profile_id,
-        requested_model=found.requested_model,
-        stop_requested=found.stop_run_id is not None,
-        stop_actor_id=found.stop_actor_id,
-        stop_reason=found.stop_reason,
-    )
-
-
 async def _settle_changes(
     db: AsyncSession,
     found: Any,
@@ -151,7 +133,9 @@ async def _settle_changes(
         version = await dispatch_crud.bump_run(db, found.run_id)
         return Changes(runs=[RunChange(found.project_id, found.run_id, version)]), None
     assigned_provider = str(found.spec['provider'])
-    taken = await results.conclude_files(db, _ran(found), result, assigned_provider=assigned_provider, now=now)
+    taken = await results.conclude_files(
+        db, results.ran_of(found), result, assigned_provider=assigned_provider, now=now
+    )
     await dispatch_crud.close_assignment(db, found.job_id, found.no, now, closed_by='result')
     changed = await launches.bump_rounds(db, owner_id, [(found.round_id, found.project_id)], now)
     return Changes(changed, [RunChange(found.project_id, found.run_id, taken.run_version)]), taken.judged
@@ -408,7 +392,7 @@ async def _finish_plan(
         return Outcome(error='conflict')
     return FinishPlan(
         key=key,
-        ran=_ran(found),
+        ran=results.ran_of(found),
         result=result,
         round_id=found.round_id,
         project_id=found.project_id,

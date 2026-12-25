@@ -148,6 +148,12 @@ export function attemptState(attempt: Attempt): AttemptState {
   }
 }
 
+/** 취소했거나 시작하지 못한 시도다. 단계 기록과 증거가 없다. */
+export function neverStarted(attempt: Attempt) {
+  const state = attemptState(attempt)
+  return state === 'not_started' || state === 'cancelled'
+}
+
 export interface EndNotice {
   title: string
   /** 사람이 취소·중단한 시도의 행위자다. */
@@ -158,8 +164,10 @@ export interface EndNotice {
   what?: string | null
   next?: string | null
   link: EnvironmentLink | null
-  tone?: 'danger' | 'neutral'
+  tone: 'danger' | 'neutral'
 }
+
+export const checkBeforeRerun = '이번 실행으로 바뀐 내용이 테스트 대상에 남아 있는지 확인한 뒤 다시 실행하세요.'
 
 /** 판정 없이 끝난 시도의 안내다. 다시 실행하면 누른 사람의 PC에서 돌므로 남에게는 실행자의 할 일을 적지 않는다. */
 export function endNotice(detail: RunDetail, mine: boolean): EndNotice {
@@ -180,7 +188,7 @@ export function endNotice(detail: RunDetail, mine: boolean): EndNotice {
       actor: detail.abortActor,
       at: detail.endedAt,
       reason: detail.abortReason?.trim() ? detail.abortReason : null,
-      next: 'TC의 일부가 실행됐을 수 있습니다. 이번 실행으로 바뀐 내용이 테스트 대상에 남아 있는지 확인한 뒤 다시 실행하세요.',
+      next: `TC의 일부가 실행됐을 수 있습니다. ${checkBeforeRerun}`,
       link: null,
       tone: 'danger',
     }
@@ -197,19 +205,18 @@ export function endNotice(detail: RunDetail, mine: boolean): EndNotice {
     what: cause?.what(profile) ?? null,
     link: mine ? (cause?.link?.(profile) ?? null) : null,
   }
-  const caveat = '이번 실행으로 바뀐 내용이 테스트 대상에 남아 있는지 확인한 뒤 다시 실행하세요.'
   let next: string
   if (code === 'device_replaced') {
     next = mine
-      ? `이전 PC에서 아직 실행 중일 수 있으니 이전 PC를 끄고, ${caveat}`
-      : `이전 PC에서 아직 실행 중일 수 있습니다. 실행자에게 실행이 끝났는지 물어보고, ${caveat}`
+      ? `이전 PC에서 아직 실행 중일 수 있으니 이전 PC를 끄고, ${checkBeforeRerun}`
+      : `이전 PC에서 아직 실행 중일 수 있습니다. 실행자에게 실행이 끝났는지 물어보고, ${checkBeforeRerun}`
   } else if (code === 'not_permitted') {
     next = mine ? '실행 권한이 있는지, 회차가 확정됐는지 확인하세요.' : 'TC는 시작되지 않았습니다.'
   } else if (cause?.neverStarted) {
     next = `TC는 시작되지 않았습니다. ${first && `${first} `}다시 실행하세요.`
   } else {
     const seen = cause?.noVerdict ? 'TC가 어디까지 실행됐는지 알 수 없습니다.' : 'TC의 일부가 실행됐을 수 있습니다.'
-    next = `${seen} ${first && `${first}, `}${caveat}`
+    next = `${seen} ${first && `${first}, `}${checkBeforeRerun}`
   }
   return { ...notice, next, tone: 'danger' }
 }
@@ -382,22 +389,22 @@ export function exitNotice(detail: RunDetail, mine: boolean): ExitNotice | null 
   if (!cut && !detail.exitUnconfirmed) return null
   const pc = detail.deviceName ?? 'PC'
   if (!cut) {
-    const ask = mine ? 'PC를 다시 시작하고 연결하세요.' : '실행자에게 PC를 다시 시작하고 연결해 달라고 하세요.'
+    const todo = mine ? 'PC를 다시 시작하고 연결하세요.' : '실행자에게 PC를 다시 시작하고 연결해 달라고 하세요.'
     return {
       title: '실행이 끝났는지 확인하지 못했습니다',
       since: null,
       pc,
       ask: '다시 시작해도 그대로면 아래 버튼을 누르세요.',
-      text: `${pc}에 실행 프로그램이 남아 있을 수 있습니다. ${ask} 종료가 확인되면 이 시도는 「중단」이 됩니다. PC를 다시 시작하면 그 PC의 다른 실행도 멈춥니다.`,
+      text: `${pc}에 실행 프로그램이 남아 있을 수 있습니다. ${todo} 종료가 확인되면 이 시도는 「중단」이 됩니다. PC를 다시 시작하면 그 PC의 다른 실행도 멈춥니다.`,
     }
   }
-  const ask = mine ? 'PC를 켜고 연결하세요.' : '실행자에게 PC를 켜고 연결해 달라고 하세요.'
+  const todo = mine ? 'PC를 켜고 연결하세요.' : '실행자에게 PC를 켜고 연결해 달라고 하세요.'
   // 파일 수가 남아 있으면 PC에서는 실행이 끝났다.
   const files = detail.pendingEvidence ?? 0
   const text =
     files > 0
-      ? `실행은 끝났지만 증거 파일 ${files}개를 아직 받지 못했습니다. ${ask} 다시 연결되면 남은 파일을 자동으로 받습니다.`
-      : `실행은 PC에서 계속되고 있을 수 있습니다. ${ask} ${stop ? '연결되면 중단 요청을 전달합니다.' : '다시 연결된 뒤 실행이 끝나면 결과를 확인할 수 있습니다.'}`
+      ? `실행은 끝났지만 증거 파일 ${files}개를 아직 받지 못했습니다. ${todo} 다시 연결되면 남은 파일을 자동으로 받습니다.`
+      : `실행은 PC에서 계속되고 있을 수 있습니다. ${todo} ${stop ? '연결되면 중단 요청을 전달합니다.' : '다시 연결된 뒤 실행이 끝나면 결과를 확인할 수 있습니다.'}`
   return {
     title: 'PC와 연결이 끊겼습니다',
     since: detail.lastSeenAt,

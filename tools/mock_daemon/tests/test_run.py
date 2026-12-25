@@ -1872,6 +1872,45 @@ class RunTest(unittest.TestCase):
         self.assertTrue(all('termination_updates' not in p['body'] for p in requests))
         self.assertEqual(tasks.running(), ['claude_code'])
 
+    def test_a_resolved_task_whose_exit_was_reported_takes_no_slot_again(self) -> None:
+        """Keep the slot free when a task with files left is resolved after it reported a confirmed exit."""
+        requests: list[dict[str, Any]] = []
+
+        def request(payload: dict[str, Any]) -> dict[str, Any]:
+            requests.append(payload)
+            if payload['op'] == 'artifacts.chunk':
+                raise run_module._TransientError('connection lost')
+            answer = control_response(payload)
+            if payload['op'] == 'tasks.reconcile':
+                answer['body'] = {
+                    'decisions': [
+                        {
+                            'task_id': held['task_id'],
+                            'start_decision': 'granted',
+                            'accepted_result_seq': held['seq'],
+                            'resolved': True,
+                        }
+                        for held in payload['body']['held']
+                    ],
+                    'missing': [],
+                }
+            return answer
+
+        assignments, tasks = self._direct_tasks(request)
+        assignments.keep(_two_steps('T1'))
+        assignments.update('T1', state='running', seq=3, started_at=run_module._now_text())
+        with self.assertRaises(run_module._TransientError):
+            tasks._finish('T1')
+        self.assertTrue(assignments.task('T1')['files'])
+
+        tasks.reconcile_and_claim()
+        self.assertEqual(tasks.running(), [])
+
+        requests.clear()
+        tasks.reconcile_and_claim()
+        update = requests[0]['body']['termination_updates'][0]
+        self.assertEqual((update['task_id'], update['result_seq'], update['termination']), ('T1', 4, 'confirmed'))
+
     def test_https_reconciles_at_the_https_poll_interval(self) -> None:
         """Reconcile every https_poll_seconds over HTTPS while keeping the WebSocket interval separate."""
         with (

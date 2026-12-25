@@ -13,27 +13,29 @@ import {
   stepOutcomeLabels,
 } from './attempt-rules'
 
-const progress: Partial<Record<AttemptState, { icon: typeof Clock; tone: string; filled?: boolean }>> = {
+interface Mark {
+  icon: typeof Clock
+  tone: string
+  filled?: boolean
+}
+
+const stopping: Mark = { icon: Square, tone: 'text-link', filled: true }
+
+const progress: Partial<Record<AttemptState, Mark>> = {
   waiting: { icon: Clock, tone: 'text-muted-foreground' },
   starting: { icon: Clock, tone: 'text-link' },
   running: { icon: Play, tone: 'text-link' },
-  stop_requested: { icon: Square, tone: 'text-link', filled: true },
-  stop_delivery_pending: { icon: Square, tone: 'text-link', filled: true },
-  stop_terminating: { icon: Square, tone: 'text-link', filled: true },
-  stop_evidence_pending: { icon: Square, tone: 'text-link', filled: true },
+  stop_requested: stopping,
+  stop_delivery_pending: stopping,
+  stop_terminating: stopping,
+  stop_evidence_pending: stopping,
   recorded: { icon: CircleCheck, tone: 'text-muted-foreground' },
-}
-
-const badgeVariants: Partial<Record<AttemptState, 'danger' | 'neutral'>> = {
-  not_started: 'danger',
-  aborted: 'danger',
-  cancelled: 'neutral',
 }
 
 export function StatusMark({ attempt }: { attempt: Attempt }) {
   const state = attemptState(attempt)
   const mark = progress[state]
-  if (!mark) return <Badge variant={badgeVariants[state] ?? 'danger'}>{stateLabels[state]}</Badge>
+  if (!mark) return <Badge variant={state === 'cancelled' ? 'neutral' : 'danger'}>{stateLabels[state]}</Badge>
   const Icon = mark.icon
   return (
     <span className={`inline-flex items-center gap-1 text-xs leading-4 font-medium whitespace-nowrap ${mark.tone}`}>

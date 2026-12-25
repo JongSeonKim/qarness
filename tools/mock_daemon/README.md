@@ -41,11 +41,11 @@ qarness-mock-daemon --version
 - 대조(`tasks.reconcile`)는 WebSocket에서 30초마다, HTTPS에서 5초마다 보내고, 배정 요청(`tasks.claim`)은
   연결 직후와 대조 뒤, 작업이 끝날 때마다 다시 보냅니다. 가진 작업이 2개보다 적으면 `limit=1`, 아니면
   `limit=0`입니다.
-- 대조에는 종료 확인(`termination_updates`)을 함께 실을 수 있지만 배정 요청에는 `limit`·`held_task_ids`·`held`만
-  싣습니다.
   받은 배정은 상태 파일에 저장하고, 자리가 있으면 곧바로 시작 허가(`tasks.start`)를 요청합니다. 자리는
   PC에 2개, 제공자마다 1개이며, 자리가 없는 작업은 `pc_full`·`provider_full` 대기를
   `tasks.progress`로 알리고 자리가 나면 시작합니다.
+- 대조에는 종료 확인(`termination_updates`)을 함께 실을 수 있지만 배정 요청에는 `limit`·`held_task_ids`·`held`만
+  싣습니다.
 - 시작 허가에 응답을 받지 못한 요청은 대조에서 서버가 본 적 없으면 같은 요청 ID로 다시 보내고,
   허가했으면 기동하지 않고 `grant_lost`로 끝냅니다. 거절당하면 그 사유로 끝냅니다(`tasks.result`,
   `termination=not_started`).
@@ -58,7 +58,8 @@ qarness-mock-daemon --version
   보고한 뒤 2초 뒤에 결과를 보냅니다. 이미 끝난 작업은 `already_terminal`로 답하며 같은 취소를
   두 번 처리하지 않습니다.
 - `resolved=true`를 받은 작업은 보유 목록에서 빠지지만 자리는 유지되고, 60초 뒤
-  `termination_updates`를 보낸 뒤 자리를 비웁니다. 보유 작업과 보내지 못한 결과, 종료 확인은
+  `termination_updates`를 보낸 뒤 자리를 비웁니다. 끝 보고에서 이미 종료를 확인한 작업은 자리를
+  다시 차지하지 않고, 다음 대조에 종료 확인을 싣습니다. 보유 작업과 보내지 못한 결과, 종료 확인은
   다시 시작해도 남아 있습니다.
 - 실행 중에 연결을 해제하면 점유와 Run이 그대로 남고, PC를 교체(`--replace`)하면 서버가 그 Run을
   끝내고 점유를 풉니다. 저장한 작업은 새 등록에서 쓰지 않습니다.
