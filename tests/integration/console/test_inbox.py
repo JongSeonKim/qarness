@@ -1,27 +1,35 @@
 """The inbox: what ended runs deliver to it, what takes it back, and what its owner reads and marks."""
 
+import asyncio
+
 from contextlib import contextmanager
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import timedelta
+from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID, uuid4
 
 import pytest
 
-from sqlalchemy import event, insert, select
+from sqlalchemy import event, insert, select, text
 
+from backend.app.catalog.service import tools as catalog_tools
 from backend.app.console.crud import changes as changes_crud
-from backend.app.console.domain import inbox as inbox_rules
+from backend.app.console.crud import inbox as inbox_crud
 from backend.app.console.model.inbox import InboxItem, InboxState
 from backend.app.console.service import environment as console_environment
 from backend.app.console.service import inbox as console_inbox
+from backend.app.execution.crud import actions as actions_crud
 from backend.app.execution.model import rounds as round_model
 from backend.app.execution.model import runs as run_model
 from backend.app.execution.model.rounds import Round, RoundAssignee
 from backend.app.execution.service import runs as execution_runs
 from backend.app.execution.service.dispatch import Ending, RunChange
 from backend.app.user.model import AccountProject
-from tests.support.console_accounts import assert_contract_error, issue_session_headers
+from backend.app.user.service import accounts
+from backend.app.user.service import daemon as user_daemon
+from backend.database.db import request_transaction
+from tests.support.console_accounts import API, assert_contract_error, issue_session_headers
 from tests.support.console_actions import cancel_run, clean_up_run, stop_run
 from tests.support.console_execution import (
     World,
@@ -679,24 +687,203 @@ async def test_the_stalled_wait_table(
     monkeypatch.setattr(execution_runs, 'waiting_by_project', stored_queue)
     now = person.clock[0]
 
-    due = inbox_rules.stalled_wait_due(
-        cast('Connection', connection),
-        heard_at=None if heard is None else now - timedelta(seconds=heard),
-        approved_at=now - timedelta(seconds=approved),
-        now=now,
-    )
     async with isolated_db.begin() as db:
         if connection == 'connected':
             await console_inbox.withdraw_stalled(db, person.owner_id, now)
         else:
             left = [RunChange(projects[key], uuid4(), 2, left_waiting=True) for key in opened]
             await console_inbox.note_runs(db, person.owner_id, left, now)
+        await console_inbox.deliver_stalled(
+            db,
+            person.owner_id,
+            cast('Connection', connection),
+            heard_at=None if heard is None else now - timedelta(seconds=heard),
+            approved_at=now - timedelta(seconds=approved),
+            now=now,
+        )
 
-    # An open item of a project is not made twice.
-    assert sorted(key for key, count in waiting.items() if due and count and key not in opened) == made
     async with isolated_db() as db:
-        found = [key for key, item in items.items() if (await db.get_one(InboxItem, item)).withdrawn_at]
-    assert found == withdrawn
+        rows = {row.id: row for row in await db.scalars(select(InboxItem))}
+    names = {project_id: key for key, project_id in projects.items()}
+    assert sorted(names[row.project_id] for key, row in rows.items() if key not in items.values()) == made
+    assert [key for key, item in items.items() if rows[item].withdrawn_at] == withdrawn
+
+
+@dataclass(frozen=True)
+class _Commit:
+    """One side of a race: what sends it, and the call it is stopped at while it holds what it locked before."""
+
+    send: Send
+    hold: tuple[object, str]
+
+
+type Check = Callable[[Any, Any], Coroutine[Any, Any, None]]
+
+
+async def _overlapping(
+    isolated_db: Factory, monkeypatch: pytest.MonkeyPatch, first: _Commit, second: _Commit
+) -> tuple[Any, Any]:
+    """Stop the first commit part way, run the second until it ends or waits for the first, then let both finish."""
+    owner, name = first.hold
+    held, release = asyncio.Event(), asyncio.Event()
+    call = getattr(owner, name)
+
+    async def hold_once(*args: object, **kwargs: object) -> object:
+        if not held.is_set():
+            held.set()
+            await release.wait()
+        return await call(*args, **kwargs)
+
+    monkeypatch.setattr(owner, name, hold_once)
+    blocked = text(
+        'SELECT count(*) FROM pg_stat_activity '
+        'WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0'
+    )
+    async with asyncio.timeout(20), asyncio.TaskGroup() as group:
+        leading = group.create_task(first.send())
+        await held.wait()
+        following = group.create_task(second.send())
+        async with isolated_db() as watch:
+            while not following.done() and not await watch.scalar(blocked):
+                await asyncio.sleep(0.01)
+                await watch.rollback()
+        release.set()
+    return leading.result(), following.result()
+
+
+def _sweeping(person: Person) -> _Commit:
+    """The five second check, stopped with the daemon owner and the runs locked and nothing delivered yet."""
+    send = partial(console_environment.sweep_views, person.sessions, review_dispatch_enabled=False)
+    return _Commit(send, (console_inbox, 'deliver_stalled'))
+
+
+async def _check_and_request(person: Person, project: UUID, isolated_db: Factory) -> tuple[_Commit, _Commit, Check]:
+    world = await queued_world(person, project)
+    person.clock[0] += timedelta(seconds=600)
+    request = _Commit(partial(world.send, [world.item(0, expected=1)], key=str(uuid4())), (user_daemon, 'lock_view'))
+
+    async def check(_swept: object, answer: Any) -> None:
+        # A PC that is gone takes no new run, after the request locked all it would have changed.
+        assert answer.json()['items'][0]['state'] == 'rejected', answer.text
+        assert [kind for _, kind, *_ in await stored_items(isolated_db)] == ['wait_stalled']
+
+    return _sweeping(person), request, check
+
+
+async def _completion_and_rerun(
+    person: Person, project: UUID, isolated_db: Factory, *, by_another: bool
+) -> tuple[_Commit, _Commit, Check]:
+    world, _, item_id = await _failed(person, project, isolated_db)
+    headers, seen = person.headers, None
+    if by_another:
+        other, seen = await other_member(person, project, isolated_db)
+        headers = other.headers
+    completion = _Commit(
+        partial(change_item, person, project, item_id, {'completed': True}), (inbox_crud, 'write_state')
+    )
+    send = (
+        partial(request_new_attempt, world, headers, seen)
+        if seen
+        else partial(world.send, [world.item(0, expected=1)], key=str(uuid4()))
+    )
+
+    async def check(completed: Any, _requested: object) -> None:
+        assert completed.status_code == 200, completed.text
+        [item] = (await read_inbox(person, project, tab='done'))['items']
+        assert (item['itemId'], item['resolved']) == (item_id, True)
+
+    return completion, _Commit(send, (changes_crud, 'record_run_added')), check
+
+
+async def _delivery_to_another_and_their_write(
+    person: Person, project: UUID, isolated_db: Factory
+) -> tuple[_Commit, _Commit, Check]:
+    """Replay the order of a result delivered to another person, which no route of this server does yet."""
+    _, run_id = await _running(person, project, isolated_db)
+    other, _ = await other_member(person, project, isolated_db)
+    mine, theirs, now = person.owner_id, other.owner_id, person.clock[0]
+
+    async def deliver() -> None:
+        async with request_transaction(person.sessions) as db:
+            await accounts.lock_accounts(db, [mine])
+            await user_daemon.lock_view(db, mine)
+            await actions_crud.lock_run(db, run_id)
+            await inbox_crud.add_failures(db, [(project, theirs, run_id)], now)
+            await changes_crud.record_changes(db, [], {theirs}, now)
+
+    async def write() -> None:
+        async with request_transaction(person.sessions) as db:
+            await accounts.lock_accounts(db, [theirs])
+            await actions_crud.lock_run(db, run_id)
+            await changes_crud.record_changes(db, [], {theirs}, now)
+
+    async def check(_delivered: object, _written: object) -> None:
+        assert await stored_items(isolated_db) == [(theirs, 'execution_failed', run_id, False, False)]
+
+    return _Commit(deliver, (inbox_crud, 'add_failures')), _Commit(write, (actions_crud, 'lock_run')), check
+
+
+async def _check_and_catalog_save(
+    person: Person, project: UUID, isolated_db: Factory
+) -> tuple[_Commit, _Commit, Check]:
+    await queued_world(person, project)
+    person.clock[0] += timedelta(seconds=600)
+    tool = {'name': 'Inspect', 'purpose': 'Inspect layout', 'requiresBrowserSession': True, 'bodyMarkdown': 'Open it.'}
+    send = partial(person.client.post, f'{API}/projects/{project}/tools', json=tool, headers=person.headers)
+
+    async def check(_swept: object, saved: Any) -> None:
+        assert saved.status_code == 201, saved.text
+        assert [kind for _, kind, *_ in await stored_items(isolated_db)] == ['wait_stalled']
+
+    return _sweeping(person), _Commit(send, (catalog_tools, 'create_tool')), check
+
+
+_RACES = {
+    '멈춘 대기 점검과 접수': _check_and_request,
+    '완료와 새 시도 접수': partial(_completion_and_rerun, by_another=False),
+    '완료와 다른 사람의 재실행': partial(_completion_and_rerun, by_another=True),
+    '담당자에게 보내는 결과와 담당자의 쓰기': _delivery_to_another_and_their_write,
+    '멈춘 대기 점검과 카탈로그 저장': _check_and_catalog_save,
+}
+
+
+@pytest.mark.parametrize('swapped', [False, True], ids=['as-listed', 'swapped'])
+@pytest.mark.parametrize('race', [row[0] for row in HOME_INBOX['inbox_lock_races']])
+async def test_the_lock_race_table(
+    person: Person,
+    project: UUID,
+    isolated_db: Factory,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    race: str,
+    swapped: bool,
+) -> None:
+    """Commit both sides at once, whichever starts, without either being given up to a deadlock."""
+    one, two, check = await _RACES[race](person, project, isolated_db)
+
+    if swapped:
+        second, first = await _overlapping(isolated_db, monkeypatch, two, one)
+    else:
+        first, second = await _overlapping(isolated_db, monkeypatch, one, two)
+
+    await check(first, second)
+
+
+@pytest.mark.parametrize('check_first', [True, False], ids=['check-first', 'reconnection-first'])
+async def test_the_ten_minute_check_and_a_reconnection_at_once_leave_no_open_wait(
+    person: Person, project: UUID, isolated_db: Factory, monkeypatch: pytest.MonkeyPatch, *, check_first: bool
+) -> None:
+    """Deliver and then take back, or find the PC already busy reconnecting and deliver nothing."""
+    await queued_world(person, project)
+    person.clock[0] += timedelta(seconds=600)
+    check = _sweeping(person)
+    reconnection = _Commit(person.report, (user_daemon, 'save_view'))
+
+    order = (check, reconnection) if check_first else (reconnection, check)
+    await _overlapping(isolated_db, monkeypatch, *order)
+
+    withdrawn = [withdrawn for *_, withdrawn in await stored_items(isolated_db)]
+    assert withdrawn == ([True] if check_first else [])
 
 
 @contextmanager

@@ -25,6 +25,7 @@ from backend.database.db import SessionFactory, request_transaction
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from backend.app.console.domain.environment import Connection
     from backend.app.execution.service.dispatch import RunChange
     from backend.database import AsyncSession
 
@@ -56,6 +57,27 @@ async def note_runs(db: AsyncSession, owner_id: UUID, changes: Sequence[RunChang
         if await inbox_crud.recount_stalled(db, owner_id, left=left, waiting=waiting.keys(), now=now):
             told.add(owner_id)
     return told
+
+
+async def deliver_stalled(
+    db: AsyncSession,
+    owner_id: UUID,
+    connection: Connection,
+    *,
+    heard_at: datetime | None,
+    approved_at: datetime,
+    now: datetime,
+) -> set[UUID]:
+    """Tell the owner of waiting work in each project once the PC has been lost for long enough.
+
+    The caller holds the owner's daemon owner lock and may not hold the account's: new items only check its key.
+    """
+    if not rules.stalled_wait_due(connection, heard_at=heard_at, approved_at=approved_at, now=now):
+        return set()
+    waiting = await runs.waiting_by_project(db, owner_id)
+    if waiting and await inbox_crud.add_stalled(db, owner_id, sorted(waiting), now):
+        return {owner_id}
+    return set()
 
 
 async def withdraw_stalled(db: AsyncSession, owner_id: UUID, now: datetime) -> set[UUID]:

@@ -5,7 +5,7 @@ from itertools import starmap
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from sqlalchemy import DateTime, Uuid, and_, case, column, func, literal, or_, select, update
+from sqlalchemy import DateTime, Uuid, and_, case, column, func, literal, or_, select, text, update
 from sqlalchemy.dialects.postgresql import ARRAY, insert
 
 from backend.app.console.domain.inbox import SHOWN_KINDS
@@ -186,6 +186,32 @@ async def resolve_failure(db: AsyncSession, project_id: UUID, recipient_id: UUID
             _OPEN,
         )
         .values(resolved_at=now)
+        .returning(InboxItem.id)
+    )
+    return found.first() is not None
+
+
+async def add_stalled(db: AsyncSession, recipient_id: UUID, project_ids: Sequence[UUID], now: datetime) -> bool:
+    """Deliver a stalled wait to each project that has none open, with one statement, and say whether one was."""
+    rows = [
+        {
+            'id': uuid4(),
+            'project_id': project_id,
+            'recipient_id': recipient_id,
+            'kind': 'wait_stalled',
+            'subject_id': project_id,
+            'grade': 'action_required',
+            'updated_at': now,
+        }
+        for project_id in project_ids
+    ]
+    found = await db.execute(
+        insert(InboxItem)
+        .values(rows)
+        .on_conflict_do_nothing(
+            index_elements=['recipient_id', 'project_id', 'kind', 'subject_id'],
+            index_where=text('resolved_at IS NULL AND withdrawn_at IS NULL'),
+        )
         .returning(InboxItem.id)
     )
     return found.first() is not None

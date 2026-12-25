@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 from backend.app.console.crud import changes as changes_crud
 from backend.app.console.domain import environment as judgement
+from backend.app.console.domain import inbox as inbox_rules
 from backend.app.console.domain import workload as workload_rules
 from backend.app.console.schema import environment as schema
 from backend.app.console.service import inbox as inbox_service
@@ -344,6 +345,15 @@ async def publish_view(
         told |= await inbox_service.note_runs(db, owner_id, changes.runs, now)
     if shift == 'connection' and current.connection == 'connected':
         told |= await inbox_service.withdraw_stalled(db, owner_id, now)
+    if (device := facts.device) is not None:
+        told |= await inbox_service.deliver_stalled(
+            db,
+            owner_id,
+            device.connection,
+            heard_at=device.last_seen_at,
+            approved_at=facts.history[0].approved_at,
+            now=now,
+        )
     await changes_crud.record_view_changes(
         db,
         owner_id,
@@ -376,6 +386,10 @@ def _link(facts: user_daemon.EnvironmentFacts) -> judgement.Link:
 def _view_due(facts: user_daemon.EnvironmentFacts, *, now: datetime) -> datetime | None:
     bases: list[tuple[judgement.ViewBasis, datetime | None]] = []
     device = facts.device
+    if device is not None:
+        # Waiting work is told of even after the registration ended.
+        lost_at = inbox_rules.connection_lost_at(heard_at=device.last_seen_at, approved_at=facts.history[0].approved_at)
+        bases.append(('connection_lost_at', lost_at))
     # Nothing the PC of an ended registration reported is shown any more.
     if device is not None and device.connection != 'disconnected':
         bases += [

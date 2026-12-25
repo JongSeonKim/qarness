@@ -40,14 +40,17 @@ def makes_failed_item(cause: str, *, stop_requested: bool, round_finalized: bool
     return cause in _FAILURES and not (stop_requested or round_finalized)
 
 
+def connection_lost_at(*, heard_at: datetime | None, approved_at: datetime) -> datetime:
+    """Since when a PC that is not connected counts as lost: its approval while it has never been heard."""
+    return heard_at or approved_at
+
+
 def stalled_wait_due(
     connection: Connection, *, heard_at: datetime | None, approved_at: datetime, now: datetime
 ) -> bool:
-    """Whether work waiting for the PC has waited long enough to tell its owner.
-
-    The PC is lost since it was last heard, or since its approval while it has never been heard.
-    """
-    return connection != 'connected' and (now - (heard_at or approved_at)).total_seconds() >= WAIT_STALLED_SECONDS
+    """Whether work waiting for the PC has waited long enough to tell its owner."""
+    lost_at = connection_lost_at(heard_at=heard_at, approved_at=approved_at)
+    return connection != 'connected' and (now - lost_at).total_seconds() >= WAIT_STALLED_SECONDS
 
 
 def judge_change(kind: Kind, *, field: Field, wanted: bool, resolved: bool, held: bool) -> ChangeAnswer:

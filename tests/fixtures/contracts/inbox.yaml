@@ -1,4 +1,4 @@
-# qarness-bmad 3ccbfd7 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution
+# qarness-bmad 5c98e41 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution
 # contract.yaml의 홈·받은 일 자료형과 contract-tests.yaml의 표다.
 $defs:
   AbortCause: {description: PC가 보고한 종료에서 정한 사유다. 사람의 중단·취소·정리와 기기 교체를 더한 전체는 RunAbortCause다., enum: [start_rejected, not_permitted, grant_lost, config_mismatch, spawn_failed, login_required, model_mismatch, timeout, output_invalid, outcome_unknown, worker_error]}
@@ -113,6 +113,14 @@ wait_stalled_items:
   - [reconnect_required, null, 600, {p: 1}, [], [p], []]  # 새로 승인한 PC가 한 번도 접속하지 않았다.
   - [update_required, 5, 9000, {p: 1}, [], [], []]
   - [connected, 0, 9000, {p: 50, q: 1}, [p, q], [], [p, q]]
+# 겹치는 두 커밋. [이름, 가가 잡는 순서, 나가 잡는 순서, 계정이 FOR UPDATE였을 때의 교착]. 지금 규칙으로는 모두 교착이 없다.
+# 콜론 뒤는 행의 주인이고 fk는 외래 키 확인이다. PostgreSQL 17에서 같은 결과를 확인했다.
+inbox_lock_races:
+  - [멈춘 대기 점검과 접수, ['daemon_owner:a', 'run:a', 'fk account:a', 'fk project:p', 'stream_head:a'], ['account:a', 'daemon_owner:a', 'run:a', 'inbox_item:a', 'stream_head:a'], true]
+  - [완료와 새 시도 접수, ['account:a', 'inbox_item:a', 'fk account:a', 'stream_head:a'], ['account:a', 'daemon_owner:a', 'run:a', 'inbox_item:a', 'stream_head:a'], false]
+  - [완료와 다른 사람의 재실행, ['account:a', 'inbox_item:a', 'fk account:a', 'stream_head:a'], ['account:b', 'daemon_owner:b', 'run:a', 'inbox_item:a', 'stream_head:a'], false]
+  - [담당자에게 보내는 결과와 담당자의 쓰기, ['account:a', 'daemon_owner:a', 'run:a', 'fk account:b', 'stream_head:b'], ['account:b', 'run:a', 'stream_head:b'], true]  # E03·E04
+  - [멈춘 대기 점검과 카탈로그 저장, ['daemon_owner:a', 'run:a', 'fk account:a', 'fk project:p', 'stream_head:a'], ['account:a', 'project:p', 'stream_head:a'], false]
 # [철회, 해결, 완료함, 미룸, 보이는 탭]
 inbox_tabs:
   - [false, false, false, false, inbox]
