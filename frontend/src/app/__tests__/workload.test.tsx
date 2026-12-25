@@ -11,9 +11,10 @@ import { owner as user } from '@/test/account'
 import { refusal } from '@/test/contract-error'
 import contract from '@/test/contracts/workload.json'
 import { connectedEnvironment, noWorkload } from '@/test/environment'
-import { environmentChanged, returnToTab, signal, streams } from '@/test/event-source'
+import { environmentChanged, returnToTab, signal, streamPosition, streams } from '@/test/event-source'
 import { holdResponse } from '@/test/hold-response'
 import { renderRoute as show } from '@/test/render-route'
+import { runAttempt, runDetail, runRound } from '@/test/runs'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const project: ProjectView = { id: '11111111-1111-4111-8111-111111111111', key: 'QA', name: '웹 검사', tcCount: 1 }
@@ -121,6 +122,15 @@ const changed = (impact: 'summary' | 'detail') => {
   signal({ type: 'workload.changed', entityId: user.id, impact, version: server.version }, server.version)
 }
 const wait = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+/** 답은 요청을 받은 때의 값이고, `held`를 풀 때까지 보내지 않는다. */
+const holdWorkload = (held: ReturnType<typeof holdResponse>, hold: (search: URLSearchParams) => boolean) =>
+  msw.use(
+    http.get(endpoint('/me/workload'), async ({ request }) => {
+      const response = workload(request)
+      if (hold(new URL(request.url).searchParams)) await held.pending
+      return response
+    }),
+  )
 const row = (name: string | RegExp) => screen.getByRole('link', { name })
 
 async function open(path = '/account?project=QA') {
@@ -195,11 +205,83 @@ describe('읽는 조회', () => {
       await wait(2_000)
 
       expect(server.reads.length).toBeLessThanOrEqual(limit as number)
+      // 돌아온 탭은 한 번은 읽어야 한다.
+      if (state === 'resume') expect(server.reads).toHaveLength(1)
       if (state === 'visible' && limit) expect(server.reads.length).toBeGreaterThan(0)
       expect(streams.all.filter((source) => !source.closed)).toHaveLength(connections + (extra as number))
       visibility.mockRestore()
     },
   )
+
+  test('요약을 읽는 중에 칩을 열어도 요청은 하나만 돈다', async () => {
+    const running = new Set<object>()
+    let most = 0
+    const send = globalThis.fetch
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (!String(input instanceof Request ? input.url : input).includes('/me/workload')) return send(input, init)
+      const request = {}
+      running.add(request)
+      most = Math.max(most, running.size)
+      // 취소한 요청은 답을 기다리지 않고 끝난 것이다.
+      init?.signal?.addEventListener('abort', () => running.delete(request))
+      try {
+        return await send(input, init)
+      } finally {
+        running.delete(request)
+      }
+    })
+    const held = holdResponse()
+    holdWorkload(held, (search) => search.get('view') === 'summary')
+    server.jobs = [job(1)]
+    const { list } = await open()
+    expect(await list.findByRole('link', { name: 'TC-1 · 작업 1' })).toBeVisible()
+    expect(server.reads).toEqual(['summary', 'jobs'])
+    expect(most).toBe(1)
+    held.release()
+    spy.mockRestore()
+  })
+
+  test('처음 읽는 중에 신호가 오면 늦게 온 옛 목록을 보이지 않는다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    server.jobs = [job(1)]
+    const held = holdResponse()
+    let first = true
+    holdWorkload(held, (search) => {
+      if (!first || search.get('view') !== 'jobs') return false
+      first = false
+      return true
+    })
+    const { list } = await open()
+    server.jobs = [job(2)]
+    changed('summary')
+    held.release()
+    await wait(100)
+    expect(rows()).toHaveLength(0)
+    expect(await list.findByRole('link', { name: 'TC-2 · 작업 2' })).toBeVisible()
+    expect(rows()).toHaveLength(1)
+  })
+
+  test('범위가 바뀌거나 계정이 바뀌면 앞 목록을 바로 비운다', async () => {
+    server.jobs = [job(1)]
+    const { list, client } = await open()
+    await list.findByRole('link', { name: 'TC-1 · 작업 1' })
+
+    const held = holdResponse()
+    holdWorkload(held, () => true)
+    server.jobs = [job(2)]
+    act(() => streams.current()?.reset('scope_changed'))
+    // 새 답이 오기 전에 감춘 줄까지 비운다.
+    await waitFor(() => expect(screen.queryByRole('link', { name: /^TC-/, hidden: true })).not.toBeInTheDocument())
+    held.release()
+    expect(await list.findByRole('link', { name: 'TC-2 · 작업 2' })).toBeVisible()
+
+    const next = { ...user, id: '3c0e9b5a-2f0e-4a53-9a43-5d2f6f7c8a10', email: 'other@example.org' }
+    msw.use(http.get(endpoint('/me'), () => HttpResponse.json(next)))
+    await act(() => client.refetchQueries({ queryKey: ['console-session'] }))
+    expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+    expect(rows()).toHaveLength(0)
+    expect(client.getQueryData(['workload', user.id, 'summary'])).toBeUndefined()
+  })
 
   test('암호를 바꿔야 하는 세션에서는 읽지 않는다', async () => {
     msw.use(http.get(endpoint('/me'), () => refusal('PASSWORD_CHANGE_REQUIRED', 403)))
@@ -218,6 +300,24 @@ describe('목록의 줄', () => {
       job(4, { waitReason: 'person_limit' }),
       job(5, { phase: 'reserved' }),
     ]
+    const opened = runAttempt({ runId: 'run-2', attemptNo: 2, status: 'running' })
+    const round = runRound({
+      roundNo: 3,
+      roundId: 'round-12',
+      cases: [{ tcId: 'tc-2', tcKey: 'TC-2', name: '작업 2', attempts: [opened] }],
+    })
+    msw.use(
+      http.get(endpoint(`/projects/${other.id}/execution-view`), ({ request }) => {
+        const screen = new URL(request.url).searchParams.get('screen') === 'S7' ? 'S7' : 'S6'
+        return HttpResponse.json({
+          ...streamPosition,
+          screen,
+          rounds: [round],
+          canWriteRounds: false,
+          ...(screen === 'S7' ? { detail: runDetail({ attempt: opened }) } : {}),
+        })
+      }),
+    )
     const { list, input, router } = await open()
 
     expect(await list.findByRole('heading', { name: '진행 중' })).toBeVisible()
@@ -229,9 +329,29 @@ describe('목록의 줄', () => {
     expect(list.getByText('예약 1건 · 실행 시작 대기')).toBeVisible()
     expect(row('TC-2 · 작업 2')).toHaveAttribute('href', '/rounds/3/runs/TC-2/2?project=PAY')
 
+    // 그냥 닫으면 초점은 칩으로 돌아오고, 화면을 옮기며 닫으면 돌아오지 않는다.
+    const trigger = () => screen.getByRole('button', { name: /^실행 환경 · 슬롯 / })
+    const reopen = async () => {
+      await input.click(trigger())
+      await (await popover()).findByRole('link', { name: 'TC-2 · 작업 2' })
+    }
+    /** 닫은 뒤의 초점 처리는 다음 태스크에서 한다. */
+    const leftForAnotherScreen = async (path: string) => {
+      await waitFor(() => expect(router.state.location.pathname).toBe(path))
+      expect(screen.queryByRole('dialog', { name: '내 PC 작업' })).not.toBeInTheDocument()
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+      expect(trigger()).not.toHaveFocus()
+    }
+    await input.keyboard('{Escape}')
+    await waitFor(() => expect(trigger()).toHaveFocus())
+
+    await reopen()
+    await input.click(screen.getByRole('link', { name: '실행 환경 자세히 보기' }))
+    await leftForAnotherScreen('/environment')
+
+    await reopen()
     await input.click(row('TC-2 · 작업 2'))
-    await waitFor(() => expect(router.state.location.pathname).toBe('/rounds/3/runs/TC-2/2'))
-    expect(screen.queryByRole('dialog', { name: '내 PC 작업' })).not.toBeInTheDocument()
+    await leftForAnotherScreen('/rounds/3/runs/TC-2/2')
   })
 
   test.each([
@@ -317,30 +437,101 @@ describe('긴 목록', () => {
     expect(rows()).toHaveLength(3)
   })
 
-  test('다음 페이지를 읽지 못하면 받은 줄을 남기고, 키가 거절되면 첫 페이지부터 다시 읽는다', async () => {
+  test('다음 페이지를 읽지 못하면 받은 줄을 남기고, 키가 거절되면 첫 페이지부터 한 번 다시 읽는다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    server.jobs = many(110)
+    const { list, input } = await open()
+    await input.click(await list.findByRole('button', { name: '107건 더 보기' }))
+    const fail = () => msw.use(http.get(endpoint('/me/workload'), () => new HttpResponse(null, { status: 500 })))
+    const nextPage = () => list.getByRole('button', { name: '다음 작업 보기' })
+    const failure = () => list.queryByText('다음 작업을 불러오지 못했습니다.')
+    /** 다음 페이지의 키를 한 번 거절한다. */
+    const reject = (firstPage: () => Response) => {
+      let rejected = false
+      msw.use(
+        http.get(endpoint('/me/workload'), ({ request }) => {
+          if (!new URL(request.url).searchParams.has('pageAfter')) return rejected ? firstPage() : workload(request)
+          if (rejected) return workload(request)
+          rejected = true
+          return refusal('INVALID_PAYLOAD', 422)
+        }),
+      )
+    }
+
+    fail()
+    await input.click(nextPage())
+    await waitFor(() => expect(failure()).toBeVisible())
+    expect(rows()).toHaveLength(50)
+
+    // 목록이 새로 바뀌면 앞의 실패는 지운다.
+    msw.resetHandlers()
+    changed('detail')
+    await wait(2_000)
+    expect(failure()).not.toBeInTheDocument()
+
+    // 거절된 뒤 첫 페이지도 읽지 못하면 다음에 읽을 쪽은 그대로다.
+    reject(() => new HttpResponse(null, { status: 500 }))
+    await input.click(nextPage())
+    await waitFor(() => expect(failure()).toBeVisible())
+
+    msw.resetHandlers()
+    server.jobs = [job(999), ...many(110)]
+    server.reads = []
+    reject(() => {
+      server.reads.push('jobs')
+      return HttpResponse.json({ ...totals('jobs'), items: server.jobs.slice(0, 50), nextPage: 'p50' })
+    })
+    await input.click(list.getByRole('button', { name: '다시 시도' }))
+    // 새 작업이 첫 페이지에 들어와도 초점은 다음 페이지의 첫 줄이다.
+    await waitFor(() => expect(row('TC-50 · 작업 50')).toHaveFocus())
+    expect(server.reads).toEqual(['jobs', 'jobs@p50'])
+    expect(rows()).toHaveLength(100)
+
+    // 불러온 페이지를 다시 읽다가 거절돼도 잘린 목록을 남기지 않는다.
+    msw.resetHandlers()
+    server.reads = []
+    reject(() => {
+      server.reads.push('jobs')
+      return HttpResponse.json({ ...totals('jobs'), items: server.jobs.slice(0, 50), nextPage: 'p50' })
+    })
+    changed('detail')
+    await wait(2_000)
+    expect(server.reads).toEqual(['jobs', 'jobs', 'jobs@p50'])
+    expect(rows()).toHaveLength(100)
+  })
+
+  test('다음 페이지를 읽는 동안 신호가 오면 앞 목록의 페이지를 붙이지 않는다', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
     server.jobs = many(60)
     const { list, input } = await open()
     await input.click(await list.findByRole('button', { name: '57건 더 보기' }))
-
-    msw.use(http.get(endpoint('/me/workload'), () => new HttpResponse(null, { status: 500 })))
+    const held = holdResponse()
+    holdWorkload(held, (search) => search.has('pageAfter'))
     await input.click(list.getByRole('button', { name: '다음 작업 보기' }))
-    expect(await list.findByText('다음 작업을 불러오지 못했습니다.')).toBeVisible()
-    expect(rows()).toHaveLength(50)
 
-    server.reads = []
-    // 앞 목록의 키는 거절하고, 새로 읽은 첫 페이지의 키는 받는다.
-    let rejected = false
-    msw.use(
-      http.get(endpoint('/me/workload'), ({ request }) => {
-        if (rejected || !new URL(request.url).searchParams.has('pageAfter')) return workload(request)
-        rejected = true
-        return refusal('INVALID_PAYLOAD', 422)
-      }),
-    )
-    await input.click(list.getByRole('button', { name: '다시 시도' }))
+    server.jobs = [job(99), ...many(60)]
+    changed('summary')
+    await wait(2_000)
+    held.release()
+    await wait(100)
+    expect(rows()).toHaveLength(50)
+    expect(rows()[0]).toHaveAccessibleName('TC-99 · 작업 99')
+    expect(list.queryByText('다음 작업을 불러오지 못했습니다.')).not.toBeInTheDocument()
+  })
+
+  test('받은 줄이 다 보이는 묶음은 펼치기 없이 다음 페이지를 읽는다', async () => {
+    server.jobs = [
+      ...Array.from({ length: 48 }, (_, index) => running(index + 1)),
+      ...Array.from({ length: 12 }, (_, index) => job(index + 49)),
+    ]
+    const { list, input } = await open()
+    await list.findByRole('button', { name: '45건 더 보기' })
+    expect(rows()).toHaveLength(3 + 2)
+    expect(list.getAllByRole('button', { name: /더 보기$/ })).toHaveLength(1)
+
+    await input.click(list.getByRole('button', { name: '다음 작업 보기' }))
     await waitFor(() => expect(row('TC-51 · 작업 51')).toHaveFocus())
-    expect(server.reads).toEqual(['jobs', 'jobs@p50'])
-    expect(rows()).toHaveLength(60)
+    expect(rows()).toHaveLength(3 + 12)
   })
 
   test('서버 연결이 끊겼다 돌아와도 펼친 상태와 불러온 페이지가 남는다', async () => {

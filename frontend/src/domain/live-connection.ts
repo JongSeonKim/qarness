@@ -124,11 +124,14 @@ export function createLiveConnection(client: QueryClient, user: string) {
   const isLost = () => phase === 'lost' || phase === 'resyncing'
   const workload = createWorkloadRefresh(client, user, {
     ready: () => phase === 'live',
-    async reread(query, seq) {
+    async reread(query) {
       // 숨은 탭은 읽지 않는다. 돌아오면 연결을 다시 열며 모두 읽는다.
       if (hidden) return
       const current = generation
-      if (!(await reachedAll([reread(query, { self: seq })])) && current === generation) drop()
+      const read = client
+        .refetchQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
+        .then(() => !failedToReach(query))
+      if (!(await reachedAll([read])) && current === generation) drop()
     },
   })
 
@@ -403,6 +406,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
     if (document.visibilityState === 'hidden') {
       hidden = true
       clearTimeout(silence)
+      void client.cancelQueries({ queryKey: ['workload', user] })
     } else if (hidden) {
       hidden = false
       drop({ now: true })

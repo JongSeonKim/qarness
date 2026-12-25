@@ -4,7 +4,7 @@ import { cn } from 'cn'
 import { type MouseEvent, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import type { EnvironmentView, Workload } from '@/api/schema.gen'
-import { workloadKey, workloadSummaryQuery } from '@/api/workload'
+import { cancelWorkloadReads, workloadKey, workloadSummaryQuery } from '@/api/workload'
 import { WorkloadJobs } from '@/app/workload-list'
 import {
   chipContent,
@@ -61,6 +61,7 @@ function useDropListOnNewDevice(userId: string, generation: number | undefined) 
   useEffect(() => {
     if (generation === undefined) return
     if (seen.current !== undefined && seen.current !== generation) {
+      cancelWorkloadReads(client, userId)
       void client.resetQueries({ queryKey: workloadKey(userId, 'jobs'), exact: true })
     }
     seen.current = generation
@@ -111,6 +112,12 @@ function Chip() {
   // 펼친 동안에는 목록이 합계까지 읽는다.
   const { data: work } = useQuery({ ...workloadSummaryQuery(userId), enabled: ready && !open })
   useDropListOnNewDevice(userId, view?.generation)
+  const client = useQueryClient()
+  useEffect(() => {
+    if (!open) return
+    // 닫으면 목록을 읽던 요청을 취소한다.
+    return () => cancelWorkloadReads(client, userId)
+  }, [client, userId, open])
   const content = chipContent(view, { disconnected, reconnecting }, work)
   // 서버가 끊겨 팝오버의 줄을 감추면 초점을 팝오버에 둔다.
   const popover = useRef<HTMLDivElement>(null)
@@ -133,10 +140,15 @@ function Chip() {
   )
   const name = `실행 환경 · ${content.long}`
 
+  // 화면을 옮기며 닫을 때는 초점을 칩으로 돌리지 않는다.
+  const leaving = useRef(false)
+
   /** 팝오버의 링크를 따라가면 닫는다. 새 탭으로 여는 누름은 그대로 둔다. */
   function closeOnLink(event: MouseEvent) {
     if (event.metaKey || event.ctrlKey || event.shiftKey) return
-    if ((event.target as Element).closest('a')) setOpen(false)
+    if (!(event.target as Element).closest('a')) return
+    leaving.current = true
+    setOpen(false)
   }
 
   return (
@@ -162,6 +174,10 @@ function Chip() {
             aria-labelledby={title}
             className="flex max-h-[min(570px,75dvh,var(--radix-popover-content-available-height))] w-[340px] max-w-[calc(100vw-24px)] flex-col p-0"
             onClick={closeOnLink}
+            onCloseAutoFocus={(event) => {
+              if (leaving.current) event.preventDefault()
+              leaving.current = false
+            }}
           >
             <div className="flex min-h-0 flex-col gap-3 overflow-y-auto p-4">
               <h2 id={title} className="text-sm leading-5 font-semibold">

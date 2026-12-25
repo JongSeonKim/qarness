@@ -2,6 +2,7 @@ import { type QueryClient, queryOptions, useQuery, useQueryClient } from '@tanst
 
 import { AccountError, logout, me } from '@/api/accounts'
 import type { CurrentUser } from '@/api/schema.gen'
+import { forgetWorkload } from '@/api/workload'
 
 const sessionKey = ['console-session'] as const
 
@@ -19,6 +20,7 @@ export function clearAccountCaches(client: QueryClient) {
     predicate: (query) => query.queryKey[0] !== sessionKey[0] && query.queryKey[0] !== 'public-help',
   })
   client.getMutationCache().clear()
+  forgetWorkload(client)
 }
 
 /** 쓰기를 거절당한 뒤의 확인은 이 시간 안에 답이 없으면 서버에 닿지 않는 것으로 본다. */

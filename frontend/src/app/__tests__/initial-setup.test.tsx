@@ -107,7 +107,7 @@ test('프로젝트를 읽는 동안 시작 체크리스트 대신 불러오는 �
   }
   await waitForProjects(client, person.id)
   expect(await screen.findByRole('heading', { name: '홈', level: 1 })).toBeVisible()
-  expect(screen.getByRole('heading', { name: '시작 체크리스트', level: 2 })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '시작 체크리스트', level: 2 })).toBeVisible()
   expect(screen.queryByText('시작 상태를 확인하는 중')).not.toBeInTheDocument()
   expect(within(screen.getByRole('main')).getByText(project.name)).toBeVisible()
 })

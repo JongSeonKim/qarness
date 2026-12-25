@@ -1,5 +1,5 @@
 // 상단 칩 팝오버의 내 작업 목록이다. 모든 프로젝트의 진행 중인 작업과 대기 중인 작업을 보인다.
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { CancelledError, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { cn } from 'cn'
 import { ChevronRight } from 'lucide-react'
@@ -9,6 +9,7 @@ import type { Attempt, WorkloadPhase } from '@/api/schema.gen'
 import { type ListedJob, readNextWorkloadPage, workloadKey, type WorkloadList, workloadListQuery } from '@/api/workload'
 import { useProject } from '@/app/project-context'
 import { providerLabels } from '@/domain/environment'
+import { useEnvironment } from '@/domain/environment-context'
 import { useLive } from '@/domain/live-context'
 import { checkPcLabel, shortWait, stateLabels } from '@/features/rounds/attempt-rules'
 import { Button } from '@/ui/button'
@@ -64,6 +65,13 @@ function Elapsed({ job, stopped }: { job: ListedJob; stopped: boolean }) {
     <span className="tabular-nums">{seconds < 60 ? `${seconds}초 경과` : `${Math.floor(seconds / 60)}분 경과`}</span>
   )
 }
+
+function subscribeVisibility(listener: () => void) {
+  document.addEventListener('visibilitychange', listener)
+  return () => document.removeEventListener('visibilitychange', listener)
+}
+
+const tabHidden = () => document.visibilityState === 'hidden'
 
 function JobRow({ job, stopped }: { job: ListedJob; stopped: boolean }) {
   const { project, projects } = useProject()
@@ -130,7 +138,8 @@ function Group({
       {/* 다시 읽어 줄이 접힌 자리를 넘나들어도 같은 줄로 남게 한 목록에 둔다. */}
       <ul className="flex flex-col gap-2">
         {jobs.slice(0, shownFirst).map(row)}
-        {total > shownFirst && (
+        {/* 받은 줄이 이미 다 보이면 펼칠 것이 없다. 남은 작업은 다음 페이지로 읽는다. */}
+        {jobs.length > shownFirst && (
           <li key="toggle">
             <button
               type="button"
@@ -211,30 +220,35 @@ export function WorkloadJobs({ userId }: { userId: string }) {
   const { ready } = useSyncExternalStore(live.subscribe, live.state)
   const query = useQuery({ ...workloadListQuery(userId), enabled: ready })
   const [open, setOpen] = useState<Partial<Record<State, boolean>>>({})
-  const [next, setNext] = useState<'idle' | 'loading' | 'failed'>('idle')
+  const [loading, setLoading] = useState(false)
+  // 다음 페이지를 읽지 못한 때의 목록이다. 목록이 새로 바뀌면 실패 안내를 지운다.
+  const [failedOn, setFailedOn] = useState<WorkloadList>()
   const reading = useRef(false)
   const { areaRef, keepFocus, focusWhenShown } = useRowFocus()
   const list = query.data
+  const { disconnected } = useEnvironment()
+  const hidden = useSyncExternalStore(subscribeVisibility, tabHidden)
+  // 숨은 탭, 끊긴 서버, 다시 읽지 못한 목록에서는 마지막 확인에 머문다.
+  const stopped = hidden || disconnected || query.isError
 
-  async function readNext(known: ListedJob[]) {
+  async function readNext() {
     if (reading.current) return
     reading.current = true
-    setNext('loading')
+    setLoading(true)
+    setFailedOn(undefined)
     try {
-      await readNextWorkloadPage(client, userId)
-    } catch {
-      setNext('failed')
-      return
+      const first = await readNextWorkloadPage(client, userId)
+      if (first) {
+        setOpen((current) => ({ ...current, [first.state]: true }))
+        focusWhenShown(first.jobId)
+      }
+    } catch (error) {
+      // 신호나 닫기로 취소한 것은 실패가 아니다.
+      if (!(error instanceof CancelledError)) setFailedOn(client.getQueryData(workloadKey(userId, 'jobs')))
     } finally {
       reading.current = false
+      setLoading(false)
     }
-    setNext('idle')
-    const before = new Set(known.map((job) => job.jobId))
-    const read = client.getQueryData<WorkloadList>(workloadKey(userId, 'jobs'))
-    const first = read?.items.find((job) => !before.has(job.jobId))
-    if (!first) return
-    setOpen((current) => ({ ...current, [first.state]: true }))
-    focusWhenShown(first.jobId)
   }
 
   function body() {
@@ -263,7 +277,8 @@ export function WorkloadJobs({ userId }: { userId: string }) {
     return shown.map((group, index) => {
       const total = list[group.state]
       // 다음 페이지는 마지막 묶음을 펼친 끝에서 읽는다.
-      const more = !!list.nextPage && index === shown.length - 1 && (!!open[group.state] || total <= shownFirst)
+      const folded = group.jobs.length > shownFirst && !open[group.state]
+      const more = !!list.nextPage && index === shown.length - 1 && !folded
       return (
         <div key={group.state} className="flex flex-col gap-2">
           <Group
@@ -271,12 +286,9 @@ export function WorkloadJobs({ userId }: { userId: string }) {
             total={total}
             open={!!open[group.state]}
             toggle={() => setOpen((current) => ({ ...current, [group.state]: !current[group.state] }))}
-            // 다시 읽지 못한 목록은 마지막 확인이라 시계를 멈춘다.
-            stopped={query.isError}
+            stopped={stopped}
           />
-          {more && (
-            <NextPage failed={next === 'failed'} loading={next === 'loading'} read={() => void readNext(list.items)} />
-          )}
+          {more && <NextPage failed={failedOn === list} loading={loading} read={() => void readNext()} />}
         </div>
       )
     })
