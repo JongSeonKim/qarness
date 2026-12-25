@@ -122,6 +122,23 @@ test('주소에 프로젝트가 없는 만들기 화면에서 다른 프로젝�
   expect(router.state.location.pathname).toBe('/tools/new')
 })
 
+test.each([
+  { label: 'TC', route: '/tcs/new' as const },
+  { label: 'Tool', route: '/tools/new' as const },
+])('$label 만들기에서 떠나기로 다른 프로젝트의 만들기에 가면 빈 폼으로 시작한다', async ({ route }) => {
+  server.use(http.get(endpoint('/projects'), () => HttpResponse.json([project, projectB])))
+  const { input, router } = show(`${route}?project=${project.key}`)
+  await input.type(await screen.findByLabelText('이름'), '새 이름')
+  // 뒤로·앞으로 가기처럼 같은 화면의 주소만 바뀐다.
+  act(() => {
+    void router.navigate({ to: route, search: { project: projectB.key } })
+  })
+  await input.click(await screen.findByRole('button', { name: '떠나기' }))
+  await waitFor(() => expect(screen.getByLabelText('이름')).toHaveValue(''))
+  await input.click(screen.getByRole('link', { name: '홈' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+})
+
 // 뒤로 가기와 새로고침은 메모리 기록이 막지 않아 브라우저 기록으로 확인한다.
 test('만들기 화면은 입력한 뒤 뒤로 가기와 새로고침을 막는다', async () => {
   window.history.replaceState(null, '', `/tools?project=${project.key}`)

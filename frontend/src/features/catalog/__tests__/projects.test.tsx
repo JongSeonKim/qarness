@@ -2522,3 +2522,79 @@ test('프로젝트 상세는 이름·테스트 대상·분류를 함께 고쳐�
   await input.click(screen.getByRole('link', { name: '홈' }))
   await waitFor(() => expect(router.state.location.pathname).toBe('/'))
 })
+
+test('이름을 저장하면 칸에 저장된 이름이 보이고, 다른 곳에서 되돌려도 떠날 때 묻지 않는다', async () => {
+  let saved = detail()
+  server.use(
+    http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json(saved)),
+    http.post(endpoint(`/projects/${projectId}`), async ({ request }) => {
+      const body = (await request.json()) as { name: string }
+      saved = detail({ name: body.name.trim() })
+      return HttpResponse.json(saved)
+    }),
+  )
+  const { input, router, queryClient } = show(`/admin/projects/${projectId}`)
+  const original = detail().name
+  const name = () => screen.getByLabelText('프로젝트 이름')
+  const leave = async () => {
+    await input.click(screen.getByRole('link', { name: '홈' }))
+    await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+    await act(() => router.navigate({ to: '/admin/projects/$projectId', params: { projectId } }))
+  }
+
+  await input.type(await screen.findByLabelText('프로젝트 이름'), ' ')
+  await input.click(screen.getByRole('button', { name: '이름 저장' }))
+  await waitFor(() => expect(name()).toHaveValue(original))
+  await leave()
+
+  await input.clear(await screen.findByLabelText('프로젝트 이름'))
+  await input.type(name(), '바뀐 품질')
+  await input.click(screen.getByRole('button', { name: '이름 저장' }))
+  await screen.findByRole('heading', { name: '바뀐 품질', level: 1 })
+  saved = detail()
+  await act(() => queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey }))
+  await waitFor(() => expect(name()).toHaveValue(original))
+  await leave()
+})
+
+test('이름 저장을 보낸 뒤 더 고친 내용은 저장이 끝나도 남는다', async () => {
+  const held = holdResponse()
+  let saved = detail()
+  server.use(
+    http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json(saved)),
+    http.post(endpoint(`/projects/${projectId}`), async () => {
+      await held.pending
+      saved = detail({ name: '바뀐 품질' })
+      return HttpResponse.json(saved)
+    }),
+  )
+  const { input } = show(`/admin/projects/${projectId}`)
+  const name = await screen.findByLabelText('프로젝트 이름')
+  await input.clear(name)
+  await input.type(name, '바뀐 품질')
+  await input.click(screen.getByRole('button', { name: '이름 저장' }))
+  await input.type(name, ' 추가')
+  held.release()
+  await screen.findByRole('heading', { name: '바뀐 품질', level: 1 })
+  expect(screen.getByLabelText('프로젝트 이름')).toHaveValue('바뀐 품질 추가')
+  await input.click(screen.getByRole('link', { name: '홈' }))
+  expect(await screen.findByRole('button', { name: '머무르기' })).toBeVisible()
+})
+
+test('테스트 대상을 되돌린 뒤 다른 곳의 변경을 다시 읽어도 떠날 때 묻지 않는다', async () => {
+  let saved = detail()
+  server.use(http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json(saved)))
+  const { input, router, queryClient } = show(`/admin/projects/${projectId}`)
+  await input.click(await screen.findByRole('button', { name: '대상 추가' }))
+  await input.click(screen.getByRole('button', { name: '대상 제거' }))
+  saved = detail({
+    sutTargets: {
+      version: 1,
+      targets: [{ name: 'orders', url: 'https://orders.example.invalid', kind: 'none', testAccountRef: null }],
+    },
+  })
+  await act(() => queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey }))
+  expect(await screen.findByDisplayValue('https://orders.example.invalid')).toBeVisible()
+  await input.click(screen.getByRole('link', { name: '홈' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+})

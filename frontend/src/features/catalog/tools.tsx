@@ -265,7 +265,7 @@ export function ToolCreatePage({ user, project, projects, projectsError, missing
       projectsError={projectsError}
       missingProject={missingProject}
     >
-      {(project) => <ToolForm userId={user.id} project={project} />}
+      {(project) => <ToolForm key={project.id} userId={user.id} project={project} />}
     </CatalogProjectPage>
   )
 }

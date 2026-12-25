@@ -361,6 +361,8 @@ export function NewProject({ userId }: { userId: string }) {
 interface TargetsDraft {
   version: number
   targets: TargetInput[]
+  /** 고치기 시작한 때의 목록. */
+  base?: TargetInput[]
 }
 
 interface TargetsConflict {
@@ -477,8 +479,11 @@ function Targets({
   const staleError = action.error instanceof AccountError && action.error.code === 'STALE_REVISION'
   function updateTargets(update: (current: TargetInput[]) => TargetInput[]) {
     setDraft((old) => {
-      const current = old ?? { version: savedVersion, targets: savedTargets }
-      return { version: current.version, targets: update(current.targets) }
+      const current = old ?? { version: savedVersion, targets: savedTargets, base: savedTargets }
+      const next = update(current.targets)
+      // 원래대로 되돌리면 초안을 비워 다시 읽은 목록을 따른다.
+      if (sameTargets(next, savedTargets) || (current.base && sameTargets(next, current.base))) return null
+      return { ...current, targets: next }
     })
   }
   const edit = (index: number, patch: Partial<TargetInput>) =>
@@ -699,9 +704,13 @@ export function ProjectEditor({
   const query = useQuery({ ...options, retry: false })
   const { denied, blocked } = useAccessBlocked(options.queryKey, query)
   const container = useRef<HTMLDivElement>(null)
+  // 고치지 않은 칸은 `null`이라 다시 읽은 이름을 따른다.
+  const [nameDraft, setNameDraft] = useState<string | null>(null)
   const mutation = useMutation({
     mutationFn: (name: string) => renameProject(projectId, name),
-    onSuccess: (result) => {
+    onSuccess: (result, name) => {
+      // 서버가 다듬은 이름을 보인다. 보낸 뒤 더 고친 입력은 둔다.
+      setNameDraft((current) => (current === name ? result.name : current))
       const detailKey = projectDetail(userId, projectId).queryKey
       client.setQueryData<ProjectDetail>(detailKey, (current) => {
         if (!current) return result
@@ -716,12 +725,10 @@ export function ProjectEditor({
   const failed = query.isError
   const fatal = failed && denied
   const item = blocked ? undefined : query.data
-  // 고친 이름은 입력을 시작한 때의 이름과 견준다. 저장한 이름이 바뀌면 칸을 새로 만든다.
-  const [nameDraft, setNameDraft] = useState<{ base: string; value: string } | null>(null)
-  if (!item && nameDraft) setNameDraft(null)
+  if (nameDraft !== null && (!item || (!mutation.isPending && nameDraft === item.name))) setNameDraft(null)
   const [targetsDirty, setTargetsDirty] = useState(false)
   const [categoryDirty, setCategoryDirty] = useState(false)
-  const nameDirty = !!nameDraft && nameDraft.base === item?.name && nameDraft.value !== nameDraft.base
+  const nameDirty = !!item && nameDraft !== null && nameDraft !== item.name
   const loading = query.isPending || (blocked && query.isSuccess)
   const title = item?.name ?? '프로젝트 상세'
   const notFound = failed && query.error instanceof AccountError && query.error.code === 'NOT_FOUND'
@@ -756,15 +763,15 @@ export function ProjectEditor({
             <p role="alert">프로젝트 관리 권한이 없습니다.</p>
           ) : (
             <>
-              <form className="stack" onSubmit={rename} key={item.name}>
+              <form className="stack" onSubmit={rename}>
                 <label>
                   프로젝트 이름
                   <Input
                     name="name"
                     maxLength={100}
                     required
-                    defaultValue={item.name}
-                    onChange={(event) => setNameDraft({ base: item.name, value: event.target.value })}
+                    value={nameDraft ?? item.name}
+                    onChange={(event) => setNameDraft(event.target.value)}
                   />
                 </label>
                 <div>

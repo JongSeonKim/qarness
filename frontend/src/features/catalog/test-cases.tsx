@@ -522,7 +522,7 @@ export function CaseCreatePage({ user, project, projects, projectsError, missing
       projectsError={projectsError}
       missingProject={missingProject}
     >
-      {(project) => <CaseForm userId={user.id} isAdmin={user.isAdmin} project={project} />}
+      {(project) => <CaseForm key={project.id} userId={user.id} isAdmin={user.isAdmin} project={project} />}
     </CatalogProjectPage>
   )
 }
