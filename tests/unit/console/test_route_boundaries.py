@@ -110,8 +110,14 @@ def test_console_routes_delegate_persistence_to_use_cases() -> None:
 
 
 def test_console_routes_declare_their_caller_first() -> None:
-    """The caller is authorized before anything else a route takes, and every write checks the request origin."""
+    """The caller is authorized before anything else a route takes, and every write checks the request origin.
+
+    A write also authorizes as one: in a session of its own, after matching the tab's account.
+    """
     violations: list[str] = []
+    logout = session.LogoutActor.__metadata__[0].dependency
+    # Every dependency a factory returns shares its code object.
+    write_callers = {getattr(write, '__code__', None) for write in (session.requires(), logout)}
     routes = [
         route
         for route in iter_route_contexts(register_app().routes)
@@ -124,17 +130,20 @@ def test_console_routes_declare_their_caller_first() -> None:
         name = f'{sorted(methods)} {route.path}'
         # Whatever the session module supplies to the signature is the caller.
         callers = [
-            (position, parameter.name)
+            (position, parameter.name, mark.dependency)
             for position, parameter in enumerate(inspect.signature(route.endpoint).parameters.values())
             for mark in getattr(parameter.annotation, '__metadata__', ())
             if isinstance(mark, Depends) and getattr(mark.dependency, '__module__', None) == session.__name__
         ]
-        if route.endpoint not in _OWN_CALLER_CHECK and callers != [(0, 'actor')]:
-            violations.append(f'{name} declares {callers}')
+        declared = [(position, parameter) for position, parameter, _ in callers]
+        if route.endpoint not in _OWN_CALLER_CHECK and declared != [(0, 'actor')]:
+            violations.append(f'{name} declares {declared}')
         # The reserved URLs answer 404 to every method and write nothing.
         writes = not methods <= {'GET', 'HEAD'} and route.endpoint is not guard_unimplemented_console_route
         if writes and session.RequireOrigin not in getattr(route, 'dependencies', ()):
             violations.append(f'{name} does not check the origin')
+        if writes and any(getattr(dependency, '__code__', None) not in write_callers for *_, dependency in callers):
+            violations.append(f'{name} authorizes a write as a read')
     assert not violations, '\n'.join(violations)
 
 
