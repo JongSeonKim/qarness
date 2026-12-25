@@ -81,6 +81,21 @@ def _cancel_frame(
     }
 
 
+def _decision(
+    named: dict[str, Any], *, cancel_requested: bool, accepted_result_seq: int | None, **said: object
+) -> dict[str, Any]:
+    """What reconcile records about one granted task, named by a held entry or a termination update."""
+    return {
+        'task_id': named['task_id'],
+        'attempt_id': named['attempt_id'],
+        'dispatch_gen': named['dispatch_gen'],
+        'start_request_id': 'start',
+        'start_decision': 'granted',
+        'cancel_requested': cancel_requested,
+        'accepted_result_seq': accepted_result_seq,
+    } | said
+
+
 def _registration(origin: str) -> dict[str, Any]:
     return {
         'controller_id': _HELLO_SAMPLES['controller_id'],
@@ -1203,16 +1218,12 @@ class RunTest(unittest.TestCase):
                 if updates:
                     answer['body'] = {
                         'decisions': [
-                            {
-                                'task_id': update['task_id'],
-                                'attempt_id': update['attempt_id'],
-                                'dispatch_gen': update['dispatch_gen'],
-                                'start_request_id': 'start',
-                                'start_decision': 'granted',
-                                'cancel_requested': True,
-                                'accepted_result_seq': update['result_seq'],
-                                'termination_update_accepted': True,
-                            }
+                            _decision(
+                                update,
+                                cancel_requested=True,
+                                accepted_result_seq=update['result_seq'],
+                                termination_update_accepted=True,
+                            )
                             for update in updates
                         ],
                         'missing': [],
@@ -1220,15 +1231,7 @@ class RunTest(unittest.TestCase):
                 elif result_seq[0] is not None:
                     answer['body'] = {
                         'decisions': [
-                            {
-                                'task_id': held['task_id'],
-                                'attempt_id': held['attempt_id'],
-                                'dispatch_gen': held['dispatch_gen'],
-                                'start_request_id': 'start',
-                                'start_decision': 'granted',
-                                'cancel_requested': True,
-                                'accepted_result_seq': result_seq[0],
-                            }
+                            _decision(held, cancel_requested=True, accepted_result_seq=result_seq[0])
                             for held in body.get('held', [])
                         ],
                         'missing': [],
@@ -1327,15 +1330,11 @@ class RunTest(unittest.TestCase):
             elif op == 'tasks.reconcile':
                 decisions = []
                 for held in body.get('held', []):
-                    decision = {
-                        'task_id': held['task_id'],
-                        'attempt_id': held['attempt_id'],
-                        'dispatch_gen': held['dispatch_gen'],
-                        'start_request_id': 'start',
-                        'start_decision': 'granted',
-                        'cancel_requested': True,
-                        'accepted_result_seq': result_seq[0] if held['state'] == 'canceled' else None,
-                    }
+                    decision = _decision(
+                        held,
+                        cancel_requested=True,
+                        accepted_result_seq=result_seq[0] if held['state'] == 'canceled' else None,
+                    )
                     decisions.append(decision)
                 answer['body'] = {'decisions': decisions, 'missing': []}
             return 200, answer
@@ -1350,14 +1349,14 @@ class RunTest(unittest.TestCase):
             self._write_profile(controller.origin, scene='slow')
             stop = threading.Event()
             thread, errors = self._run_in_thread(stop, transport='https')
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                with controller._lock:
-                    results = [p for p in controller.control_requests if p['op'] == 'tasks.result']
-                    finishes = [p for p in controller.control_requests if p['op'] == 'artifacts.finish']
-                if results and len(finishes) >= 3:
-                    break
-                time.sleep(0.01)
+            self.assertTrue(
+                controller.wait_for(
+                    lambda requests: (
+                        any(p['op'] == 'tasks.result' for p in requests)
+                        and len([p for p in requests if p['op'] == 'artifacts.finish']) >= 3
+                    )
+                )
+            )
             self.assertTrue(running[0])
             stop.set()
             thread.join(timeout=3.0)
@@ -1407,15 +1406,11 @@ class RunTest(unittest.TestCase):
             elif op == 'tasks.reconcile' and sessions[0] >= 2 and running[0]:
                 answer['body'] = {
                     'decisions': [
-                        {
-                            'task_id': held['task_id'],
-                            'attempt_id': held['attempt_id'],
-                            'dispatch_gen': held['dispatch_gen'],
-                            'start_request_id': 'start',
-                            'start_decision': 'granted',
-                            'cancel_requested': True,
-                            'accepted_result_seq': result_seq[0] if held['state'] == 'canceled' else None,
-                        }
+                        _decision(
+                            held,
+                            cancel_requested=True,
+                            accepted_result_seq=result_seq[0] if held['state'] == 'canceled' else None,
+                        )
                         for held in body.get('held', [])
                     ],
                     'missing': [],
@@ -1497,17 +1492,13 @@ class RunTest(unittest.TestCase):
                 if updates:
                     answer['body'] = {
                         'decisions': [
-                            {
-                                'task_id': update['task_id'],
-                                'attempt_id': update['attempt_id'],
-                                'dispatch_gen': update['dispatch_gen'],
-                                'start_request_id': 'start',
-                                'start_decision': 'granted',
-                                'cancel_requested': False,
-                                'accepted_result_seq': update['result_seq'],
-                                'resolved': True,
-                                'termination_update_accepted': True,
-                            }
+                            _decision(
+                                update,
+                                cancel_requested=False,
+                                accepted_result_seq=update['result_seq'],
+                                resolved=True,
+                                termination_update_accepted=True,
+                            )
                             for update in updates
                         ],
                         'missing': [],
@@ -1515,15 +1506,7 @@ class RunTest(unittest.TestCase):
                 else:
                     decisions = []
                     for held in body.get('held', []):
-                        decision = {
-                            'task_id': held['task_id'],
-                            'attempt_id': held['attempt_id'],
-                            'dispatch_gen': held['dispatch_gen'],
-                            'start_request_id': 'start',
-                            'start_decision': 'granted',
-                            'cancel_requested': False,
-                            'accepted_result_seq': result_seq[0],
-                        }
+                        decision = _decision(held, cancel_requested=False, accepted_result_seq=result_seq[0])
                         if cleanup[0] and held['state'] == 'outcome_unknown':
                             decision['resolved'] = True
                         decisions.append(decision)
@@ -1607,10 +1590,6 @@ class RunTest(unittest.TestCase):
                 {},
             ),
         )
-        self.assertGreater(
-            next(index for index, p in enumerate(requests) if p['op'] == 'session.hello' and index > 0),
-            next(index for index, p in enumerate(requests) if p['op'] == 'session.hello'),
-        )
         self.assertLess(
             next(index for index, p in enumerate(requests) if p['op'] == 'session.hello' and index > 0),
             result_index,
@@ -1653,7 +1632,7 @@ class RunTest(unittest.TestCase):
         )
         self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
 
-    def test_a_restart_keeps_the_unsent_result_and_termination_confirmation(  # ruff:ignore[complex-structure]
+    def test_a_restart_keeps_the_unsent_result_and_termination_confirmation(
         self,
     ) -> None:
         """Reload the held task, resend its unaccepted result, and finish its pending termination confirmation."""
@@ -1676,15 +1655,7 @@ class RunTest(unittest.TestCase):
             elif op == 'tasks.reconcile' and running[0]:
                 answer['body'] = {
                     'decisions': [
-                        {
-                            'task_id': held['task_id'],
-                            'attempt_id': held['attempt_id'],
-                            'dispatch_gen': held['dispatch_gen'],
-                            'start_request_id': 'start',
-                            'start_decision': 'granted',
-                            'cancel_requested': True,
-                            'accepted_result_seq': None,
-                        }
+                        _decision(held, cancel_requested=True, accepted_result_seq=None)
                         for held in body.get('held', [])
                     ],
                     'missing': [],
@@ -1703,13 +1674,7 @@ class RunTest(unittest.TestCase):
             self._write_profile(controller.origin, scene='stop-unconfirmed')
             stop = threading.Event()
             thread, errors = self._run_in_thread(stop, transport='https')
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                with controller._lock:
-                    attempted = [p for p in controller.control_requests if p['op'] == 'tasks.result']
-                if attempted:
-                    break
-                time.sleep(0.005)
+            self.assertTrue(controller.wait_for(lambda requests: any(p['op'] == 'tasks.result' for p in requests)))
             stop.set()
             thread.join(timeout=3.0)
             self.assertFalse(thread.is_alive())
@@ -1739,16 +1704,12 @@ class RunTest(unittest.TestCase):
                     if updates:
                         answer['body'] = {
                             'decisions': [
-                                {
-                                    'task_id': update['task_id'],
-                                    'attempt_id': update['attempt_id'],
-                                    'dispatch_gen': update['dispatch_gen'],
-                                    'start_request_id': 'start',
-                                    'start_decision': 'granted',
-                                    'cancel_requested': True,
-                                    'accepted_result_seq': update['result_seq'],
-                                    'termination_update_accepted': True,
-                                }
+                                _decision(
+                                    update,
+                                    cancel_requested=True,
+                                    accepted_result_seq=update['result_seq'],
+                                    termination_update_accepted=True,
+                                )
                                 for update in updates
                             ],
                             'missing': [],
@@ -1756,17 +1717,11 @@ class RunTest(unittest.TestCase):
                     else:
                         answer['body'] = {
                             'decisions': [
-                                {
-                                    'task_id': held['task_id'],
-                                    'attempt_id': held['attempt_id'],
-                                    'dispatch_gen': held['dispatch_gen'],
-                                    'start_request_id': 'start',
-                                    'start_decision': 'granted',
-                                    'cancel_requested': True,
-                                    'accepted_result_seq': (
-                                        second_accepted[0] if held['state'] == 'canceled' else None
-                                    ),
-                                }
+                                _decision(
+                                    held,
+                                    cancel_requested=True,
+                                    accepted_result_seq=(second_accepted[0] if held['state'] == 'canceled' else None),
+                                )
                                 for held in body.get('held', [])
                             ],
                             'missing': [],
@@ -1776,16 +1731,13 @@ class RunTest(unittest.TestCase):
             controller.control_handler = second_handler
             second_stop = threading.Event()
             second_thread, second_errors = self._run_in_thread(second_stop, transport='https')
-            deadline = time.monotonic() + 5
-            while time.monotonic() < deadline:
-                with controller._lock:
-                    finished = any(
-                        p['op'] == 'tasks.reconcile' and 'termination_updates' in p['body']
-                        for p in controller.control_requests
+            self.assertTrue(
+                controller.wait_for(
+                    lambda requests: any(
+                        p['op'] == 'tasks.reconcile' and 'termination_updates' in p['body'] for p in requests
                     )
-                if finished:
-                    break
-                time.sleep(0.01)
+                )
+            )
             second_stop.set()
             second_thread.join(timeout=3.0)
             self.assertFalse(second_thread.is_alive())
@@ -1836,7 +1788,6 @@ class RunTest(unittest.TestCase):
         self.assertIn('termination_updates', reconciles[0]['body'])
         self.assertTrue(claims)
         self.assertEqual(set(claims[0]['body']), {'limit', 'held_task_ids', 'held'})
-        self.assertNotIn('termination_updates', claims[0]['body'])
 
     def test_cancel_during_upload_and_after_end_is_already_terminal(self) -> None:
         """Answer already_terminal for an ended task, and stale_dispatch only for an unseen assignment."""
