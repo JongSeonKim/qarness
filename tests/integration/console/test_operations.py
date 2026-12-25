@@ -250,7 +250,9 @@ async def test_audit_snapshot_survives_rename_and_self_role_change(
         assert created.status_code == 201
         project_id = created.json()['id']
         assigned = await client.put(
-            f'{API}/users/{member}/projects', headers=first_admin, json={'projectIds': [project_id]}
+            f'{API}/users/{member}/projects',
+            headers=first_admin,
+            json={'expectedProjectIds': [], 'projectIds': [project_id]},
         )
         assert assigned.status_code == 204
         renamed = await client.post(f'{API}/projects/{project_id}', headers=first_admin, json={'name': '새 이름'})

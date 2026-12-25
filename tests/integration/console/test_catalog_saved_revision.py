@@ -115,7 +115,9 @@ async def test_catalog_saved_revision_sequence(  # ruff:ignore[complex-structure
     async with client_for_console() as client:
         for action, actor, _request_time, revision, email, _saved_at in _STEPS:
             if action == 'create':
-                response = await client.post(root, headers=headers[actor], json=first_body)
+                response = await client.post(
+                    root, headers=headers[actor] | {'Idempotency-Key': str(uuid4())}, json=first_body
+                )
                 assert response.status_code == 201
                 body = response.json()
                 item_id = UUID(body['id'])
@@ -249,7 +251,7 @@ async def test_catalog_saved_email_preserves_email_norm(
     headers = await issue_session_headers(isolated_db, writer)
     root = f'{API}/projects/{project.id}/{_collection(entity)}'
     async with client_for_console() as client:
-        created = await client.post(root, headers=headers, json=_bodies(entity)[0])
+        created = await client.post(root, headers=headers | {'Idempotency-Key': str(uuid4())}, json=_bodies(entity)[0])
         assert created.status_code == 201
         body = created.json()
         assert body['savedByEmail'] == stored_email

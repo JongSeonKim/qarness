@@ -1,11 +1,23 @@
-import { useQuery } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
-import { type MouseEvent, type ReactNode, type RefObject, useEffect, useRef, useState } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useNavigate } from '@tanstack/react-router'
+import {
+  type MouseEvent,
+  type ReactNode,
+  type RefObject,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
+import { toast } from 'sonner'
 
-import { AccountError } from '@/api/accounts'
+import { AccountError, tabUser } from '@/api/accounts'
 import {
   caseDetail,
   caseEditQuery,
+  catalogError,
   createCase,
   editCase,
   projectList,
@@ -13,7 +25,7 @@ import {
   testCases,
   tools,
 } from '@/api/catalog'
-import type { CaseDetail, ProjectView } from '@/api/schema.gen'
+import type { CaseDetail, CaseInput, ProjectView } from '@/api/schema.gen'
 import { categoryKey, categoryLabel, DELETED_CATEGORY_MESSAGE, sortCategories } from '@/domain/category'
 import { DefinitionDiff } from '@/domain/definition-diff'
 import { useTcCategories } from '@/domain/tc-categories'
@@ -28,16 +40,46 @@ import { BaseRevision, CatalogForm } from '@/features/catalog/catalog-form'
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
 import { MarkdownField } from '@/features/catalog/markdown-field'
 import { StepEditor, type StepEditorHandle } from '@/features/catalog/step-editor'
+import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { Input } from '@/ui/input'
-import { revealErrorInMain } from '@/ui/main-scroll'
+import { revealErrorInMain, revealInMain } from '@/ui/main-scroll'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 import { SectionCard } from '@/ui/section-card'
 import { TagPicker } from '@/ui/tag-picker'
 
+import { type CaseDraft, CaseDraftContext } from './case-draft'
 import { CatalogRefusalNotice } from './catalog-notice'
 const MAX_CATEGORIES = 10
+const CREATE_REPLAY_NOTICE = 'tc-create-replay'
+
+function mayHaveCreated(error: unknown) {
+  return !(error instanceof AccountError) || !error.answered || error.status >= 500
+}
+
+function CreateReplayNotice({ detail, onContinue }: { detail: CaseDetail | null; onContinue: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    ref.current?.focus({ preventScroll: true })
+    revealInMain(ref.current)
+  }, [])
+
+  return (
+    <Alert ref={ref} variant="warning" id={CREATE_REPLAY_NOTICE} tabIndex={-1} className="gap-2 break-words">
+      <p>
+        {detail
+          ? `앞서 보낸 내용으로 이미 만들었습니다(${detail.key}). 고친 내용은 저장하지 않았습니다.`
+          : '앞서 보낸 내용으로 이미 만들었습니다. 고친 내용은 저장하지 않았고, TC 목록으로 가면 사라집니다. 필요한 내용을 먼저 복사하세요.'}
+      </p>
+      <div>
+        <Button type="button" variant="outline" onClick={onContinue}>
+          {detail ? `${detail.key} 편집에서 이어 쓰기` : 'TC 목록 보기'}
+        </Button>
+      </div>
+    </Alert>
+  )
+}
 
 /** 서버가 분류와 Tool의 순서를 구분하지 않아 고른 항목만 비교한다. */
 function sameIds(left: string[], right: string[]) {
@@ -119,19 +161,36 @@ function CaseForm({
   isAdmin,
   project,
   current,
+  draft,
   withheld: detailWithheld = false,
 }: {
   userId: string
   isAdmin: boolean
   project: ProjectView
   current?: CaseDetail
+  draft?: CaseDraft
   /** TC 상세의 접근이 거절돼 바깥에서 폼을 감춘 상태다. */
   withheld?: boolean
 }) {
   // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
-  const [initial] = useState(current)
+  const [initial] = useState(draft?.base ?? current)
+  const [createKey] = useState(() => (current ? null : crypto.randomUUID()))
+  const firstAttempt = useRef<{ input: CaseInput; stepKeys: string[] } | null>(null)
+  const [replayed, setReplayed] = useState<{ detail: CaseDetail | null; stepNos: Map<string, number> } | null>(null)
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const draftScope = useContext(CaseDraftContext)
+  const createRequest = useRef<AbortController | null>(null)
+  const createToastId = useId()
+  useEffect(
+    () => () => {
+      createRequest.current?.abort()
+      toast.dismiss(createToastId)
+    },
+    [createToastId],
+  )
   const categoryList = useTcCategories(userId, project.id)
-  const [categoryIds, setCategoryIds] = useState(() => initial?.categoryIds ?? [])
+  const [categoryIds, setCategoryIds] = useState(() => draft?.input.categoryIds ?? initial?.categoryIds ?? [])
   // 목록에서 사라진 선택도 마지막으로 알던 이름을 보인다.
   const [knownNames, setKnownNames] = useState(
     () => new Map(initial?.categories.map((item) => [item.id, item.name]) ?? []),
@@ -168,12 +227,12 @@ function CaseForm({
   const nameInput = useRef<HTMLInputElement>(null)
   const [nameFocusRequest, setNameFocusRequest] = useState(0)
   const stepEditor = useRef<StepEditorHandle>(null)
-  const [name, setName] = useState(initial?.name ?? '')
-  const [outline, setOutline] = useState(initial?.outlineMarkdown ?? '')
-  const [outlineOpen, setOutlineOpen] = useState(() => (initial?.outlineMarkdown ?? '').trim() !== '')
+  const [name, setName] = useState(draft?.input.name ?? initial?.name ?? '')
+  const [outline, setOutline] = useState(draft?.input.outlineMarkdown ?? initial?.outlineMarkdown ?? '')
+  const [outlineOpen, setOutlineOpen] = useState(() => outline.trim() !== '')
   const [outlinePreview, setOutlinePreview] = useState(false)
-  const [exclusive, setExclusive] = useState(initial?.exclusiveRun ?? false)
-  const [toolIds, setToolIds] = useState(() => [...new Set(initial?.toolIds ?? [])])
+  const [exclusive, setExclusive] = useState(draft?.input.exclusiveRun ?? initial?.exclusiveRun ?? false)
+  const [toolIds, setToolIds] = useState(() => [...new Set(draft?.input.toolIds ?? initial?.toolIds ?? [])])
   const showTools =
     toolsFailed || retryingTools || !!available.data?.length || (available.data !== undefined && toolIds.length > 0)
   const toolsWereShown = useRef(showTools)
@@ -251,26 +310,84 @@ function CaseForm({
     return stepsValid
   }
 
-  function save(_form: FormData, latest?: CaseDetail) {
-    const steps = stepEditor.current?.getSteps() ?? []
-    const keptStepNos = latest ? new Set(latest.steps.map((step) => step.stepNo)) : null
-    const input = {
+  function readInput(steps = stepEditor.current?.getSteps() ?? []): CaseInput {
+    return {
       name,
       categoryIds,
       outlineMarkdown: outline,
       exclusiveRun: exclusive,
-      steps: keptStepNos
-        ? steps.map((step) =>
+      steps,
+      toolIds,
+    }
+  }
+
+  async function save(_form: FormData, latest?: CaseDetail) {
+    const input = readInput()
+    if (initial) {
+      const keptStepNos = latest && new Set(latest.steps.map((step) => step.stepNo))
+      const steps = keptStepNos
+        ? input.steps.map((step) =>
             typeof step.stepNo === 'number' && !keptStepNos.has(step.stepNo)
               ? { title: step.title, bodyMarkdown: step.bodyMarkdown }
               : step,
           )
-        : steps,
-      toolIds,
+        : input.steps
+      return editCase(project.id, initial.id, {
+        ...input,
+        steps,
+        expectedRevision: latest?.revision ?? initial.revision,
+      })
     }
-    return initial
-      ? editCase(project.id, initial.id, { ...input, expectedRevision: latest?.revision ?? initial.revision })
-      : createCase(project.id, input)
+
+    if (!createKey || tabUser() !== userId) throw new AccountError('SESSION_EXPIRED', 0, 401)
+    const controller = new AbortController()
+    createRequest.current = controller
+    const attempt = { input, stepKeys: stepEditor.current?.getStepKeys() ?? [] }
+    try {
+      return await createCase(project.id, input, createKey, controller.signal)
+    } catch (error) {
+      if (controller.signal.aborted || tabUser() !== userId) throw error
+      if (error instanceof AccountError && error.code === 'REQUEST_CHANGED') {
+        void queryClient.invalidateQueries({ queryKey: testCases(userId, project.id).queryKey })
+        const first = firstAttempt.current
+        let detail: CaseDetail | null = null
+        if (first) {
+          try {
+            detail = await createCase(project.id, first.input, createKey, controller.signal)
+          } catch {
+            // 만들었다는 응답은 받았으므로 번호 없이 안내한다.
+          }
+        }
+        if (!controller.signal.aborted && tabUser() === userId) {
+          const stepNos = new Map<string, number>()
+          detail?.steps.forEach((step, index) => {
+            const key = first?.stepKeys[index]
+            if (key !== undefined) stepNos.set(key, step.stepNo)
+          })
+          toast.dismiss(createToastId)
+          setReplayed({ detail, stepNos })
+        }
+      } else if (mayHaveCreated(error)) {
+        firstAttempt.current ??= attempt
+      }
+      throw error
+    }
+  }
+
+  function continueAfterCreate() {
+    if (!replayed || !draftScope || tabUser() !== userId) return
+    const { detail, stepNos } = replayed
+    const search = { project: project.key }
+    if (!detail) {
+      void navigate({ to: '/tcs', search, ignoreBlocker: true })
+      return
+    }
+    const keys = stepEditor.current?.getStepKeys() ?? []
+    const input = readInput(
+      stepEditor.current?.getSteps().map((step, index) => ({ ...step, stepNo: stepNos.get(keys[index] ?? '') })) ?? [],
+    )
+    draftScope.setDraft({ base: detail, input })
+    void navigate({ to: '/tcs/$caseId/edit', params: { caseId: detail.id }, search, ignoreBlocker: true })
   }
 
   // 분류 조회가 거절되면 권한을 다시 확인할 때까지 폼을 감춘다. 상태는 남아 돌아오면 그대로 보인다.
@@ -310,6 +427,23 @@ function CaseForm({
           : undefined
       }
       save={save}
+      onSaved={
+        initial
+          ? undefined
+          : (detail) => {
+              if (tabUser() !== userId) return true
+              if (!firstAttempt.current) return false
+              void navigate({
+                to: '/tcs/$caseId',
+                params: { caseId: detail.id },
+                search: { project: project.key },
+                ignoreBlocker: true,
+              })
+              return true
+            }
+      }
+      notice={replayed && <CreateReplayNotice detail={replayed.detail} onContinue={continueAfterCreate} />}
+      saveDescription={replayed ? CREATE_REPLAY_NOTICE : undefined}
       refresh={[
         testCases(userId, project.id).queryKey,
         tcCategories(userId, project.id).queryKey,
@@ -317,9 +451,16 @@ function CaseForm({
       ]}
       validate={validate}
       noValidate
-      saveDisabled={available.data === undefined}
+      saveDisabled={available.data === undefined || replayed !== null}
       loadError={toolsRefusal ? available.error : null}
       onError={(error) => {
+        if (!initial) {
+          if (error instanceof AccountError && error.code === 'REQUEST_CHANGED') return true
+          if (mayHaveCreated(error)) {
+            if (tabUser() === userId) toast.error(catalogError(error), { id: createToastId })
+            return true
+          }
+        }
         if (!(error instanceof AccountError) || error.code !== 'CATEGORY_DELETED') return false
         rejectDeletedCategory()
         void categoryList.refetch()
@@ -377,7 +518,13 @@ function CaseForm({
                 </div>
               )}
             </SectionCard>
-            <StepEditor ref={stepEditor} initialSteps={initial?.steps} locked={saving} onDirtyChange={setStepsDirty} />
+            <StepEditor
+              ref={stepEditor}
+              initialSteps={initial?.steps}
+              draftSteps={draft?.input.steps}
+              locked={saving}
+              onDirtyChange={setStepsDirty}
+            />
           </div>
           <div className="flex min-w-0 flex-col gap-4">
             {showTools && (
@@ -522,7 +669,9 @@ export function CaseCreatePage({ user, project, projects, projectsError, missing
       projectsError={projectsError}
       missingProject={missingProject}
     >
-      {(project) => <CaseForm key={project.id} userId={user.id} isAdmin={user.isAdmin} project={project} />}
+      {(project) => (
+        <CaseForm key={`${user.id}:${project.id}`} userId={user.id} isAdmin={user.isAdmin} project={project} />
+      )}
     </CatalogProjectPage>
   )
 }
@@ -538,6 +687,11 @@ function CaseEditQuery({
   project: ProjectView
   itemId: string
 }) {
+  const draftScope = useContext(CaseDraftContext)
+  const [draft] = useState(() => (draftScope?.draft?.base.id === itemId ? draftScope.draft : undefined))
+  useEffect(() => {
+    if (draftScope?.draft) draftScope.setDraft(null)
+  }, [draftScope])
   const options = caseEditQuery(userId, project.id, itemId)
   const selected = useQuery({ ...options, staleTime: 0, gcTime: 0, retry: false })
   return (
@@ -553,6 +707,7 @@ function CaseEditQuery({
           isAdmin={isAdmin}
           project={project}
           current={current}
+          draft={draft}
           withheld={withheld}
         />
       )}

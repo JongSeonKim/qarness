@@ -43,17 +43,6 @@ def test_a_file_is_classified_as_the_table_says(
     assert evidence.UPLOAD_ANSWERS[verdict.state] == answer
 
 
-@pytest.mark.parametrize(('last', 'state', 'reason'), [(0, 'registered', None), (1, 'quarantined', 'unchecked')])
-def test_compressed_texts_share_one_limit_for_the_file(
-    last: int, state: evidence.FileState, reason: str | None
-) -> None:
-    """Add up what the compressed chunks of one file inflate to, whichever kind they are."""
-    half = 524288
-    meta = [['zTXt', 'a', [{'s': 'a', 'n': half}]], ['iTXtz', 'b', [{'s': 'a', 'n': half + last}]]]
-
-    assert evidence.classify_file('png', sample_png(meta)) == evidence.FileVerdict(state, reason)
-
-
 def test_nothing_is_inflated_once_the_file_limit_is_passed() -> None:
     """Leave a later stream unopened, so that even a broken one is not found to be damaged."""
     meta = [['zTXt', 'a', [{'s': 'a', 'n': 524288}]], ['zTXt', 'b', [{'s': 'a', 'n': 524289}]]]

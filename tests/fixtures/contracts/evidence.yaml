@@ -1,4 +1,5 @@
 # qarness-bmad 6f441b5 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
+# PNG compressed text vectors in evidence_files: qarness-bmad 8354dad, same file.
 # finish의 저장. [PUT과 등록의 결과, 재조회. 하지 않으면 null, 객체, 행의 상태, 답]. 답이 stored면 저장된 상태로 complete나 failed를 준다.
 finish_saves:
   - [registered, null, keep, registered, stored]
@@ -154,6 +155,11 @@ evidence_files:
   - [png, {png: {meta: [[eXIf, null, ['MM ', 'AK', 'IA', {s: Q7, n: 8}]]]}}, quarantined, known_token, complete]
   - [png, {png: {meta: [[zTXt, Comment, [{s: a, n: 1048577}]]]}}, quarantined, unchecked, complete]
   - [png, {png: {meta: [[zTXt, Comment, [{s: a, n: 1048576}]]]}}, registered, null, complete]
+  - [png, {png: {meta: [[zTXt, Comment, [{s: a, n: 524288}]], [iTXtz, Title, [{s: a, n: 524288}]]]}}, registered, null, complete]  # 합계가 상한과 같다.
+  - [png, {png: {meta: [[zTXt, Comment, [{s: a, n: 524288}]], [iTXtz, Title, [{s: a, n: 524289}]]]}}, quarantined, unchecked, complete]  # 하나씩은 상한보다 작다.
+  - [png, {png: {meta: [[tEXt, Title, [{s: a, n: 1048577}]], [zTXt, Comment, [{s: a, n: 1048576}]]]}}, registered, null, complete]  # 압축하지 않은 글은 세지 않는다.
+  - [png, {png: {meta: [[zTXt, Comment, [{s: a, n: 1048577}]]], damage: bad_ztxt}}, quarantined, unchecked, complete]  # 넘은 뒤의 압축 글은 풀지 않는다.
+  - [png, {png: {meta: [[zTXt, Comment, [{s: a, n: 524288}]], [zTXt, Title, [{s: a, n: 524289}]]], damage: tail}}, missing, png_damaged, failed]  # 구조는 끝까지 본다.
   - [png, {png: {meta: [[tEXt, password, ['qwer', '1234']], [zTXt, Comment, [{s: a, n: 1048577}]]]}}, quarantined, unchecked, complete]
   - [png, {png: {meta: [[zTXt, Comment, [{s: a, n: 1048577}]]], damage: tail}}, missing, png_damaged, failed]
   - [png, {hex: ''}, missing, empty, failed]

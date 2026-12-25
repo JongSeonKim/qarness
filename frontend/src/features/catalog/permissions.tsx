@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
@@ -46,6 +46,11 @@ function RetryError({ message, busy, onRetry }: { message: string; busy: boolean
   )
 }
 
+function hasUnknownProjects(projects: ProjectView[], ids: Iterable<string>) {
+  const known = new Set(projects.map(({ id }) => id))
+  return [...ids].some((id) => !known.has(id))
+}
+
 function PermissionEditor({
   member,
   projects,
@@ -53,6 +58,7 @@ function PermissionEditor({
   refreshSession,
   reloadSession,
   refetchMembers,
+  refetchProjects,
   restoreFocus,
 }: {
   member: UserAccess
@@ -60,13 +66,15 @@ function PermissionEditor({
   currentUserId: string
   refreshSession: () => Promise<void>
   reloadSession: () => Promise<void>
-  refetchMembers: () => Promise<unknown>
+  refetchMembers: UseQueryResult<UserAccess[]>['refetch']
+  refetchProjects: UseQueryResult<ProjectView[]>['refetch']
   restoreFocus: (event: Event) => void
 }) {
   const queryClient = useQueryClient()
   const checkboxPrefix = useId()
   const [roleDraft, setRoleDraft] = useState<UserAccess['role'] | null>(null)
-  const [selectionDraft, setSelectionDraft] = useState<string[] | null>(null)
+  const [projectChanges, setProjectChanges] = useState(() => new Map<string, boolean>())
+  const [accessReadError, setAccessReadError] = useState('')
   const [savingType, setSavingType] = useState<'role' | 'access' | null>(null)
   const savingRef = useRef(false)
   const [roleError, setRoleError] = useState('')
@@ -75,8 +83,26 @@ function PermissionEditor({
   const [accessSaved, setAccessSaved] = useState(false)
   const saving = savingType !== null
   const role = roleDraft ?? member.role
-  const selected = selectionDraft ?? member.projectIds
-  const projectIds = new Set(projects.map((project) => project.id))
+  const selected = new Set(member.projectIds)
+  for (const [id, checked] of projectChanges) {
+    if (checked) selected.add(id)
+    else selected.delete(id)
+  }
+
+  const addedProjectIds = [...projectChanges].filter(([, checked]) => checked).map(([id]) => id)
+  const unknownProjects = hasUnknownProjects(projects, [...member.projectIds, ...addedProjectIds])
+
+  async function refreshAccess() {
+    const [latestMembers, latestProjects] = await Promise.all([refetchMembers(), refetchProjects()])
+    if (latestMembers.isError || latestProjects.isError) {
+      setAccessReadError(catalogError(latestMembers.error ?? latestProjects.error))
+      return
+    }
+
+    const latest = latestMembers.data?.find(({ id }) => id === member.id)
+    const missing = hasUnknownProjects(latestProjects.data ?? [], [...(latest?.projectIds ?? []), ...addedProjectIds])
+    setAccessReadError(missing ? catalogError(null) : '')
+  }
 
   async function reflectSaved(patch: Partial<Pick<UserAccess, 'role' | 'projectIds'>>) {
     const key = accessList(currentUserId).queryKey
@@ -125,20 +151,30 @@ function PermissionEditor({
     }
   }
 
-  async function submitAccess() {
-    if (savingRef.current) return
-    const nextProjectIds = selected.filter((id) => projectIds.has(id))
+  async function submitAccess(retryRead = false) {
+    if (savingRef.current || (!retryRead && accessReadError)) return
     savingRef.current = true
     setSavingType('access')
-    setAccessError('')
+    if (!retryRead) setAccessError('')
     setAccessSaved(false)
     try {
-      await saveAccess(member.id, nextProjectIds)
-      setSelectionDraft(null)
+      // 체크 목록에 아직 보이지 않는 권한이 있다면 목록만 갱신하고 다시 확인할 기회를 준다.
+      if (retryRead || unknownProjects) {
+        await refreshAccess()
+        return
+      }
+      const nextProjectIds = projects.filter(({ id }) => selected.has(id)).map(({ id }) => id)
+      await saveAccess(member.id, { projectIds: nextProjectIds, expectedProjectIds: member.projectIds })
+      setProjectChanges(new Map())
       setAccessSaved(true)
       await reflectSaved({ projectIds: nextProjectIds })
     } catch (error) {
-      await handleSaveFailure(error, setAccessError)
+      if (error instanceof AccountError && error.code === 'STALE_REVISION') {
+        setAccessError('다른 관리자가 먼저 바꿔서 저장하지 않았습니다. 체크를 확인하고 다시 저장하세요.')
+        await refreshAccess()
+      } else {
+        await handleSaveFailure(error, setAccessError)
+      }
     } finally {
       savingRef.current = false
       setSavingType(null)
@@ -153,13 +189,14 @@ function PermissionEditor({
   }
 
   function toggleProject(projectId: string, checked: boolean) {
-    setSelectionDraft((current) => {
-      const base = current ?? member.projectIds
-      if (checked) return base.includes(projectId) ? base : [...base, projectId]
-      return base.filter((id) => id !== projectId)
+    setProjectChanges((current) => {
+      const changes = new Map(current)
+      if (checked === member.projectIds.includes(projectId)) changes.delete(projectId)
+      else changes.set(projectId, checked)
+      return changes
     })
     setAccessSaved(false)
-    setAccessError('')
+    if (!accessReadError) setAccessError('')
   }
 
   return (
@@ -223,7 +260,7 @@ function PermissionEditor({
                       <div key={project.id} className="flex min-w-0 items-center gap-2">
                         <Checkbox
                           id={checkboxId}
-                          checked={selected.includes(project.id)}
+                          checked={selected.has(project.id)}
                           disabled={saving}
                           onCheckedChange={(checked) => toggleProject(project.id, checked === true)}
                         />
@@ -243,7 +280,7 @@ function PermissionEditor({
               <Button
                 variant="outline"
                 type="button"
-                aria-disabled={saving}
+                aria-disabled={saving || !!accessReadError}
                 className={lockedButtonClass}
                 onClick={() => void submitAccess()}
               >
@@ -251,6 +288,9 @@ function PermissionEditor({
               </Button>
             </div>
             {accessError && <p role="alert">{accessError}</p>}
+            {accessReadError && (
+              <RetryError message={accessReadError} busy={saving} onRetry={() => void submitAccess(true)} />
+            )}
             {accessSaved && <p role="status">프로젝트 접근 범위를 저장했습니다.</p>}
           </>
         )}
@@ -413,7 +453,8 @@ export function Permissions({
             currentUserId={userId}
             refreshSession={refreshSession}
             reloadSession={reloadSession}
-            refetchMembers={() => members.refetch({ cancelRefetch: false })}
+            refetchMembers={members.refetch}
+            refetchProjects={projects.refetch}
             restoreFocus={restoreFocus}
           />
         )}

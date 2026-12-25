@@ -141,16 +141,12 @@ async def _apply(
     affected = await rounds.lock_affected(db, target, shared=waiting)
     returned = await execution_work.withdraw_unstarted(db, target, now=now) if disabled else []
     if isinstance(body, ProjectAssignments):
-        reassigned = await _update_assignments(
-            db,
-            actor_id=actor.account.id,
-            actor_role=actor.role,
-            target_id=target,
-            project_ids=body.project_ids,
-            request_id=event,
-        )
+        if not await _update_assignments(
+            db, actor_id=actor.account.id, actor_role=actor.role, target_id=target, body=body, request_id=event
+        ):
+            return
         # An administrator reads every project whatever is assigned.
-        access_changed = reassigned and await accounts.find_human_role(db, target) != 'admin'
+        access_changed = await accounts.find_human_role(db, target) != 'admin'
     await db.flush()
     reason = 'account_disabled' if disabled else 'access_lost'
     replaced, recipients = await _replace(db, actor, target, affected, set(locked), event, now, reason)
@@ -306,15 +302,22 @@ async def _update_assignments(
     actor_id: UUID,
     actor_role: audit.ActorRole,
     target_id: UUID,
-    project_ids: list[UUID],
+    body: ProjectAssignments,
     request_id: UUID,
 ) -> bool:
-    """Replace the assignments and report whether any project was added or removed."""
-    if not await accounts.is_web_account(db, target_id) or not await catalog_projects.active_projects_exist(
-        db, project_ids
-    ):
+    """Replace the assignments the administrator saw and report whether any project was added or removed.
+
+    The caller holds the target's account lock, so the assignments cannot change after they are compared.
+    """
+    current = set(await user_sessions.assigned_projects(db, target_id))
+    # A save sent again after its answer was lost finds its own result, not a conflict.
+    if set(body.project_ids) == current:
+        return False
+    if set(body.expected_project_ids) != current:
+        raise ContractFailureError('STALE_REVISION')
+    if not await catalog_projects.active_projects_exist(db, body.project_ids):
         raise ContractFailureError('NOT_FOUND')
-    changed = await accounts.replace_project_assignments(db, target_id, set(project_ids))
+    changed = await accounts.replace_project_assignments(db, target_id, set(body.project_ids))
     changed_ids = sorted(changed)
     project_names = await catalog_projects.project_names(db, changed_ids)
     audit.record_project_assignments(
@@ -326,4 +329,4 @@ async def _update_assignments(
         project_ids=changed_ids,
         project_names=project_names,
     )
-    return bool(changed)
+    return True

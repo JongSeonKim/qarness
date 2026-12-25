@@ -434,14 +434,16 @@ async def disconnect_pc(  # ruff:ignore[unused-async]
 
 
 async def remove_from_project(
-    person: Person, _project: UUID, administrator: UUID
+    person: Person, project: UUID, administrator: UUID
 ) -> Callable[[], Coroutine[Any, Any, Any]]:
     """Return the change that removes the person from all projects."""
     headers = await issue_session_headers(person.sessions, administrator)
 
     async def change() -> None:
         response = await person.client.put(
-            f'{API}/users/{person.owner_id}/projects', headers=headers, json={'projectIds': []}
+            f'{API}/users/{person.owner_id}/projects',
+            headers=headers,
+            json={'expectedProjectIds': [str(project)], 'projectIds': []},
         )
         assert response.status_code == 204, response.text
 
