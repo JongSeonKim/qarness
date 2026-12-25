@@ -100,13 +100,8 @@ async def _discard_temp(
     await run_to_completion(asyncio.to_thread(uploads.discard, upload_key, round_no=round_no, upload_id=upload_id))
 
 
-async def _phase(db: AsyncSession, found: Any) -> rules.SlotPhase:
-    closed_at = found.closed_at
-    result_hash = found.result_hash
-    if closed_at is None:
-        return 'open' if result_hash is not None else 'before_result'
-    pending = await artifacts_crud.pending_count(db, cast('UUID', found.job_id), found.no)
-    return rules.phase(closed=closed_at is not None, result_accepted=result_hash is not None, has_pending=pending > 0)
+def _phase(found: Any) -> rules.SlotPhase:
+    return rules.phase(closed_by=found.closed_by, result_accepted=found.result_hash is not None)
 
 
 async def _offer(
@@ -178,7 +173,7 @@ async def begin(
     found = await _offer(db, owner_id, epoch, key, changes_round=False)
     if found is None:
         return Outcome(error='stale_dispatch')
-    phase = await _phase(db, found)
+    phase = _phase(found)
     if phase == 'closed_by_server':
         return Outcome(error='stale_dispatch')
     declared = job_spec.declared_paths(cast('dict[str, object]', found.spec))
@@ -236,7 +231,7 @@ async def chunk(
     found = await _offer(db, owner_id, epoch, key, changes_round=False)
     if found is None:
         return Outcome(error='stale_dispatch')
-    phase = await _phase(db, found)
+    phase = _phase(found)
     if phase == 'closed_by_server':
         return Outcome(error='stale_dispatch')
     if phase in ('before_result', 'closed_by_result'):
@@ -274,7 +269,7 @@ async def status(
     found = await _offer(db, owner_id, epoch, key, changes_round=False)
     if found is None:
         return Outcome(error='stale_dispatch')
-    phase = await _phase(db, found)
+    phase = _phase(found)
     if phase == 'closed_by_server':
         return Outcome(error='stale_dispatch')
     declared = job_spec.declared_paths(cast('dict[str, object]', found.spec))
@@ -310,7 +305,7 @@ async def fail(
     found = await _offer(db, owner_id, epoch, key, changes_round=True)
     if found is None:
         return Outcome(error='stale_dispatch')
-    phase = await _phase(db, found)
+    phase = _phase(found)
     if phase == 'closed_by_server':
         return Outcome(error='stale_dispatch')
     declared = job_spec.declared_paths(cast('dict[str, object]', found.spec))
@@ -356,7 +351,7 @@ async def finish_precheck(
     found = await artifacts_crud.offer(db, owner_id, epoch, key.job_id, key.attempt_id, key.assignment_no)
     if found is None:
         return Outcome(error='stale_dispatch')
-    phase = await _phase(db, found)
+    phase = _phase(found)
     if phase == 'closed_by_server':
         return Outcome(error='stale_dispatch')
     declared = job_spec.declared_paths(cast('dict[str, object]', found.spec))
@@ -491,7 +486,7 @@ async def finish_register(
     has_object = file.object_key is not None
     if found is None:
         return Outcome(error='stale_dispatch', delete_object=has_object, cleanup_temp=True)
-    phase = await _phase(db, found)
+    phase = _phase(found)
     if phase == 'closed_by_server':
         return Outcome(error='stale_dispatch', delete_object=has_object, cleanup_temp=True)
     row = await artifacts_crud.artifact(db, plan.ran.job_id, plan.ran.assignment_no, plan.artifact_id, lock=True)

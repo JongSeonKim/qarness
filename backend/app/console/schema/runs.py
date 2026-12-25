@@ -178,7 +178,7 @@ class Cleanup(WireOutput):
     status: Literal['aborted']
     recorded_by: UUID
     recorded_at: UtcOutput
-    reason: str
+    reason: str | None
     preserved_count: int
     exit_confirmed_at: UtcOutput | None
 

@@ -7,7 +7,7 @@ from backend.app.execution.model.rounds import Round, RoundCase
 from backend.app.execution.model.runs import Closure, Job, Run, Stop
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
     from datetime import datetime
     from uuid import UUID
 
@@ -61,6 +61,10 @@ async def launch_state(db: AsyncSession, job_id: UUID) -> tuple[bool, str | None
     return (row is not None, row.exit_state if row is not None else None)
 
 
+async def exit_confirmed_at(db: AsyncSession, job_id: UUID) -> datetime | None:
+    return await db.scalar(select(Launch.exit_confirmed_at).where(Launch.job_id == job_id))
+
+
 async def lock_stop(db: AsyncSession, run_id: UUID) -> Stop | None:
     return await db.scalar(select(Stop).where(Stop.run_id == run_id).with_for_update())
 
@@ -79,6 +83,26 @@ async def record_stop_received(db: AsyncSession, run_id: UUID, now: datetime) ->
         .returning(Stop.run_id)
     )
     return found is not None
+
+
+async def open_retries(db: AsyncSession, run_ids: Collection[UUID], now: datetime) -> None:
+    """Let new attempts of the TCs of these cleaned runs be given to a PC; an earlier time stays."""
+    await db.execute(
+        update(Closure)
+        .where(Closure.run_id.in_(run_ids), Closure.cause == 'cleanup', Closure.retry_open_at.is_(None))
+        .values(retry_open_at=now)
+    )
+
+
+async def held_cleanups(db: AsyncSession, owner_id: UUID) -> Sequence[Row]:
+    """The owner's cleaned runs that still hold their TC back, with the provider each was given to."""
+    return (
+        await db.execute(
+            select(Closure.run_id, Closure.at, Job.spec['provider'].astext.label('provider'))
+            .join(Job, (Job.run_id == Closure.run_id) & (Job.role == 'tc'))
+            .where(Job.owner_id == owner_id, Closure.cause == 'cleanup', Closure.retry_open_at.is_(None))
+        )
+    ).all()
 
 
 async def cancelled_offers(db: AsyncSession, owner_id: UUID, generation: int) -> Sequence[Row]:

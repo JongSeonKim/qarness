@@ -221,7 +221,7 @@ async def test_a_registered_file_is_stored_and_the_last_file_seals_and_judges(
 
 async def _close_assignment(factory: Factory, person: Person) -> None:
     async with factory.begin() as db:
-        await db.execute(update(dispatch_model.Assignment).values(closed_at=person.clock[0]))
+        await db.execute(update(dispatch_model.Assignment).values(closed_at=person.clock[0], closed_by='server'))
 
 
 async def _op_response(person: Person, given: dict[str, Any], op: str, artifact_id: str) -> dict[str, Any]:

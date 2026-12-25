@@ -72,6 +72,10 @@ judgements:
   - [true, claude_code, alpha, succeeded, null, true, true, true, human_stop]
   - [true, claude_code, beta, canceled, cancel, true, false, false, human_stop]
   - [true, codex, alpha, succeeded, null, true, true, false, human_stop]
+  - [false, daemon, null, outcome_unknown, restarted, false, false, false, outcome_unknown]
+  - [false, daemon, null, start_unknown, null, false, false, false, outcome_unknown]
+  - [false, claude_code, beta, outcome_unknown, restarted, false, false, false, model_mismatch]
+  - [true, daemon, null, outcome_unknown, restarted, false, false, false, human_stop]
 # 원본 조회. [요청한 증거, 상태 코드, 오류]
 evidence_reads:
   - [registered, 200, null]

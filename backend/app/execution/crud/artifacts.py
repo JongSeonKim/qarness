@@ -79,6 +79,10 @@ async def pending_count(db: AsyncSession, job_id: UUID, assignment_no: int) -> i
     return await db.scalar(query) or 0
 
 
+async def count_evidence(db: AsyncSession, run_id: UUID) -> int:
+    return await db.scalar(select(func.count()).select_from(Evidence).where(Evidence.run_id == run_id)) or 0
+
+
 async def evidence_for_run(db: AsyncSession, run_id: UUID) -> dict[str, Evidence]:
     rows = await db.scalars(select(Evidence).where(Evidence.run_id == run_id))
     return {row.artifact_id: row for row in rows}

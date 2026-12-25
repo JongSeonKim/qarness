@@ -1,10 +1,10 @@
-"""Cancel a waiting attempt or stop a running one, with idempotency and the post-commit cancellation notice."""
+"""Cancel a waiting attempt, stop a running one or clean one up, each once for its idempotency key."""
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from backend.app.console.schema.rounds import CancelWaiting, Reason, WaitingCancelled
-from backend.app.console.schema.runs import StopView
+from backend.app.console.schema.runs import Cleanup, StopView
 from backend.app.console.service import project_access, rounds, task_claims
 from backend.app.execution.service import actions as execution_actions
 from backend.app.system.service import replay
@@ -29,7 +29,7 @@ type Notify = Callable[[CancelNotice], Awaitable[bool]]
 class _Prepared:
     target: execution_actions.Target | None
     request: replay.Request
-    restored: WaitingCancelled | StopView | None
+    restored: WaitingCancelled | StopView | Cleanup | None
 
 
 async def _prepare(
@@ -51,7 +51,7 @@ async def _prepare(
     previous = await replay.find_round(db, identity.account_id, digest)
     if previous is not None:
         restored = await rounds.restore_request(db, actor, previous, request)
-        if not isinstance(restored, WaitingCancelled | StopView):
+        if not isinstance(restored, WaitingCancelled | StopView | Cleanup):
             raise ContractFailureError('REQUEST_CHANGED')
         return _Prepared(target, request, restored)
     if target is None:
@@ -147,6 +147,53 @@ async def stop(
         notice = result.notice
     if notice is not None and notify is not None:
         await notify(notice)
+    return answer
+
+
+async def clean_up(
+    factory: SessionFactory,
+    identity: sessions.SessionIdentity,
+    run_id: UUID,
+    body: Reason,
+    key: str,
+    *,
+    operation: str,
+) -> Cleanup:
+    """End a running attempt whose PC cannot, without telling the PC: it learns of it when it next reconciles."""
+    async with request_transaction(factory) as db:
+        prepared = await _prepare(db, identity, run_id, body, key, operation=operation)
+        if prepared.restored is not None:
+            assert isinstance(prepared.restored, Cleanup)
+            return prepared.restored
+        assert prepared.target is not None
+        now = user_daemon.now_utc()
+        links = await user_daemon.read_links(db, [prepared.target.requester_id], now=now)
+        link = links.get(prepared.target.requester_id)
+        result = await execution_actions.record_cleanup(
+            db,
+            run_id,
+            expected_attempt_no=body.expected_attempt_no,
+            actor_id=identity.account_id,
+            reason=body.reason,
+            connection=link.connection if link is not None else 'none',
+            now=now,
+        )
+        await task_claims.signal(db, result.changes, now)
+        answer = Cleanup(
+            run_id=result.run_id,
+            status='aborted',
+            recorded_by=identity.account_id,
+            recorded_at=result.recorded_at,
+            reason=body.reason,
+            preserved_count=result.preserved_count,
+            exit_confirmed_at=result.exit_confirmed_at,
+        )
+        replay.save(
+            db,
+            prepared.request,
+            round_id=prepared.target.round_id,
+            result=answer.model_dump(mode='json', by_alias=True),
+        )
     return answer
 
 

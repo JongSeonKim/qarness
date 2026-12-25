@@ -8,6 +8,7 @@ from backend.app.console.api.authorized_writes import (
     AddCasesWrite,
     CancelRunWrite,
     ChooseProfileWrite,
+    CleanUpRunWrite,
     ReplaceAssigneesWrite,
     RequestRunsWrite,
     RoundWrite,
@@ -18,6 +19,7 @@ from backend.app.console.schema.rounds import (
     BatchResult,
     CasesAdded,
     ChosenProfile,
+    Cleanup,
     ExecutionView,
     RequestResult,
     RoundAssignees,
@@ -259,4 +261,22 @@ async def stop_run(
         key,
         operation=_operation(request, run_id=run_id),
         notify=request.app.state.control_connections.notify_cancel,
+    )
+
+
+@router.post('/runs/{run_id}/cleanup', dependencies=[RequireOrigin])
+async def clean_up_run(
+    request: Request,
+    run_id: UUID,
+    command: CleanUpRunWrite,
+    factory: CurrentSessionFactory,
+) -> Cleanup:
+    body, key = command.body
+    return await run_actions.clean_up(
+        factory,
+        command.actor.identity,
+        run_id,
+        body,
+        key,
+        operation=_operation(request, run_id=run_id),
     )

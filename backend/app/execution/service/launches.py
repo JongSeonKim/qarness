@@ -256,6 +256,9 @@ async def report_progress(
     round_row = await rounds.lock_for_request(db, found.project_id, found.round_id, changes_round=False)
     found = await launches_crud.offer(db, owner_id, generation, key.job_id, key.attempt_id, key.assignment_no)
     assert found is not None  # Offers are closed but never removed.
+    # An offer the server withdrew takes no report, even one it would have accepted unchanged before.
+    if _closure(found) == 'closed_by_server':
+        return 'stale_dispatch', Changes()
     if found.result_hash is not None:
         return 'accepted', Changes()
     if found.closed_at is not None:
@@ -536,6 +539,7 @@ async def _apply_updates(
             continue
         if outcome == 'record_only':
             await _confirm_recorded_exit(db, found, update)
+            await actions_crud.open_retries(db, [found.run_id], now)
         elif outcome == 'end_run':
             ended_runs.append(await _end_confirmed_run(db, found, update, now=now))
             ended_rounds.add((found.round_id, found.project_id))

@@ -237,6 +237,21 @@ async def _stop_run(
 StopRunWrite = Annotated[AuthorizedWrite[tuple[Reason, str]], Depends(_stop_run)]
 
 
+async def _clean_up_run(
+    request: Request,
+    factory: CurrentSessionFactory,
+    run_id: UUID,
+    body: Reason,
+    idempotency_key: Annotated[str, Header()],
+) -> AuthorizedWrite[tuple[Reason, str]]:
+    if not idempotency_key.strip():
+        raise ContractFailureError('INVALID_PAYLOAD')
+    return await authorize_write(request, factory, (body, idempotency_key), human_only=True)
+
+
+CleanUpRunWrite = Annotated[AuthorizedWrite[tuple[Reason, str]], Depends(_clean_up_run)]
+
+
 async def _add_cases(
     request: Request,
     factory: CurrentSessionFactory,

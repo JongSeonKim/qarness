@@ -36,6 +36,7 @@ from backend.app.daemon.schema.control import (
     validate_control_request,
 )
 from backend.app.daemon.service import artifact_finish
+from backend.app.execution.service import device_work as execution_work
 from backend.app.execution.service import launches as execution_launches
 from backend.app.execution.service import results as execution_results
 from backend.app.user.service import daemon as user_daemon
@@ -854,6 +855,11 @@ async def _handle_heartbeat(
     if isinstance(receipt, Refusal):
         return _error_reply(envelope, receipt.code, session_id=session_id)
     if receipt.stored:
+        # The first entry of a provider is the one the console reads.
+        used: dict[str, int] = {usage.provider: usage.used for usage in reversed(heartbeat.capacity.providers)}
+        await execution_work.take_capacity(
+            db, receipt.owner_id, used, observed_at=heartbeat.observed_at, received_at=receipt.received_at
+        )
         await environment.publish_view(
             db, receipt.owner_id, now=receipt.received_at, review_dispatch_enabled=review_dispatch_enabled
         )

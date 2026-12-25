@@ -69,6 +69,11 @@ class Closure(Base):
             "'human_stop','waiting_cancelled','device_replaced','cleanup')",
             name='ck_closure_cause',
         ),
+        CheckConstraint('preserved_count >= 0', name='ck_closure_preserved_count'),
+        CheckConstraint(
+            "(cause = 'cleanup') = (preserved_count IS NOT NULL) AND (cause = 'cleanup' OR retry_open_at IS NULL)",
+            name='ck_closure_cleanup',
+        ),
     )
     run_id: Mapped[UUID] = mapped_column(ForeignKey('run.id'), primary_key=True)
     # The person who ended it; none when the PC or the server did.
@@ -77,6 +82,9 @@ class Closure(Base):
     cause: Mapped[str] = mapped_column(Text)
     # The sentence a person wrote when ending it; none when the PC or the server did.
     reason: Mapped[str | None] = mapped_column(Text)
+    # Only of a cleanup: the evidence it kept, and when another attempt of the TC may first be given to a PC.
+    preserved_count: Mapped[int | None]
+    retry_open_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Stop(Base):

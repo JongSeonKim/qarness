@@ -884,6 +884,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/console/runs/{run_id}/cleanup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Clean Up Run */
+        post: operations["clean_up_run"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/author/tools/{tool}": {
         parameters: {
             query?: never;
@@ -1696,7 +1713,7 @@ export interface components {
              */
             recordedAt: string;
             /** Reason */
-            reason: string;
+            reason: string | null;
             /** Preservedcount */
             preservedCount: number;
             /** Exitconfirmedat */
@@ -7487,7 +7504,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["RoundCreated"] | components["schemas"]["ChosenProfile"] | components["schemas"]["CasesAdded"] | components["schemas"]["RoundAssignees"] | components["schemas"]["BatchResult"] | components["schemas"]["WaitingCancelled"] | components["schemas"]["StopView"];
+                    "application/json": components["schemas"]["RoundCreated"] | components["schemas"]["ChosenProfile"] | components["schemas"]["CasesAdded"] | components["schemas"]["RoundAssignees"] | components["schemas"]["BatchResult"] | components["schemas"]["WaitingCancelled"] | components["schemas"]["StopView"] | components["schemas"]["Cleanup"];
                 };
             };
             /** @description 콘솔 요청 오류 */
@@ -8072,6 +8089,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StopView"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+            /** @description 콘솔 요청 오류 */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ContractError"];
+                };
+            };
+        };
+    };
+    clean_up_run: {
+        parameters: {
+            query?: never;
+            header: {
+                "idempotency-key": string;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Reason"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Cleanup"];
                 };
             };
             /** @description 콘솔 요청 오류 */
