@@ -66,7 +66,7 @@ async def record_view_changes(
         kind, generation, version = daemon
         entries.append(_Entry('self', user_id, kind, user_id, version, generation=generation))
     entries.extend(_workload_entries({user_id: workload}))
-    entries.extend(_Entry('self', user, 'inbox.changed', user, None) for user in sorted(inbox))
+    entries.extend(_inbox_entries(inbox))
     await _record(db, entries, now)
 
 
@@ -91,6 +91,11 @@ def _workload_entries(work: Mapping[UUID, Collection[workload_rules.Cause]]) -> 
         for owner, causes in sorted(work.items())
         if (signal := workload_rules.signal_for(causes)) is not None
     ]
+
+
+def _inbox_entries(users: Collection[UUID]) -> list[_Entry]:
+    """One ``inbox.changed`` for each person whose received work reads differently."""
+    return [_Entry('self', user, 'inbox.changed', user, None) for user in sorted(users)]
 
 
 async def _record(db: AsyncSession, entries: Sequence[_Entry], now: datetime) -> None:
@@ -214,7 +219,7 @@ async def record_run_added(
         _Entry('project', project_id, 'run.changed', run_id, 1),
         _Entry('project', project_id, 'round.changed', round_id, round_version),
         *_workload_entries({requester_id: {'membership'}}),
-        *(_Entry('self', user, 'inbox.changed', user, None) for user in sorted(inbox)),
+        *_inbox_entries(inbox),
     ]
     await _record(db, entries, now)
 
@@ -235,7 +240,7 @@ async def record_changes(
     shared = [(*item, 'round.changed') for item in rounds] + [(*item, 'run.changed') for item in runs]
     entries = [_Entry('project', project, kind, key, version) for project, key, version, kind in sorted(shared)]
     entries.extend(_workload_entries(work or {}))
-    entries.extend(_Entry('self', user, 'inbox.changed', user, None) for user in sorted(users))
+    entries.extend(_inbox_entries(users))
     await _record(db, entries, now)
 
 
