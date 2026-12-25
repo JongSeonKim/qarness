@@ -80,6 +80,7 @@
 - 작업 브랜치는 `.worktrees/` 아래 워크트리에서 다룬다. 워크트리는 `wt switch --create <브랜치>`나 paseo로 만들고, 새 워크트리는 `paseo.json`의 준비 명령(`backend/.env` 복사, Python·웹 의존성 설치, CodeGraph 색인)을 거친 뒤 쓴다.
 - 앞 PR에 의존하면 해당 PR의 작업 브랜치에서 분기하고 그 브랜치를 기준으로 PR을 연다. 앞 PR이 병합되면 PR의 기준 브랜치를 `dev`로 바꾼다.
 - PR 하나는 한 가지 목적만 담는다.
+- 서버(`backend/`)와 화면(`frontend/`)을 모두 바꾸는 작업은 둘로 나눠 서로 다른 작업자에게 맡기고 PR도 나눈다. 서버를 먼저 합치고 화면이 그 위에서 이어 간다. 서버만 합치면 지금 화면이 깨지는 변경은 두 PR이 모두 준비된 뒤 이어서 합친다. 한쪽만 바꾸는 작업은 한 명이 맡는다.
 - 커밋 메시지와 PR 제목은 Conventional Commits 형식으로 쓴다. 종류와 범위는 영문, 설명은 한국어다. 예: `feat(user): 첫 관리자 설정을 한 번에 처리한다`.
 
 ## 절차 규칙
@@ -88,8 +89,9 @@
 - 오케스트레이터가 다른 모델의 리뷰와 병합 결과 트리의 전체 로컬 검사 통과를 확인한 뒤 병합 커밋으로 `dev`에 병합한다. 개발·리뷰 에이전트는 병합하지 않는다.
 - 소유자가 지시할 때만 `dev`를 `main`에 병합한다. `main`에 직접 push하지 않는다.
 - CI는 `main` push와 Merge Queue에서 전체 검사를 실행한다. `main` 대상 PR은 변경 경로로 검사 범위를 정한다. 수동 `workflow_dispatch`는 `refs/heads/main`에서만 허용한다. `dev` 대상 PR은 로컬에서 검증한다.
-- 모든 PR 본문에 로컬 `uv run prek run --all-files`, `qarness-web-ci`에서 실행한 `QARNESS_WEB_TEST_POSTGRES=1 uv run pytest`, `pnpm --dir frontend test` 결과를 기록한다.
-- 모든 PR 본문에 독립 wheel 설치 시험 `QARNESS_WEB_TEST_POSTGRES=1 QARNESS_WEB_TEST_FAIL_ON_POSTGRES_SKIP=1 uv run --locked pytest -n0 -p tests.conftest -p tests.integration.conftest tools/author_mcp/tests/test_installed_wheel.py` 명령과 결과도 기록한다.
+- 아래 문서만 바꾼 PR을 뺀 모든 PR 본문에 로컬 `uv run prek run --all-files`, `qarness-web-ci`에서 실행한 `QARNESS_WEB_TEST_POSTGRES=1 uv run pytest`, `pnpm --dir frontend test` 결과를 기록한다.
+- 같은 PR 본문에 독립 wheel 설치 시험 `QARNESS_WEB_TEST_POSTGRES=1 QARNESS_WEB_TEST_FAIL_ON_POSTGRES_SKIP=1 uv run --locked pytest -n0 -p tests.conftest -p tests.integration.conftest tools/author_mcp/tests/test_installed_wheel.py` 명령과 결과도 기록한다.
+- `AGENTS.md`와 `docs/`·`.agents/` 아래 `.md` 파일만 바꾼 PR은 `uv run prek run --all-files`만 돌려 본문에 결과를 기록한다. 병합 결과 트리도 이 검사로 확인한다. 다른 파일이 하나라도 섞이면 전체 검사를 돌린다. `README.md`는 이미지나 패키지에 들어갈 수 있어 이 예외에 넣지 않는다.
 - `deploy/preview*`, `deploy/supabase-root-2021-ca.crt`, DB 접속 코드·설정(`backend/database/connection.py`, `backend/database/db.py`, `backend/core/conf.py`의 DB 설정), `backend/alembic/env.py`를 바꾼 PR은 `QARNESS_WEB_TEST_POSTGRES=1 uv run pytest -m preview` 결과를 본문에 기록한다.
 - `main`의 CI가 실패하면 다른 작업보다 먼저 복구한다.
 - 게시할 때마다 소유자가 대상 SHA·검사 결과·산출물 digest를 확인해 승인한다. 게시 실행은 소유자가 `main`에서 수동 `workflow_dispatch`로 시작한다. 재실행에도 새 승인이 필요하다. PR, 일반 push, 태그 push는 게시를 시작하지 않는다.
@@ -101,6 +103,8 @@
 - 서버·DB·작성 MCP는 [API 스킬](.agents/skills/qarness-web-api/SKILL.md), 서버·계약 테스트는 [API 테스트 스킬](.agents/skills/qarness-web-api-test/SKILL.md)을 읽는다.
 - React 콘솔은 [프런트엔드 스킬](.agents/skills/qarness-web-frontend/SKILL.md), 콘솔 테스트는 [프런트엔드 테스트 스킬](.agents/skills/qarness-web-frontend-test/SKILL.md)을 읽는다.
 
+- 요청한 변경에 필요한 코드만 고친다. 주변 코드 정리나 새 추상화가 필요해 보이면 직접 하지 말고 PR 본문이나 보고에 적는다. 계약을 바꿀 때 호출하는 쪽을 함께 고치는 것은 필요한 변경에 든다.
+- 작업 중에는 바꾼 부분과 관련된 시험만 돌리고, 전체 검사는 PR에 올릴 커밋에서 한 번 돌린다. 같은 커밋에서 통과한 시험은 다시 돌리지 않는다. 실패나 흔들림을 조사할 때는 예외다.
 - 호출자와 사용자가 의존하는 동작을 가장 좁은 계층에서 테스트한다. 선언·구현·기존 테스트를 되풀이하지 않는다.
 - 지운 기능·옛 이름이 없음을 확인하는 시험은 쓰지 않는다. 현행 계약의 동작만 시험한다.
 - Python 서식과 import 순서는 Ruff, 웹은 Prettier와 ESLint를 따른다.
