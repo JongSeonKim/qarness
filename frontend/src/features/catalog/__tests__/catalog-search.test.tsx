@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import { testCases } from '@/api/catalog'
 import type { CaseDetail, CatalogItem, CurrentUser, ProjectView, ToolDetail, ToolListItem } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { caseRunHandlers } from '@/test/case-runs'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
 
@@ -122,6 +123,7 @@ const caseOutput = (item: CatalogItem): CaseDetail => ({
 
 const server = setupServer(
   workloadHandler,
+  ...caseRunHandlers,
   environmentHandler,
   http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
 

@@ -180,8 +180,6 @@ async def _record(db: AsyncSession, entries: Sequence[_Entry], now: datetime) ->
 
 
 def _keep_workload_heads(numbered: CTE) -> CTE:
-    # The row of an owner is first written by a transaction that holds the owner's account lock, a PC sign-in or a run
-    # request, so its foreign key check never makes a heartbeat wait for that lock.
     listed = insert(WorkloadHead).from_select(
         ['owner_id', 'version', 'order_revision'],
         select(numbered.c.id, numbered.c.seq, case((numbered.c.reorder, numbered.c.seq), else_=0)).where(
