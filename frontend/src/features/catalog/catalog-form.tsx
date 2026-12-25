@@ -320,6 +320,9 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   loadLatest,
   compare,
   save,
+  onSaved,
+  notice,
+  saveDescription,
   refresh,
   validate,
   noValidate,
@@ -339,7 +342,10 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   baseRevision?: number
   loadLatest?: (signal: AbortSignal) => Promise<TDetail>
   compare?: (latest: TDetail) => ReactNode
-  save: (form: FormData, latest?: TDetail) => Promise<unknown>
+  save: (form: FormData, latest?: TDetail) => Promise<TDetail>
+  onSaved?: (detail: TDetail) => boolean
+  notice?: ReactNode
+  saveDescription?: string
   refresh: QueryKey[]
   validate?: () => boolean
   noValidate?: boolean
@@ -463,10 +469,10 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
     submitting.current = true
     setPending(true)
     try {
-      await save(form)
+      const detail = await save(form)
       if (mounted.current) setSaved(true)
       await invalidate()
-      if (mounted.current) goToList(true)
+      if (mounted.current && !onSaved?.(detail)) goToList(true)
     } catch (error) {
       handleSaveFailure(error)
     } finally {
@@ -561,7 +567,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
                 type="submit"
                 aria-keyshortcuts="Control+Enter Meta+Enter"
                 aria-disabled={blocked || undefined}
-                aria-describedby={conflict ? CONFLICT_ID : undefined}
+                aria-describedby={conflict ? CONFLICT_ID : saveDescription}
                 className={blocked ? 'opacity-50' : undefined}
                 onClick={(event) => {
                   if (blocked) event.preventDefault()
@@ -585,7 +591,8 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
             onDiscard={discard}
           />
         )}
-        {!!error && (
+        {notice}
+        {!!error && !notice && (
           <p ref={failureNotice} role="alert">
             {catalogError(error)}
           </p>
