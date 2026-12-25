@@ -1,4 +1,4 @@
-# qarness-bmad 997d0a9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
+# qarness-bmad fb82dd6 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
 # The owner-confirmed password limits supersede the upstream length vectors.
 password_length:
   - [7, 2, 422, INVALID_PAYLOAD]
@@ -77,6 +77,8 @@ reactivate:
   - [restricted, user, false, disabled, 4, 4, null, 403, PASSWORD_CHANGE_REQUIRED, 4]
   - [revoked, user, false, disabled, 4, 4, null, 401, SESSION_EXPIRED, 4]
   - [admin, user, false, disabled, 4, 0, null, 422, INVALID_PAYLOAD, 4]
+  - [user, user, false, disabled, 4, 0, null, 403, FORBIDDEN, 4]
+  - [revoked, user, false, disabled, 4, 0, null, 401, SESSION_EXPIRED, 4]
   - [admin, user, false, disabled, 4, 4, author_keys, 503, UNAVAILABLE, 4]
   - [admin, user, false, disabled, 4, 4, success_audit, 503, UNAVAILABLE, 4]
   - [admin, user, false, disabled, 4, 4, commit, 503, UNAVAILABLE, 4]
@@ -122,7 +124,6 @@ own_password_change:
   - [admin_reset, valid, 401, SESSION_EXPIRED, false]
 temporary_use:
   - [[disable, reactivate, login], [401], 0]
-# qarness-bmad e971652: disable, disable_races
 # [행위자, 대상, 본인, 상태, 버전, 요청 버전, 미확정 회차의 담당자, 실패 지점, HTTP, 코드, 최종 버전]
 # 담당자의 null은 맡은 회차 없음, replaced는 남은 담당자나 대체자가 있음, no_candidate는 대체자가 없음이다.
 disable:
@@ -142,6 +143,9 @@ disable:
   - [restricted, user, false, active, 4, 4, null, null, 403, PASSWORD_CHANGE_REQUIRED, 4]
   - [revoked, user, false, active, 4, 4, null, null, 401, SESSION_EXPIRED, 4]
   - [admin, user, false, active, 4, 0, null, null, 422, INVALID_PAYLOAD, 4]
+  - [admin, missing, false, active, 4, 0, null, null, 422, INVALID_PAYLOAD, 4]
+  - [user, user, false, active, 4, 0, null, null, 403, FORBIDDEN, 4]
+  - [revoked, user, false, active, 4, 0, null, null, 401, SESSION_EXPIRED, 4]
   - [admin, user, false, active, 4, 4, null, device_registration, 503, UNAVAILABLE, 4]
   - [admin, user, false, active, 4, 4, replaced, success_audit, 503, UNAVAILABLE, 4]
   - [admin, user, false, active, 4, 4, null, commit, 503, UNAVAILABLE, 4]

@@ -708,19 +708,6 @@ async def test_admin_catalog_list_rejects_missing_project(
     assert_contract_error(response, 404, 'NOT_FOUND')
 
 
-async def test_project_reader_hides_unassigned_project_before_use_case(
-    setup: CatalogSetup, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Keep the path reader's scope check independent of the Tool list use case."""
-    headers = await issue_session_headers(isolated_db, setup.member_id)
-    use_case = AsyncMock(side_effect=AssertionError('The dependency must stop this request'))
-    monkeypatch.setattr(tools, 'list_tools', use_case)
-    async with client_for_console() as client:
-        result = await client.get(f'{API}/projects/{setup.project_id}/tools', headers=headers)
-    assert_contract_error(result, 404, 'NOT_FOUND')
-    use_case.assert_not_awaited()
-
-
 _UUID_WRITE_PATHS = [
     (row[0], row[2]) for row in CASES['catalog_routes'] if row[0].startswith(('POST ', 'PUT ')) and '{' in row[0]
 ] + [

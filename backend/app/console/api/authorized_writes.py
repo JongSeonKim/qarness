@@ -1,19 +1,12 @@
-from typing import Annotated, Literal, NamedTuple
+from typing import Annotated, Literal
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
 from fastapi import Depends, Header, Request
 
-from backend.app.console.schema import ChangeOwnPassword, ChangeTemporaryPassword, CreateUser, ReissuePassword
-from backend.app.console.schema.author_keys import CurrentKey
-from backend.app.console.schema.catalog import (
-    ChangeRole,
-    ProjectAssignments,
-)
 from backend.app.console.schema.daemon_pairing import Approval, DeviceCode
 from backend.app.console.schema.environment import Revoke
 from backend.app.console.schema.inbox import InboxChange
 from backend.app.console.schema.profile_settings import ArchiveProfile, CreateProfile, ProviderChange, UpdateProfile
-from backend.app.console.schema.proposals import ProposalDecision  # ruff:ignore[typing-only-first-party-import]
 from backend.app.console.schema.rounds import (
     AddCases,
     Batch,
@@ -27,40 +20,8 @@ from backend.app.user.security.session import AuthorizedWrite, authorize_write
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import CurrentSessionFactory  # ruff:ignore[typing-only-first-party-import]
 
-PasswordChange = ChangeOwnPassword | ChangeTemporaryPassword
-
 # Declare each path parameter here so FastAPI validates it before authorization,
 # even when the endpoint also needs the validated ID for its use case.
-
-
-async def _change_password(
-    request: Request, db_sessions: CurrentSessionFactory, body: PasswordChange
-) -> AuthorizedWrite[PasswordChange]:
-    return await authorize_write(request, db_sessions, body, restricted_ok=True)
-
-
-async def _create_user(
-    request: Request, db_sessions: CurrentSessionFactory, body: CreateUser
-) -> AuthorizedWrite[CreateUser]:
-    return await authorize_write(request, db_sessions, body, permission='console.user.manage', admin=True)
-
-
-async def _reissue_password(
-    request: Request, db_sessions: CurrentSessionFactory, body: ReissuePassword, user_id: UUID
-) -> AuthorizedWrite[ReissuePassword]:
-    return await authorize_write(request, db_sessions, body, permission='console.user.manage', admin=True)
-
-
-async def _change_project_assignments(
-    request: Request, db_sessions: CurrentSessionFactory, body: ProjectAssignments, account_id: UUID
-) -> AuthorizedWrite[ProjectAssignments]:
-    return await authorize_write(request, db_sessions, body, permission='console.user.manage', admin=True)
-
-
-async def _change_role(
-    request: Request, db_sessions: CurrentSessionFactory, body: ChangeRole, account_id: UUID
-) -> AuthorizedWrite[ChangeRole]:
-    return await authorize_write(request, db_sessions, body, permission='console.user.manage', admin=True)
 
 
 async def _change_inbox(
@@ -70,54 +31,6 @@ async def _change_inbox(
 
 
 ChangeInboxWrite = Annotated[AuthorizedWrite[InboxChange], Depends(_change_inbox)]
-ChangePasswordWrite = Annotated[AuthorizedWrite[PasswordChange], Depends(_change_password)]
-CreateUserWrite = Annotated[AuthorizedWrite[CreateUser], Depends(_create_user)]
-ReissuePasswordWrite = Annotated[AuthorizedWrite[ReissuePassword], Depends(_reissue_password)]
-ChangeProjectAssignmentsWrite = Annotated[AuthorizedWrite[ProjectAssignments], Depends(_change_project_assignments)]
-ChangeRoleWrite = Annotated[AuthorizedWrite[ChangeRole], Depends(_change_role)]
-
-
-async def _issue_author_key(request: Request, db_sessions: CurrentSessionFactory) -> AuthorizedWrite[None]:
-    command = await authorize_write(request, db_sessions, None)
-    if await request.body():
-        raise ContractFailureError('FORBIDDEN')
-    return command
-
-
-async def _write_author_key(
-    request: Request, db_sessions: CurrentSessionFactory, body: CurrentKey
-) -> AuthorizedWrite[CurrentKey]:
-    return await authorize_write(request, db_sessions, body)
-
-
-IssueAuthorKeyWrite = Annotated[AuthorizedWrite[None], Depends(_issue_author_key)]
-AuthorKeyWrite = Annotated[AuthorizedWrite[CurrentKey], Depends(_write_author_key)]
-
-
-class DecisionInput(NamedTuple):
-    proposal: ProposalDecision
-    key: str
-
-
-async def _decide_proposal(
-    request: Request,
-    db_sessions: CurrentSessionFactory,
-    proposal_id: UUID,
-    body: ProposalDecision,
-    idempotency_key: Annotated[str | None, Header()] = None,
-) -> AuthorizedWrite[DecisionInput]:
-    if idempotency_key is None or not idempotency_key.strip():
-        raise ContractFailureError('INVALID_PAYLOAD')
-    return await authorize_write(
-        request,
-        db_sessions,
-        DecisionInput(body, idempotency_key),
-        permission='console.qa.write',
-        human_only=True,
-    )
-
-
-ProposalDecisionWrite = Annotated[AuthorizedWrite[DecisionInput], Depends(_decide_proposal)]
 
 
 async def _create_round(

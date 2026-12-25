@@ -120,30 +120,6 @@ async def _read_actor(request: Request, db_sessions: CurrentSessionFactory) -> P
 ReadActor = Annotated[Principal, Depends(_read_actor)]
 
 
-def _permitted(code: str, *, admin: bool = False) -> Callable[[Principal, AsyncSession], Awaitable[Principal]]:
-    async def actor_for_permission(actor: CurrentActor, db: CurrentReadSession) -> Principal:
-        await sessions.require_permission(db, actor, code, admin=admin)
-        return actor
-
-    return actor_for_permission
-
-
-_qa_reader = _permitted('console.qa.read')
-UserManager = Annotated[Principal, Depends(_permitted('console.user.manage', admin=True))]
-SystemReader = Annotated[Principal, Depends(_permitted('console.system.read', admin=True))]
-
-
-async def authorize_qa_read(request: Request, db: CurrentReadSession) -> Principal:
-    actor = await _current_actor(request, db)
-    return await _qa_reader(actor, db)
-
-
-async def authorize_project_read(request: Request, db: CurrentReadSession, project_id: UUID) -> Principal:
-    actor = await authorize_qa_read(request, db)
-    await sessions.authorized_project_scope(db, actor, project_id)
-    return actor
-
-
 @dataclass(frozen=True, slots=True)
 class AuthorizedWrite[Body]:
     actor: Principal
