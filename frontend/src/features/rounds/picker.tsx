@@ -56,7 +56,6 @@ export function Picker({
   )
   const available = rows.filter((tc) => !included?.has(tc.tcId))
   const existing = rows.filter((tc) => included?.has(tc.tcId))
-  const filtered = search !== '' || !!category
   // 전체 선택은 지금 보이는 TC만 고르고 푼다. 숨은 선택과 「추가됨」 TC는 그대로 둔다.
   const shownIds = available.map((tc) => tc.tcId)
   const picked = shownIds.filter((id) => selected.includes(id)).length
@@ -101,20 +100,6 @@ export function Picker({
             </div>
           </div>
           <div className="-mx-1 h-72 min-w-0 overflow-auto px-1" ref={list}>
-            {included && rows.length > 0 && !available.length && (
-              <div className="flex flex-wrap items-center gap-2">
-                {filtered ? (
-                  <>
-                    조건에 맞는 TC가 모두 추가됐습니다.
-                    <Button type="button" variant="outline" onClick={clear}>
-                      모든 조건 해제
-                    </Button>
-                  </>
-                ) : (
-                  '모든 TC가 추가됐습니다.'
-                )}
-              </div>
-            )}
             {rows.length ? (
               <Table flush aria-label="TC 고르기" className="table-fixed border-separate border-spacing-0">
                 <TableHeader>
