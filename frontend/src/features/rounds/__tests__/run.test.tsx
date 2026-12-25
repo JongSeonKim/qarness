@@ -4,7 +4,7 @@ import { onlineManager } from '@tanstack/react-query'
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { toast } from 'sonner'
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test } from 'vitest'
 
 import type {
   Batch,
@@ -23,9 +23,10 @@ import { refusal } from '@/test/contract-error'
 import { connectedEnvironment } from '@/test/environment'
 import { roundChanged, streamPosition } from '@/test/event-source'
 import { holdRequest } from '@/test/hold-response'
-import { builtinProfile, runAttempt as attempt, runRound, runTc } from '@/test/runs'
+import { builtinProfile, chooseTableView, runAttempt as attempt, runRound, runTc } from '@/test/runs'
 
 const server = setupCatalogServer()
+beforeEach(chooseTableView)
 const path = endpoint('/projects/' + project.id)
 const runs = endpoint(`/rounds/${project.id}/runs`)
 const myProfile = endpoint(`/rounds/${project.id}/my-profiles/tc`)

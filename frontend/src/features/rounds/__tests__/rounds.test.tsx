@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { expect, test } from 'vitest'
+import { beforeEach, expect, test } from 'vitest'
 
 import type { ContractError, ExecutionView, RoundCreated, RoundOptions, RoundView } from '@/api/schema.gen'
 import { endpoint, item, project, projectB, setupCatalogServer, show, user } from '@/test/catalog-page'
@@ -11,9 +11,10 @@ import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { returnToTab, roundChanged, streamPosition, streams } from '@/test/event-source'
 import { holdRequest } from '@/test/hold-response'
-import { runRound, runTc } from '@/test/runs'
+import { chooseTableView, runRound, runTc } from '@/test/runs'
 
 const server = setupCatalogServer()
+beforeEach(chooseTableView)
 const path = endpoint('/projects/' + project.id)
 const team = [{ userId: user.id, email: user.email }]
 const tc = runTc
