@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AccountError } from '@/api/accounts'
 import { catalogDetailQueryKey, catalogError } from '@/api/catalog'
 import type { ProjectView } from '@/api/schema.gen'
+import { LeaveGuard } from '@/domain/leave-guard'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { formatShortDateTime } from '@/ui/date-time'
@@ -326,6 +327,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   loadError,
   onError,
   withheld = false,
+  dirty,
   children,
 }: {
   title: string
@@ -346,6 +348,8 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   onError?: (error: unknown) => boolean
   /** 폼을 감춘 동안에는 화면 위에 따로 뜬 비교 창도 닫는다. */
   withheld?: boolean
+  /** 입력이 폼을 연 시점과 다르다. */
+  dirty: boolean
   children: ReactNode | ((saving: boolean) => ReactNode)
 }) {
   const client = useQueryClient()
@@ -354,6 +358,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   const headingRef = useRef<HTMLElement>(null)
   const compareButton = useRef<HTMLButtonElement>(null)
   const [pending, setPending] = useState(false)
+  const [saved, setSaved] = useState(false)
   const [actionError, setActionError] = useState<unknown>(null)
   const [failureCount, setFailureCount] = useState(0)
   const [conflict, setConflict] = useState<CatalogConflict<TDetail> | null>(null)
@@ -385,14 +390,16 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
 
   const invalidate = () => Promise.all(refresh.map((queryKey) => client.invalidateQueries({ queryKey })))
 
-  function goToList() {
+  /** 저장한 뒤의 이동은 `ignoreBlocker`로 확인 창 없이 보낸다. */
+  function goToList(ignoreBlocker = false) {
     if (kind === 'tc')
       void navigate({
         to: '/tcs',
         search: (prev) => ({ ...revisionSearch(prev), project: project.key }),
         state: { catalogFocus: itemId },
+        ignoreBlocker,
       })
-    else void navigate({ to: '/tools', search: { project: project.key } })
+    else void navigate({ to: '/tools', search: { project: project.key }, ignoreBlocker })
   }
 
   function readConflict(mode: 'start' | 'retry') {
@@ -457,8 +464,9 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
     setPending(true)
     try {
       await save(form)
+      if (mounted.current) setSaved(true)
       await invalidate()
-      if (mounted.current) goToList()
+      if (mounted.current) goToList(true)
     } catch (error) {
       handleSaveFailure(error)
     } finally {
@@ -480,8 +488,9 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
     setPending(true)
     try {
       await save(form, latest)
+      if (mounted.current) setSaved(true)
       await invalidate()
-      if (mounted.current) goToList()
+      if (mounted.current) goToList(true)
     } catch (error) {
       handleSaveFailure(error)
     } finally {
@@ -500,9 +509,15 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
         to: '/tcs/$caseId',
         params: { caseId: itemId },
         search: (prev) => ({ ...revisionSearch(prev), project: project.key }),
+        ignoreBlocker: true,
       })
     } else {
-      void navigate({ to: '/tools/$toolId', params: { toolId: itemId }, search: { project: project.key } })
+      void navigate({
+        to: '/tools/$toolId',
+        params: { toolId: itemId },
+        search: { project: project.key },
+        ignoreBlocker: true,
+      })
     }
   }
 
@@ -539,7 +554,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
                 <span>+</span>
                 <span>Enter</span>
               </span>
-              <Button variant="outline" type="button" onClick={goToList}>
+              <Button variant="outline" type="button" onClick={() => goToList()}>
                 취소
               </Button>
               <Button
@@ -577,6 +592,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
         )}
         {typeof children === 'function' ? children(pending) : children}
       </form>
+      <LeaveGuard dirty={dirty && !saved} />
       <Dialog
         open={compareOpen && !!conflict?.current}
         onOpenChange={(open) => {

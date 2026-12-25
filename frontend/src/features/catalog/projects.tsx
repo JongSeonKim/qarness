@@ -15,6 +15,7 @@ import {
 } from '@/api/catalog'
 import type { ManagedProject, ProjectDetail, TargetInput } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
+import { LeaveGuard } from '@/domain/leave-guard'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
@@ -232,6 +233,7 @@ export function NewProject({ userId }: { userId: string }) {
   const access = useQuery({ ...accessOptions, retry: false })
   const { blocked } = useAccessBlocked(accessOptions.queryKey, access)
   const [created, setCreated] = useState<string | null>(null)
+  const [dirty, setDirty] = useState(false)
   const container = useRef<HTMLDivElement>(null)
   const submitting = useRef(false)
   const action = useMutation({
@@ -253,7 +255,7 @@ export function NewProject({ userId }: { userId: string }) {
       return id
     },
     onSuccess: async (id) => {
-      await navigate({ to: '/admin/projects/$projectId', params: { projectId: id } })
+      await navigate({ to: '/admin/projects/$projectId', params: { projectId: id }, ignoreBlocker: true })
     },
     onSettled: () => {
       submitting.current = false
@@ -263,6 +265,16 @@ export function NewProject({ userId }: { userId: string }) {
   const refusal = refusalNotice(access.error)
   const accessError = access.isError && !refusal
   const showForm = !blocked && access.data !== undefined
+  // 폼이 사라지면 입력도 없다.
+  if (!showForm && dirty) setDirty(false)
+  /** 만든 뒤에는 테스트 대상만 남는다. 주소 없는 대상 이름은 저장하지 않는다. */
+  function hasInput(form: FormData) {
+    const url = formText(form, 'url') !== ''
+    if (created !== null) return url
+    return (
+      url || formText(form, 'name') !== '' || formText(form, 'key') !== '' || formText(form, 'target') !== 'default'
+    )
+  }
   function retryAccess(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
     void access.refetch({ cancelRefetch: false })
@@ -282,6 +294,7 @@ export function NewProject({ userId }: { userId: string }) {
         {showForm && (
           <form
             className="bg-card flex flex-col gap-4 rounded-[14px] border p-4"
+            onChange={(event) => setDirty(hasInput(new FormData(event.currentTarget)))}
             onSubmit={(event) => {
               event.preventDefault()
               if (submitting.current) return
@@ -340,6 +353,7 @@ export function NewProject({ userId }: { userId: string }) {
           </form>
         )}
       </div>
+      <LeaveGuard dirty={dirty} />
     </section>
   )
 }
@@ -347,13 +361,33 @@ export function NewProject({ userId }: { userId: string }) {
 interface TargetsDraft {
   version: number
   targets: TargetInput[]
+  /** 고치기 시작한 때의 목록. */
+  base?: TargetInput[]
 }
 
 interface TargetsConflict {
   status: 'open' | 'reloading' | 'error'
 }
 
-function Targets({ item, userId, reload }: { item: ProjectDetail; userId: string; reload: () => Promise<boolean> }) {
+function sameTargets(left: TargetInput[], right: TargetInput[]) {
+  const values = (targets: TargetInput[]) =>
+    JSON.stringify(
+      targets.map((target) => [target.name, target.url, target.kind ?? 'none', target.testAccountRef ?? '']),
+    )
+  return values(left) === values(right)
+}
+
+function Targets({
+  item,
+  userId,
+  reload,
+  onDirtyChange,
+}: {
+  item: ProjectDetail
+  userId: string
+  reload: () => Promise<boolean>
+  onDirtyChange: (dirty: boolean) => void
+}) {
   const client = useQueryClient()
   const saved = item.sutTargets
   const savedVersion = saved?.version ?? 0
@@ -378,6 +412,11 @@ function Targets({ item, userId, reload }: { item: ProjectDetail; userId: string
   const targets = draft ? draft.targets : savedTargets
   const baseVersion = draft ? draft.version : savedVersion
   const conflictLocked = conflict !== null
+  const dirty = draft !== null && !sameTargets(draft.targets, savedTargets)
+  useEffect(() => {
+    onDirtyChange(dirty)
+    return () => onDirtyChange(false)
+  }, [dirty, onDirtyChange])
   const action = useMutation({
     mutationFn: (body: TargetsDraft) => saveTargets(item.id, { expectedVersion: body.version, targets: body.targets }),
     onSuccess: (updated) => {
@@ -440,8 +479,11 @@ function Targets({ item, userId, reload }: { item: ProjectDetail; userId: string
   const staleError = action.error instanceof AccountError && action.error.code === 'STALE_REVISION'
   function updateTargets(update: (current: TargetInput[]) => TargetInput[]) {
     setDraft((old) => {
-      const current = old ?? { version: savedVersion, targets: savedTargets }
-      return { version: current.version, targets: update(current.targets) }
+      const current = old ?? { version: savedVersion, targets: savedTargets, base: savedTargets }
+      const next = update(current.targets)
+      // 원래대로 되돌리면 초안을 비워 다시 읽은 목록을 따른다.
+      if (sameTargets(next, savedTargets) || (current.base && sameTargets(next, current.base))) return null
+      return { ...current, targets: next }
     })
   }
   const edit = (index: number, patch: Partial<TargetInput>) =>
@@ -662,9 +704,13 @@ export function ProjectEditor({
   const query = useQuery({ ...options, retry: false })
   const { denied, blocked } = useAccessBlocked(options.queryKey, query)
   const container = useRef<HTMLDivElement>(null)
+  // 고치지 않은 칸은 `null`이라 다시 읽은 이름을 따른다.
+  const [nameDraft, setNameDraft] = useState<string | null>(null)
   const mutation = useMutation({
     mutationFn: (name: string) => renameProject(projectId, name),
-    onSuccess: (result) => {
+    onSuccess: (result, name) => {
+      // 서버가 다듬은 이름을 보인다. 보낸 뒤 더 고친 입력은 둔다.
+      setNameDraft((current) => (current === name ? result.name : current))
       const detailKey = projectDetail(userId, projectId).queryKey
       client.setQueryData<ProjectDetail>(detailKey, (current) => {
         if (!current) return result
@@ -679,6 +725,10 @@ export function ProjectEditor({
   const failed = query.isError
   const fatal = failed && denied
   const item = blocked ? undefined : query.data
+  if (nameDraft !== null && (!item || (!mutation.isPending && nameDraft === item.name))) setNameDraft(null)
+  const [targetsDirty, setTargetsDirty] = useState(false)
+  const [categoryDirty, setCategoryDirty] = useState(false)
+  const nameDirty = !!item && nameDraft !== null && nameDraft !== item.name
   const loading = query.isPending || (blocked && query.isSuccess)
   const title = item?.name ?? '프로젝트 상세'
   const notFound = failed && query.error instanceof AccountError && query.error.code === 'NOT_FOUND'
@@ -713,10 +763,16 @@ export function ProjectEditor({
             <p role="alert">프로젝트 관리 권한이 없습니다.</p>
           ) : (
             <>
-              <form className="stack" onSubmit={rename} key={item.name}>
+              <form className="stack" onSubmit={rename}>
                 <label>
                   프로젝트 이름
-                  <Input name="name" maxLength={100} required defaultValue={item.name} />
+                  <Input
+                    name="name"
+                    maxLength={100}
+                    required
+                    value={nameDraft ?? item.name}
+                    onChange={(event) => setNameDraft(event.target.value)}
+                  />
                 </label>
                 <div>
                   <Button variant="outline" disabled={mutation.isPending}>
@@ -729,13 +785,14 @@ export function ProjectEditor({
                 <dt>TC 번호 앞글자</dt>
                 <dd className="font-semibold">{item.key}</dd>
               </dl>
-              <Targets item={item} userId={userId} reload={reloadDetail} />
+              <Targets item={item} userId={userId} reload={reloadDetail} onDirtyChange={setTargetsDirty} />
               <CategoryCard
                 key={item.id}
                 userId={userId}
                 projectId={item.id}
                 sessionReadAt={sessionReadAt}
                 reloadSession={reloadSession}
+                onDirtyChange={setCategoryDirty}
               />
               <div>
                 <Link to="/tcs" search={{ project: item.key }}>
@@ -749,6 +806,7 @@ export function ProjectEditor({
             </>
           ))}
       </div>
+      <LeaveGuard dirty={nameDirty || targetsDirty || categoryDirty} />
     </section>
   )
 }

@@ -162,10 +162,17 @@ export function ProjectProvider({ user, children }: { user: CurrentUser; childre
       if (project?.id !== next.id) void router.navigate({ to: '/rounds', search: { project: next.key } })
       return
     }
+    const sameProject = !missingProject && project?.id === next.id
+
+    // 편집 화면에서 머무르면 프로젝트가 그대로여야 하므로, 고른 값은 옮겨 간 주소에서 반영한다.
+    if (includesRoute(catalogEditRoutes, routeId) && !sameProject) {
+      const to = routeId?.startsWith('/tcs') ? '/tcs' : '/tools'
+      void router.navigate({ to, search: { project: next.key } })
+      return
+    }
+
     setSaved((previous) => ({ ...previous, storedId: next.id }))
     writeStored(user.id, next.id)
-
-    const sameProject = !missingProject && project?.id === next.id
 
     if (
       includesRoute(catalogListRoutes, routeId) ||

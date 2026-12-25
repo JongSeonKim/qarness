@@ -101,6 +101,7 @@ test('편집 중 일반 재조회 실패는 입력값을 유지하고 취소하�
 
   listFailure = true
   await input.click(screen.getByRole('button', { name: '취소' }))
+  await input.click(await screen.findByRole('button', { name: '떠나기' }))
   await waitFor(() => expect(router.state.location.pathname).toBe('/tools'))
   const alert = await screen.findByRole('alert')
   expect(alert).toHaveTextContent('목록을 불러오지 못했습니다.')
@@ -185,6 +186,7 @@ test('TC 편집 중 상세 일반 재조회 실패는 입력을 유지하고 취
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   listFailure = true
   await input.click(screen.getByRole('button', { name: '취소' }))
+  await input.click(await screen.findByRole('button', { name: '떠나기' }))
   await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
   expect(await screen.findByRole('alert')).toHaveTextContent('목록을 불러오지 못했습니다.')
   expect(screen.getByRole('button', { name: '다시 시도' })).toBeVisible()
@@ -692,6 +694,7 @@ test.each(['저장', '취소'])('분류를 빼고 %s하면 목록 조건과 결�
   })
   await input.click(await screen.findByRole('button', { name: '결제 빼기' }))
   await input.click(screen.getByRole('button', { name: action }))
+  if (action === '취소') await input.click(await screen.findByRole('button', { name: '떠나기' }))
   await screen.findByRole('link', { name: another.name })
   expect(router.state.location.search).toMatchObject({ q: '검사', category: payment.id })
   if (action === '저장') {
