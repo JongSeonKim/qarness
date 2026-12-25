@@ -1,7 +1,15 @@
 // 실행 상세(S7)다. 시도 한 건의 머리, 안내, 단계·증거·환경 탭을 보인다.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronRight, Maximize2, Minimize2, X } from 'lucide-react'
-import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type MouseEventHandler,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 
 import { tabUser } from '@/api/accounts'
 import { acceptedRun, type HaltKind, roundKey, runDetail } from '@/api/rounds'
@@ -23,6 +31,7 @@ import {
   elapsedLabel,
   endNotice,
   exitNotice,
+  neverStarted,
   stateLabels,
   stepCounts,
   stepMark,
@@ -76,7 +85,6 @@ export function RunPanel({
   close: () => void
   /** 목록이 덮였을 때 목록 대신 보이는 접수 안내다. */
   notices: ReactNode
-  /** 회차 쓰기 권한이다. */
   canWriteRounds: boolean
   /** 끝난 최신 시도에 두는 「이 TC 실행」과 그것이 막힌 사유다. */
   execute: ReactNode
@@ -236,32 +244,14 @@ export function RunPanel({
           />
           {!blocked && ended && latest && execute && <ExecuteSlot fallback={title}>{execute}</ExecuteSlot>}
           {!blocked && canWriteRounds && attempt.status === 'waiting' && (
-            <ExecuteSlot fallback={title}>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={disconnected || unread}
-                aria-describedby={disconnected ? connectionNoticeId : undefined}
-                onClick={(event) => openHalt('cancel', event.currentTarget)}
-              >
-                실행 취소
-              </Button>
-            </ExecuteSlot>
+            <HaltButton fallback={title} unread={unread} onClick={(event) => openHalt('cancel', event.currentTarget)}>
+              실행 취소
+            </HaltButton>
           )}
           {!blocked && canWriteRounds && attempt.status === 'running' && !attempt.stop && (
-            <ExecuteSlot fallback={title}>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={disconnected || unread}
-                aria-describedby={disconnected ? connectionNoticeId : undefined}
-                onClick={(event) => openHalt('stop', event.currentTarget)}
-              >
-                실행 중단
-              </Button>
-            </ExecuteSlot>
+            <HaltButton fallback={title} unread={unread} onClick={(event) => openHalt('stop', event.currentTarget)}>
+              실행 중단
+            </HaltButton>
           )}
         </div>
         {!blocked && ended && latest && blockReason}
@@ -403,6 +393,36 @@ function ExecuteSlot({
     >
       {children}
     </div>
+  )
+}
+
+/** 머리 상태 줄의 「실행 취소」와 「실행 중단」이다. */
+function HaltButton({
+  fallback,
+  unread,
+  onClick,
+  children,
+}: {
+  fallback: RefObject<HTMLElement | null>
+  /** 접수한 요청이 읽은 내용에 아직 없다. */
+  unread: boolean
+  onClick: MouseEventHandler<HTMLButtonElement>
+  children: ReactNode
+}) {
+  const { disconnected } = useEnvironment()
+  return (
+    <ExecuteSlot fallback={fallback}>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={disconnected || unread}
+        aria-describedby={disconnected ? connectionNoticeId : undefined}
+        onClick={onClick}
+      >
+        {children}
+      </Button>
+    </ExecuteSlot>
   )
 }
 
@@ -665,7 +685,7 @@ function Notice({ detail, mine, cleanupButton }: { detail: RunDetail; mine: bool
   if (detail.cleanup) return <CleanedBox detail={detail} record={detail.cleanup} />
   const notice = endNotice(detail, mine)
   return (
-    <Alert variant={notice.tone ?? 'danger'}>
+    <Alert variant={notice.tone}>
       <AlertTitle>{notice.title}</AlertTitle>
       <EndedBy actor={notice.actor} at={notice.at} reason={notice.reason} />
       {notice.what && <p>{notice.what}</p>}
@@ -716,8 +736,7 @@ function Steps({
   toggle: (stepId: string, open: boolean) => void
   open: (evidenceId: string) => void
 }) {
-  const state = attemptState(detail.attempt)
-  if (state === 'not_started' || state === 'cancelled') {
+  if (neverStarted(detail.attempt)) {
     return <p className="text-muted-foreground">TC를 시작하지 않아 단계 기록이 없습니다.</p>
   }
   const mark = stepMark(detail.attempt)
@@ -796,8 +815,7 @@ function StepHead({ step, outcome }: { step: Step; outcome: NonNullable<Step['ou
 
 function EvidenceTab({ detail, open }: { detail: RunDetail; open: (evidenceId: string) => void }) {
   const note = (text: string) => <p className="text-muted-foreground">{text}</p>
-  const state = attemptState(detail.attempt)
-  if (state === 'not_started' || state === 'cancelled') return note('TC를 시작하지 않아 증거가 없습니다.')
+  if (neverStarted(detail.attempt)) return note('TC를 시작하지 않아 증거가 없습니다.')
   const { status } = detail.attempt
   // 결과를 받은 뒤에는 파일을 올리는 중이어도 올라온 파일을 보인다.
   if ((status === 'waiting' || status === 'running') && !detail.steps.some((step) => step.outcome)) {
