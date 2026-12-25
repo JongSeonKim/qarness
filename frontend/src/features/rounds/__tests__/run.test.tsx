@@ -212,6 +212,23 @@ test('접수 결과를 모르면 같은 키와 본문으로만 다시 확인한�
   expect(sent[1]).toEqual(sent[0])
 })
 
+test('접수 결과를 모르는 동안 서버 연결이 끊기면 「결과 다시 확인」은 보내지 않고 끊김 안내로 초점을 옮긴다', async () => {
+  serve()
+  const sent = receive(() => HttpResponse.error())
+  server.use(http.get(endpoint('/me/requests/:key'), () => refusal('NOT_FOUND', 404)))
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-001 로그인 검사')
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  const recheck = await screen.findByRole('button', { name: '결과 다시 확인' })
+
+  act(() => onlineManager.setOnline(false))
+  await waitFor(() => expect(recheck).toHaveAttribute('aria-disabled', 'true'))
+  expect(recheck).toHaveAccessibleDescription(/^서버 연결 끊김/)
+  await page.input.click(recheck)
+  expect(screen.getByText(/^서버 연결 끊김/)).toHaveFocus()
+  expect(sent).toHaveLength(1)
+})
+
 test('일부만 접수하면 추가하지 못한 TC만 선택해 두고 사유를 남긴다', async () => {
   const state = serve()
   receive((body) => {

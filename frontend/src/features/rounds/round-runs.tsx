@@ -448,7 +448,7 @@ function PendingResult({ status, recheck, offline }: { status: string; recheck?:
         {status}
       </span>
       {recheck && (
-        <Button type="button" variant="ghost" disabled={offline} onClick={recheck}>
+        <Button type="button" variant="ghost" onClick={recheck} {...(offline ? offlineButton('ghost') : undefined)}>
           결과 다시 확인
         </Button>
       )}
