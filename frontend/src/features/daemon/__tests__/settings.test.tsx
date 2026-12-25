@@ -11,6 +11,7 @@ import type { CurrentUser, EnvironmentView, ProfileSaved, ProviderView, SavedPro
 import { owner as user } from '@/test/account'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment } from '@/test/environment'
+import { environmentChanged } from '@/test/event-source'
 import { renderRoute as show } from '@/test/render-route'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -121,6 +122,9 @@ function saves(...answers: (() => Response)[]) {
 }
 
 const saved = (revision: number) => () => HttpResponse.json<ProfileSaved>({ profileId: ids.custom, revision })
+
+/** PC 상태가 바뀌었다는 신호다. */
+const changed = () => environmentChanged(user.id)
 
 test('기본 프로필의 첫 저장은 설정만 보내고 같은 조회를 다시 읽어 목록을 바꾼다', async () => {
   const sent: Sent[] = []
@@ -243,7 +247,7 @@ test('편집 중 PC가 끊기면 입력과 초점을 두고 저장을 막으며 
     providers: { codex: { ...offline, models: [] }, claude: { ...offline, models: [] } },
   }
   const before = reads
-  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  changed()
   await waitFor(() => expect(reads).toBeGreaterThan(before))
 
   const save = panel.getByRole('button', { name: '저장' })
@@ -440,7 +444,7 @@ test('다른 곳에서 삭제된 프로필은 저장 버튼과 단축키가 요�
   await input.type(memo, ' 추가')
 
   view = { ...connected, profiles: connected.profiles.slice(0, 2) }
-  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  changed()
 
   const save = panel.getByRole('button', { name: '저장' })
   await waitFor(() => expect(save).toHaveAccessibleDescription(/삭제/))
@@ -503,7 +507,7 @@ test.each([
 
   view = { ...connected, profiles }
   const before = reads
-  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  changed()
   await waitFor(() => expect(reads).toBeGreaterThan(before))
   answer!()
   expect(await screen.findByText('저장했습니다.')).toBeInTheDocument()
@@ -524,10 +528,10 @@ test('삭제를 확인하는 사이 다른 곳에서 지워지고 서버가 끊�
   await sheet('결제 재현 프로필을 삭제할까요?')
 
   view = { ...connected, profiles: connected.profiles.slice(0, 2) }
-  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  changed()
   await waitFor(() => expect(screen.getAllByRole('dialog')).toHaveLength(1))
   server.use(http.get(endpoint('/me/daemon'), () => HttpResponse.error()))
-  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  changed()
 
   const notice = await within(screen.getByRole('dialog')).findByText(/서버 연결 끊김/)
   expect(notice.closest('[role="status"]')).not.toBeNull()

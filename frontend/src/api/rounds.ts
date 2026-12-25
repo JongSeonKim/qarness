@@ -1,7 +1,7 @@
-import { queryOptions, skipToken } from '@tanstack/react-query'
+import { type QueryClient, type QueryFunction, type QueryKey, queryOptions, skipToken } from '@tanstack/react-query'
 
 import { blockQueries, withAccessBlocked } from './access-blocked'
-import { AccountError, consoleFile, consoleRequest, isAccessDenied } from './accounts'
+import { AccountError, consoleFile, consoleRequest } from './accounts'
 import type {
   AddCases,
   Batch,
@@ -26,6 +26,37 @@ import type {
 
 export const roundKey = (user: string, project: string) => ['rounds', user, project] as const
 
+/** 그 프로젝트에서 읽어 둔 회차 값을 버린다. 보고 있는 조회는 스스로 거절을 보인다. */
+export function discardRounds(client: QueryClient, user: string, project: string) {
+  for (const kind of ['rounds', 'round-options', 'run-accepted']) {
+    client.removeQueries({ queryKey: [kind, user, project], type: 'inactive' })
+  }
+}
+
+/**
+ * 프로젝트 접근이 거절됐는지다. 권한이 없으면 403, 할당이 없으면 404로 답한다.
+ * 주소의 회차를 찾지 못해 여기서 만든 `NOT_FOUND`는 상태가 0이다.
+ */
+const isProjectDenied = (error: unknown) =>
+  error instanceof AccountError &&
+  (error.code === 'SCOPE_DENIED' || (error.code === 'NOT_FOUND' && error.status === 404))
+
+function discardingOnDenial<TData, TQueryKey extends QueryKey>(
+  user: string,
+  project: string,
+  queryFn: QueryFunction<TData, TQueryKey>,
+  denied = isProjectDenied,
+): QueryFunction<TData, TQueryKey> {
+  return async (context) => {
+    try {
+      return await queryFn(context)
+    } catch (error) {
+      if (!context.signal.aborted && denied(error)) discardRounds(context.client, user, project)
+      throw error
+    }
+  }
+}
+
 function read<T>(project: string, path: string, signal: AbortSignal) {
   return consoleRequest<T>(`/projects/${encodeURIComponent(project)}/${path}`, 'GET', undefined, signal)
 }
@@ -33,7 +64,9 @@ function read<T>(project: string, path: string, signal: AbortSignal) {
 export function options(user: string, project: string) {
   return queryOptions({
     queryKey: ['round-options', user, project],
-    queryFn: withAccessBlocked(({ signal }) => read<RoundOptions>(project, 'round-options', signal)),
+    queryFn: withAccessBlocked(
+      discardingOnDenial(user, project, ({ signal }) => read<RoundOptions>(project, 'round-options', signal)),
+    ),
     retry: false,
     refetchOnWindowFocus: false,
   })
@@ -48,44 +81,37 @@ function list(project: string, q: string, signal: AbortSignal) {
 export function roundList(user: string, project: string, q: string) {
   return queryOptions({
     queryKey: [...roundKey(user, project), 'list', q],
-    queryFn: withAccessBlocked(({ signal }) => list(project, q, signal)),
+    queryFn: withAccessBlocked(discardingOnDenial(user, project, ({ signal }) => list(project, q, signal))),
     retry: false,
+    refetchOnWindowFocus: false,
   })
 }
-/** 실시간 신호가 없는 동안 상세를 다시 읽는 간격이다. 대기·실행 중인 시도가 있으면 더 자주 읽는다. */
-const activeInterval = 5_000
-const openInterval = 15_000
+/** 신호를 이어받을 위치와, 이 값이 반영한 순번이다. */
+type Position = Pick<ExecutionView, 'cursor' | 'projectSeq' | 'selfSeq'>
+const position = ({ cursor, projectSeq, selfSeq }: ExecutionView): Position => ({ cursor, projectSeq, selfSeq })
 
-// 확정과 권한 회수도 다시 읽어야 알 수 있으므로 확정 전에는 계속 읽는다.
-function refetchEvery(row: RoundView | undefined, error: unknown) {
-  if (isAccessDenied(error) || !row || row.phase === 'finalized') return false
-  const active = row.cases?.some((item) =>
-    item.attempts.some((attempt) => attempt.status === 'waiting' || attempt.status === 'running'),
-  )
-  return active ? activeInterval : openInterval
-}
-
-export type RoundDetailRow = RoundView & { canWriteRounds: boolean }
+export type RoundDetailRow = RoundView & Position & { canWriteRounds: boolean }
 
 export function detail(user: string, project: string, no: string, id?: string) {
   return queryOptions<RoundDetailRow>({
     queryKey: [...roundKey(user, project), 'detail', no, id],
     retry: false,
-    refetchOnWindowFocus: 'always',
-    refetchInterval: (query) => refetchEvery(query.state.data, query.state.error),
-    queryFn: withAccessBlocked(async ({ signal }) => {
-      if (!/^[1-9]\d*$/.test(no)) throw new AccountError('NOT_FOUND', 0)
-      const key = id ?? (await list(project, no, signal)).rounds.find((row) => String(row.roundNo) === no)?.roundId
-      if (!key) throw new AccountError('NOT_FOUND', 0)
-      const data = await read<ExecutionView>(
-        project,
-        'execution-view?screen=S6&roundId=' + encodeURIComponent(key),
-        signal,
-      )
-      const row = data.rounds[0]
-      if (!row || String(row.roundNo) !== no) throw new AccountError('NOT_FOUND', 0)
-      return { ...row, canWriteRounds: data.canWriteRounds }
-    }),
+    refetchOnWindowFocus: false,
+    queryFn: withAccessBlocked(
+      discardingOnDenial(user, project, async ({ signal }) => {
+        if (!/^[1-9]\d*$/.test(no)) throw new AccountError('NOT_FOUND', 0)
+        const key = id ?? (await list(project, no, signal)).rounds.find((row) => String(row.roundNo) === no)?.roundId
+        if (!key) throw new AccountError('NOT_FOUND', 0)
+        const data = await read<ExecutionView>(
+          project,
+          'execution-view?screen=S6&roundId=' + encodeURIComponent(key),
+          signal,
+        )
+        const row = data.rounds[0]
+        if (!row || String(row.roundNo) !== no) throw new AccountError('NOT_FOUND', 0)
+        return { ...row, ...position(data), canWriteRounds: data.canWriteRounds }
+      }),
+    ),
   })
 }
 
@@ -104,22 +130,27 @@ export function acceptedRun(user: string, project: string, round: string, run: s
 
 /** 실행 상세의 시도 한 건이다. 시도 목록도 같은 응답에서 읽어 패널 안의 값이 서로 어긋나지 않게 한다. */
 export function runDetail(user: string, project: string, round: string, run: string) {
-  return queryOptions<{ round: RoundView; detail: RunDetail }>({
+  return queryOptions<Position & { round: RoundView; detail: RunDetail }>({
     queryKey: [...roundKey(user, project), 'run', round, run],
     retry: false,
-    refetchOnWindowFocus: 'always',
-    refetchInterval: (query) => refetchEvery(query.state.data?.round, query.state.error),
+    refetchOnWindowFocus: false,
     queryFn: withAccessBlocked(
-      async ({ signal }) => {
-        const data = await read<ExecutionView>(
-          project,
-          `execution-view?screen=S7&roundId=${encodeURIComponent(round)}&runId=${encodeURIComponent(run)}`,
-          signal,
-        )
-        const row = data.rounds[0]
-        if (!row || !data.detail) throw new AccountError('NOT_FOUND', 0)
-        return { round: row, detail: data.detail }
-      },
+      discardingOnDenial(
+        user,
+        project,
+        async ({ signal }) => {
+          const data = await read<ExecutionView>(
+            project,
+            `execution-view?screen=S7&roundId=${encodeURIComponent(round)}&runId=${encodeURIComponent(run)}`,
+            signal,
+          )
+          const row = data.rounds[0]
+          if (!row || !data.detail) throw new AccountError('NOT_FOUND', 0)
+          return { ...position(data), round: row, detail: data.detail }
+        },
+        // 이 조회의 404는 회차에 없는 시도일 수 있다.
+        (error) => error instanceof AccountError && error.code === 'SCOPE_DENIED',
+      ),
       // 실행 상세가 거절되면 회차의 값도 바로 가리고, 회차를 다시 읽는 데 성공해야 보인다.
       // 새 거절에만 가려야 상세만 거절되는 동안 가리기와 다시 읽기가 되풀이되지 않는다.
       (client, error) => {

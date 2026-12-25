@@ -16,7 +16,9 @@ import { acceptedRun, type HaltKind, roundKey, runDetail } from '@/api/rounds'
 import type { Attempt, RoundViewCase, RunDetail, Step } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { effortName, helpLink, hostLabel, osLabel, providerLabels } from '@/domain/environment'
-import { connectionNoticeId, useEnvironment } from '@/domain/environment-context'
+import { useEnvironment } from '@/domain/environment-context'
+import { Highlight } from '@/domain/highlight'
+import { offlineButton } from '@/domain/offline-button'
 import { Alert, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { ClockTime } from '@/ui/clock-time'
@@ -186,15 +188,17 @@ export function RunPanel({
       },
     })
   }
+  const cleanupHeld = !!detail && (unread || !detail.cleanupAllowed)
   const cleanupButton = detail && (
     <ExecuteSlot fallback={title} className="justify-self-start">
       <Button
         type="button"
         variant="outline"
         size="sm"
-        disabled={disconnected || unread || !detail.cleanupAllowed}
-        aria-describedby={!detail.cleanupAllowed ? cleanupWhyId : disconnected ? connectionNoticeId : undefined}
+        disabled={cleanupHeld}
+        aria-describedby={!detail.cleanupAllowed ? cleanupWhyId : undefined}
         onClick={(event) => openHalt('cleanup', event.currentTarget)}
+        {...(disconnected && !cleanupHeld ? offlineButton('outline') : undefined)}
       >
         기록만 중단으로 바꾸기
       </Button>
@@ -232,7 +236,9 @@ export function RunPanel({
         </div>
         {attempts.length > 1 && <AttemptPicker attempts={attempts} value={attemptNo} choose={choose} />}
         <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-4">
-          <StatusMark attempt={attempt} />
+          <Highlight cell={`head:${attempt.runId}`} ids={[tc.tcId, attempt.runId]}>
+            <StatusMark attempt={attempt} />
+          </Highlight>
           <span>실행자 {attempt.requesterName}</span>
           {detail?.deviceName && <span>담당 PC {detail.deviceName}</span>}
           {summary && <span>{summary}</span>}
@@ -416,9 +422,9 @@ function HaltButton({
         type="button"
         variant="outline"
         size="sm"
-        disabled={disconnected || unread}
-        aria-describedby={disconnected ? connectionNoticeId : undefined}
+        disabled={unread}
         onClick={onClick}
+        {...(disconnected && !unread ? offlineButton('outline') : undefined)}
       >
         {children}
       </Button>
@@ -512,12 +518,19 @@ function AttemptPicker({
 
 /** 분 단위로 갱신한다. 다시 읽은 값이 같으면 화면을 다시 그리지 않으므로 시계를 따로 둔다. */
 function Elapsed({ startedAt, endedAt, ended }: { startedAt: string | null; endedAt?: string; ended: boolean }) {
-  const [now, setNow] = useState(() => Date.now())
-  const running = !!startedAt && !ended
+  // 서버 연결이 끊긴 동안에는 마지막으로 보인 값에서 멈춘다.
+  const { disconnected, lostAsOf } = useEnvironment()
+  const [now, setNow] = useState(() => (disconnected && lostAsOf) || Date.now())
+  const running = !!startedAt && !ended && !disconnected
   useEffect(() => {
     if (!running) return
-    const timer = setInterval(() => setNow(Date.now()), 10_000)
-    return () => clearInterval(timer)
+    const tick = () => setNow(Date.now())
+    const first = setTimeout(tick)
+    const timer = setInterval(tick, 10_000)
+    return () => {
+      clearTimeout(first)
+      clearInterval(timer)
+    }
   }, [running])
   // 끝난 시각을 아직 읽지 않았으면 걸린 시간을 적지 않는다.
   const label = ended && !endedAt ? null : elapsedLabel(startedAt, endedAt, now)
@@ -830,7 +843,10 @@ function Environment({ detail }: { detail: RunDetail }) {
   const { assignment, profiles } = detail
   const { name, revision, requestedModel, reasoningEffort } = profiles.tc
   const observed = detail.observations.find((item) => item.observedModel)
-  const rows: [string, string | null | undefined][] = [
+  // 시작하지 않은 시도에는 모델을 적지 않고, 실행 중에는 아직 확인할 때가 아니다.
+  const { startedAt, status } = detail.attempt
+  const unconfirmed = !!startedAt && status !== 'running' && `실제 모델 미확인 · 요청한 모델: ${requestedModel}`
+  const rows: [string, string | false | null | undefined][] = [
     ['실행자', detail.attempt.requesterName],
     ['담당 PC', detail.deviceName],
     ['호스트 OS', assignment && osLabel(assignment.os)],
@@ -841,7 +857,7 @@ function Environment({ detail }: { detail: RunDetail }) {
       '프로필',
       `${name} · 저장 버전 ${revision} · 요청 모델 ${requestedModel} · 요청 추론 강도 ${effortName(reasoningEffort)}`,
     ],
-    ['실제 모델', observed?.observedModel && `${providerLabels[observed.provider]} · ${observed.observedModel}`],
+    ['실제 모델', observed ? `${providerLabels[observed.provider]} · ${observed.observedModel}` : unconfirmed],
   ]
   return (
     <dl className="[&_dt]:text-muted-foreground grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3">

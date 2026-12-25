@@ -3,6 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import type { RefObject } from 'react'
 
 import type { RoundViewCase } from '@/api/schema.gen'
+import { HighlightCell } from '@/domain/highlight'
 import { Checkbox } from '@/ui/checkbox'
 import { EmptyValue } from '@/ui/empty-value'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
@@ -54,6 +55,7 @@ export function RunTable({
       <TableBody>
         {cases.map((tc) => {
           const latest = latestAttempt(tc)
+          const own = latest ? [tc.tcId, latest.runId] : [tc.tcId]
           const name = (
             <>
               <span className="font-mono">{tc.tcKey}</span> <span className="text-foreground">{tc.name}</span>
@@ -102,7 +104,7 @@ export function RunTable({
                 </div>
               </TableCell>
               <TableCell>{tc.attempts.length}</TableCell>
-              <TableCell>
+              <HighlightCell cell={`status:${tc.tcId}`} ids={own}>
                 {latest ? (
                   <>
                     <StatusMark attempt={latest} />
@@ -111,8 +113,10 @@ export function RunTable({
                 ) : (
                   <span className="text-muted-foreground">미실행</span>
                 )}
-              </TableCell>
-              <TableCell>{latest?.verdict ? <VerdictMark verdict={latest.verdict} /> : <EmptyValue />}</TableCell>
+              </HighlightCell>
+              <HighlightCell cell={`verdict:${tc.tcId}`} ids={own}>
+                {latest?.verdict ? <VerdictMark verdict={latest.verdict} /> : <EmptyValue />}
+              </HighlightCell>
               <TableCell>{latest?.requesterName ?? <EmptyValue />}</TableCell>
             </TableRow>
           )

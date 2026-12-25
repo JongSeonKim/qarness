@@ -10,6 +10,7 @@ import type { EnvironmentView, ExecutionView, ProjectView } from '@/api/schema.g
 import { owner as user, signIn } from '@/test/account'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment, noEnvironment } from '@/test/environment'
+import { environmentChanged, returnToTab, streams } from '@/test/event-source'
 import { holdResponse } from '@/test/hold-response'
 import { renderRoute as show } from '@/test/render-route'
 
@@ -87,6 +88,8 @@ afterAll(() => {
 
 const chip = (name: string | RegExp) => screen.findByRole('button', { name })
 const lost = () => screen.queryByText(/^서버 연결 끊김/)
+/** PC 상태가 바뀌었다는 신호다. */
+const changed = () => environmentChanged(user.id)
 
 test('현황과 칩이 한 조회를 함께 쓰고 이전 PC를 따로 보인다', async () => {
   show('/environment')
@@ -99,18 +102,20 @@ test('현황과 칩이 한 조회를 함께 쓰고 이전 PC를 따로 보인다
   expect(reads).toBeLessThanOrEqual(2)
 })
 
-test('15초마다, 그리고 화면으로 돌아오면 다시 읽어 바뀐 상태를 보인다', async () => {
+test('신호를 받거나 화면으로 돌아오면 다시 읽고, 그 밖에는 시간이 지나도 읽지 않는다', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   show('/environment')
   expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
+  const first = reads
+  await act(() => vi.advanceTimersByTimeAsync(60_000))
+  expect(reads).toBe(first)
 
   view = { ...connected, connection: 'offline', slots: null }
-  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  changed()
   expect(await chip(/^실행 환경 · 오프라인 · \d\d:\d\d$/)).toBeVisible()
 
   view = connected
-  act(() => focusManager.setFocused(false))
-  act(() => focusManager.setFocused(true))
+  returnToTab()
   expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
 })
 
@@ -122,7 +127,7 @@ test('서버에 닿지 않으면 띠와 슬롯 미확인을 보이고 다시 시
 
   // 중계기가 계약의 오류 코드 없이 답한 경우다.
   server.use(http.get(endpoint('/me/daemon'), () => new HttpResponse('Bad Gateway', { status: 502 })))
-  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  changed()
   expect(await screen.findByText(/^서버 연결 끊김/)).toHaveTextContent(/서버 연결 끊김 · \d\d:\d\d 기준/)
   expect(await chip('실행 환경 · 슬롯 미확인')).toBeVisible()
   const main = within(screen.getByRole('main'))
@@ -147,10 +152,7 @@ test('서버에 닿지 않는 동안 화면으로 돌아와도 보던 화면과 
     }),
     http.get(endpoint('/me/daemon'), () => HttpResponse.error()),
   )
-  act(() => {
-    focusManager.setFocused(false)
-    focusManager.setFocused(true)
-  })
+  returnToTab()
 
   expect(await screen.findByText(/^서버 연결 끊김/)).toBeVisible()
   await waitFor(() => expect(sessionReads).toBeGreaterThan(0))
@@ -158,7 +160,7 @@ test('서버에 닿지 않는 동안 화면으로 돌아와도 보던 화면과 
   expect(screen.queryByRole('heading', { name: '서버 상태를 확인할 수 없습니다' })).not.toBeInTheDocument()
 })
 
-test('첫 조회부터 닿지 않으면 다시 읽는 동안에도 띠와 오류를 유지한다', async () => {
+test('첫 조회부터 닿지 않으면 다시 열어 읽는 동안에도 띠와 오류를 유지한다', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   let release = () => undefined as void
   server.use(http.get(endpoint('/me/daemon'), () => HttpResponse.error()))
@@ -174,12 +176,13 @@ test('첫 조회부터 닿지 않으면 다시 읽는 동안에도 띠와 오류
       return HttpResponse.json(connected)
     }),
   )
-  await act(() => vi.advanceTimersByTimeAsync(15_000))
-  expect(screen.getByText('서버 연결 끊김')).toBeVisible()
+  await act(() => vi.advanceTimersByTimeAsync(1_000))
+  expect(await screen.findByText('서버에 다시 연결 중')).toBeVisible()
   expect(screen.getByRole('alert')).toHaveTextContent('실행 환경 화면을 불러오지 못했습니다.')
   expect(screen.queryByText('실행 환경을 확인하는 중')).not.toBeInTheDocument()
   act(() => release())
-  await waitFor(() => expect(lost()).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByText('서버에 다시 연결 중')).not.toBeInTheDocument())
+  expect(lost()).not.toBeInTheDocument()
 })
 
 test.each([
@@ -191,7 +194,7 @@ test.each([
   expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
 
   server.use(http.get(endpoint('/me/daemon'), () => refusal(code, status)))
-  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  changed()
   expect(await screen.findByText(message)).toBeVisible()
   expect(await chip('실행 환경 · 확인할 수 없음')).toBeVisible()
   expect(screen.queryByText('모의 · dev')).not.toBeInTheDocument()
@@ -322,11 +325,6 @@ test.each(['offline', 'unconfirmed', 'review-held', 'tc-unknown', 'isolation-unk
 )
 
 const liveText = () => document.querySelector('[aria-live="polite"]')?.textContent
-const everyRead = (answer: () => Response) =>
-  ['/me', '/me/daemon', '/projects', '/projects/:projectId/execution-view'].map((path) =>
-    http.get(endpoint(path), answer),
-  )
-
 test('중계기가 코드 없는 503을 주면 보던 화면과 입력을 남긴다', async () => {
   const { input } = show('/account')
   const current = await screen.findByLabelText('현재 암호')
@@ -340,38 +338,41 @@ test('중계기가 코드 없는 503을 주면 보던 화면과 입력을 남긴
     }),
     http.get(endpoint('/me/daemon'), () => new HttpResponse(null, { status: 503 })),
   )
-  act(() => {
-    focusManager.setFocused(false)
-    focusManager.setFocused(true)
-  })
+  returnToTab()
 
   expect(await screen.findByText(/^서버 연결 끊김/)).toBeVisible()
   await waitFor(() => expect(sessionReads).toBeGreaterThan(0))
   expect(screen.getByLabelText('현재 암호')).toHaveValue('typed-value')
 })
 
-test('브라우저가 먼저 돌아오고 서버가 나중에 살아나도 열린 화면을 다시 읽고, 그동안 띠 문구를 바꾸지 않는다', async () => {
+test('브라우저가 먼저 돌아오고 서버가 나중에 살아나도 열린 화면을 다시 읽고, 읽는 동안만 다시 연결 중이다', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   show('/')
   expect(await screen.findByText('웹 검사', { selector: 'div' })).toBeVisible()
 
   act(() => onlineManager.setOnline(false))
-  server.use(...everyRead(() => HttpResponse.error()))
+  streams.autoOpen = false
+  const down = () => HttpResponse.error()
+  server.use(
+    ...['/me', '/me/daemon', '/projects', '/projects/:projectId/execution-view'].map((path) =>
+      http.get(endpoint(path), down),
+    ),
+  )
   act(() => onlineManager.setOnline(true))
   expect(await screen.findByText(/^서버 연결 끊김/)).toBeVisible()
 
-  // 서버가 아직 죽어 있는 동안의 자동 재조회는 띠 문구를 바꾸지 않는다.
-  const down = holdResponse()
-  server.use(
-    http.get(endpoint('/me/daemon'), async () => {
-      await down.pending
-      return HttpResponse.error()
-    }),
-  )
-  await act(() => vi.advanceTimersByTimeAsync(15_000))
-  expect(screen.getByText(/^서버 연결 끊김/)).toBeVisible()
-  expect(screen.queryByText('서버에 다시 연결 중')).not.toBeInTheDocument()
-  down.release()
+  // 서버가 아직 죽어 있으면 다시 여는 간격이 늘고 띠 문구는 그대로다.
+  for (const delay of [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]) {
+    await act(() => vi.advanceTimersByTimeAsync(10))
+    const opened = streams.all.length
+    act(() => streams.current()!.fail())
+    await act(() => vi.advanceTimersByTimeAsync(delay - 100))
+    expect(streams.all).toHaveLength(opened)
+    await act(() => vi.advanceTimersByTimeAsync(100))
+    expect(streams.all).toHaveLength(opened + 1)
+    expect(screen.getByText(/^서버 연결 끊김/)).toBeVisible()
+    expect(screen.queryByText('서버에 다시 연결 중')).not.toBeInTheDocument()
+  }
 
   const projects = holdResponse()
   server.resetHandlers()
@@ -381,8 +382,7 @@ test('브라우저가 먼저 돌아오고 서버가 나중에 살아나도 열�
       return HttpResponse.json([{ ...project, name: '바뀐 이름' }])
     }),
   )
-  await act(() => vi.advanceTimersByTimeAsync(15_000))
-  // 답을 받은 뒤 열린 화면을 다시 읽는 동안에만 다시 연결 중이다.
+  act(() => streams.current()!.open())
   expect(await screen.findByText('서버에 다시 연결 중')).toBeVisible()
   projects.release()
   expect(await screen.findByText('바뀐 이름', { selector: 'div' })).toBeVisible()
@@ -392,7 +392,10 @@ test('브라우저가 먼저 돌아오고 서버가 나중에 살아나도 열�
 
 test('상태 이름이 바뀔 때와 복구될 때만 읽는다', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
-  const reread = () => act(() => vi.advanceTimersByTimeAsync(15_000))
+  const reread = async () => {
+    changed()
+    await act(() => vi.advanceTimersByTimeAsync(100))
+  }
   show('/environment')
   expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
   expect(liveText()).toBe('')
@@ -414,7 +417,7 @@ test('상태 이름이 바뀔 때와 복구될 때만 읽는다', async () => {
   await reread()
   await waitFor(() => expect(liveText()).toBe(''))
   server.resetHandlers()
-  await reread()
+  await act(() => vi.advanceTimersByTimeAsync(2_000))
   await waitFor(() => expect(liveText()).toBe('연결됨'))
 })
 
@@ -426,14 +429,19 @@ test.each([
   const { input } = show('/environment')
   expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
   server.use(http.get(endpoint('/me/daemon'), () => HttpResponse.error()))
-  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  streams.autoOpen = false
+  changed()
 
   const again = await screen.findByRole('button', { name: '다시 시도' })
   await input.click(again)
+  await waitFor(() => expect(again).toHaveAttribute('aria-disabled', 'true'))
+  await act(() => vi.advanceTimersByTimeAsync(10))
+  act(() => streams.current()!.fail())
   await waitFor(() => expect(again).toHaveAttribute('aria-disabled', 'false'))
   if (clickedAway) await input.click(document.body)
   server.resetHandlers()
-  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  streams.autoOpen = true
+  await act(() => vi.advanceTimersByTimeAsync(2_000))
   await waitFor(() => expect(lost()).not.toBeInTheDocument())
 
   const heading = screen.getByRole('heading', { level: 1, name: '실행 환경' })
@@ -514,7 +522,7 @@ test('상태를 읽다가 세션이 끝난 것을 알면 로그인 화면으로 
 
   const expired = () => refusal('SESSION_EXPIRED', 401)
   server.use(http.get(endpoint('/me'), expired), http.get(endpoint('/me/daemon'), expired))
-  await act(() => vi.advanceTimersByTimeAsync(15_000))
+  changed()
 
   expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
   expect(screen.queryByText('모의 · dev')).not.toBeInTheDocument()
@@ -562,23 +570,14 @@ const waiting: Partial<EnvironmentView> = {
   tcExecution: { state: 'blocked', reason: 'pairing_pending' },
 }
 
-test('PC의 연결을 기다리는 동안에는 2초마다, 그 밖에는 15초마다 읽는다', async () => {
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+test('PC의 연결을 기다리는 화면은 신호가 오면 연결된 상태를 보인다', async () => {
   view = { ...connected, ...waiting }
   show('/environment')
   expect(await chip('실행 환경 · 연결 중')).toBeVisible()
-  const first = reads
-  await act(() => vi.advanceTimersByTimeAsync(2000))
-  await waitFor(() => expect(reads).toBe(first + 1))
 
   view = connected
-  await act(() => vi.advanceTimersByTimeAsync(2000))
+  changed()
   expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
-  const settled = reads
-  await act(() => vi.advanceTimersByTimeAsync(14_999))
-  expect(reads).toBe(settled)
-  await act(() => vi.advanceTimersByTimeAsync(1))
-  await waitFor(() => expect(reads).toBe(settled + 1))
 })
 
 test('첫 신호가 없었던 PC와 자격이 끝난 PC는 실행 환경에서 할 일이 다르고 둘 다 해제할 수 있다', async () => {

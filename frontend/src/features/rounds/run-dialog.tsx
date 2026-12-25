@@ -9,6 +9,7 @@ import type { BatchResultItem, EnvironmentView } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import type { EnvironmentLink } from '@/domain/environment'
 import { useEnvironment } from '@/domain/environment-context'
+import { useLive } from '@/domain/live-context'
 import { noChange } from '@/domain/round-messages'
 import { Button } from '@/ui/button'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
@@ -67,6 +68,7 @@ export function RunDialog({
   restore: () => void
 }) {
   const client = useQueryClient()
+  const live = useLive()
   const { view: liveView, disconnected } = useEnvironment()
   // 창을 연 때의 대상이다. 접수한 TC를 선택에서 빼도 창의 표는 그대로다.
   const [targets] = useState(selected)
@@ -148,8 +150,9 @@ export function RunDialog({
     setRefusal(undefined)
     const count = request.body.items.length
     const refused = `실행 ${count}건을 대기열에 추가하지 못했습니다.`
+    const sent = live.mute(request.body.items.map((item) => item.tcId))
     try {
-      const outcome = await sendRun(client, user, request)
+      const outcome = await sendRun(client, user, request).finally(sent)
       if (tabUser() !== user) return
       if (outcome.kind === 'settled') {
         const codes = outcome.items.map((item) => item.error?.code)

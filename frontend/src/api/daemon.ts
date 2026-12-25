@@ -35,8 +35,9 @@ export const environmentQuery = (userId: string) =>
     retry: false,
     // 브라우저가 오프라인이어도 요청해야 서버에 닿는지 알 수 있다.
     networkMode: 'always',
-    refetchOnWindowFocus: 'always',
-    refetchOnReconnect: 'always',
+    // 돌아온 탭과 다시 이어진 망은 신호 연결이 새로 열리며 읽는다.
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
 
 // 네 저장 연산은 같은 Idempotency-Key와 본문이면 처음 응답을 돌려준다. 답이 없으면 같은 키로 다시 보낸다.

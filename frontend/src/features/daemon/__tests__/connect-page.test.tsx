@@ -22,6 +22,7 @@ import { owner as user, signIn } from '@/test/account'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment, environmentHandler } from '@/test/environment'
+import { environmentChanged } from '@/test/event-source'
 import { holdRequest, holdResponse } from '@/test/hold-response'
 import { approvalProgress as progress, approvalPrompt as prompt } from '@/test/pairing'
 import { renderRoute } from '@/test/render-route'
@@ -1325,7 +1326,6 @@ test.each([
   ['확인하고 연결한', prompt(), '연결', 'PC가 연결됐습니다.'],
   ['묻지 않고 다시 로그인한', unasked, null, '모의 · default에 다시 연결했습니다.'],
 ] as const)('%s PC는 연결을 기다리다 연결되면 한 번만 알린다', async (_, view, button, message) => {
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   captureForms()
   onTestFinished(() => {
     toast.dismiss()
@@ -1361,7 +1361,7 @@ test.each([
   expect(screen.queryByText(message)).not.toBeInTheDocument()
 
   connected = true
-  await act(() => vi.advanceTimersByTimeAsync(2000))
+  environmentChanged(user.id)
   expect(await screen.findByText(message)).toBeVisible()
   first.view.unmount()
   act(() => {

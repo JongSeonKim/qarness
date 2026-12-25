@@ -32,6 +32,7 @@ import { useProject } from '@/app/project-context'
 import { useSession } from '@/app/session'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import { EnvironmentProvider } from '@/domain/environment-provider'
+import { LiveProvider } from '@/domain/live-provider'
 import { noProject } from '@/features/catalog/project-messages'
 import { PcArrivalNotice } from '@/features/daemon/pc-arrival'
 import { Button } from '@/ui/button'
@@ -394,113 +395,115 @@ export function Shell({ user, pathname }: { user: CurrentUser; pathname: string 
 
   return (
     <ProjectProvider key={user.id} user={user}>
-      <EnvironmentProvider userId={user.id} onSessionLost={() => void reload()} reloadSession={confirmUserId}>
-        <SidebarProvider>
-          <TooltipProvider>
-            <div className="bg-sidebar flex h-dvh w-full overflow-hidden">
-              <Sidebar activePath={pathname}>
-                <SidebarTopSlot>{(top) => <ProjectSwitcher user={user} {...top} />}</SidebarTopSlot>
-                <SidebarContent>
-                  {menuGroups.map((group, index) => (
-                    <SidebarGroup
-                      key={group.label}
-                      label={group.label}
-                      separated={index > 0}
-                      className={group.label === '관리자' ? 'mt-auto' : undefined}
+      <LiveProvider userId={user.id}>
+        <EnvironmentProvider userId={user.id} onSessionLost={() => void reload()} reloadSession={confirmUserId}>
+          <SidebarProvider>
+            <TooltipProvider>
+              <div className="bg-sidebar flex h-dvh w-full overflow-hidden">
+                <Sidebar activePath={pathname}>
+                  <SidebarTopSlot>{(top) => <ProjectSwitcher user={user} {...top} />}</SidebarTopSlot>
+                  <SidebarContent>
+                    {menuGroups.map((group, index) => (
+                      <SidebarGroup
+                        key={group.label}
+                        label={group.label}
+                        separated={index > 0}
+                        className={group.label === '관리자' ? 'mt-auto' : undefined}
+                      >
+                        {group.items.map((item) => (
+                          <SidebarMenuItem key={item.to}>
+                            <MenuLink item={item} current={isCurrent(pathname, item.to)} />
+                          </SidebarMenuItem>
+                        ))}
+                      </SidebarGroup>
+                    ))}
+                  </SidebarContent>
+                </Sidebar>
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col py-2 pr-2">
+                  <div className="bg-background flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px] shadow-sm">
+                    <header className="bg-background flex h-12 shrink-0 items-center justify-between border-b px-4">
+                      <div className="flex items-center gap-2">
+                        <SidebarTrigger />
+                        <LocationSwitcher pathname={pathname} label={locationLabel} items={menuItems} />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <EnvironmentChip />
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <Button
+                              asChild
+                              variant="ghost"
+                              size="icon-sm"
+                              className={cn(
+                                'text-foreground hover:bg-muted no-underline hover:no-underline',
+                                help ? 'bg-muted' : undefined,
+                              )}
+                            >
+                              <Link to="/settings/help" aria-label="도움말" aria-current={help ? 'page' : undefined}>
+                                <CircleHelp aria-hidden="true" />
+                              </Link>
+                            </Button>
+                          </TooltipTrigger>
+                          <TooltipContent side="bottom" align="center">
+                            도움말
+                          </TooltipContent>
+                        </Tooltip>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="icon-sm" aria-label="계정 메뉴">
+                              <User aria-hidden="true" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent
+                            align="end"
+                            sideOffset={14}
+                            className="border-border flex w-60 flex-col gap-1 rounded-[10px] border p-[3px]"
+                          >
+                            <div
+                              className="text-muted-foreground truncate px-2.5 py-1.5 text-xs leading-4"
+                              title={user.email}
+                            >
+                              {user.email}
+                            </div>
+                            <DropdownMenuItem
+                              asChild
+                              className="text-foreground h-8 px-2.5 py-0 text-sm leading-5 font-medium no-underline hover:no-underline"
+                            >
+                              <Link to="/account">계정 설정</Link>
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                              className="h-8 px-2.5 py-0 text-sm leading-5 font-medium"
+                              disabled={logoutPending}
+                              onSelect={() => void endSession()}
+                            >
+                              로그아웃
+                            </DropdownMenuItem>
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      </div>
+                    </header>
+                    <ConnectionNotice />
+                    {logoutError && (
+                      <p role="alert" className="shrink-0 px-4 py-2 text-sm">
+                        로그아웃하지 못했습니다. 다시 시도하세요.
+                      </p>
+                    )}
+                    <main
+                      data-scroll-restoration-id={mainScrollId}
+                      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-6 has-[[data-flush]]:p-0"
                     >
-                      {group.items.map((item) => (
-                        <SidebarMenuItem key={item.to}>
-                          <MenuLink item={item} current={isCurrent(pathname, item.to)} />
-                        </SidebarMenuItem>
-                      ))}
-                    </SidebarGroup>
-                  ))}
-                </SidebarContent>
-              </Sidebar>
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col py-2 pr-2">
-                <div className="bg-background flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-[14px] shadow-sm">
-                  <header className="bg-background flex h-12 shrink-0 items-center justify-between border-b px-4">
-                    <div className="flex items-center gap-2">
-                      <SidebarTrigger />
-                      <LocationSwitcher pathname={pathname} label={locationLabel} items={menuItems} />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <EnvironmentChip />
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Button
-                            asChild
-                            variant="ghost"
-                            size="icon-sm"
-                            className={cn(
-                              'text-foreground hover:bg-muted no-underline hover:no-underline',
-                              help ? 'bg-muted' : undefined,
-                            )}
-                          >
-                            <Link to="/settings/help" aria-label="도움말" aria-current={help ? 'page' : undefined}>
-                              <CircleHelp aria-hidden="true" />
-                            </Link>
-                          </Button>
-                        </TooltipTrigger>
-                        <TooltipContent side="bottom" align="center">
-                          도움말
-                        </TooltipContent>
-                      </Tooltip>
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="ghost" size="icon-sm" aria-label="계정 메뉴">
-                            <User aria-hidden="true" />
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent
-                          align="end"
-                          sideOffset={14}
-                          className="border-border flex w-60 flex-col gap-1 rounded-[10px] border p-[3px]"
-                        >
-                          <div
-                            className="text-muted-foreground truncate px-2.5 py-1.5 text-xs leading-4"
-                            title={user.email}
-                          >
-                            {user.email}
-                          </div>
-                          <DropdownMenuItem
-                            asChild
-                            className="text-foreground h-8 px-2.5 py-0 text-sm leading-5 font-medium no-underline hover:no-underline"
-                          >
-                            <Link to="/account">계정 설정</Link>
-                          </DropdownMenuItem>
-                          <DropdownMenuItem
-                            className="h-8 px-2.5 py-0 text-sm leading-5 font-medium"
-                            disabled={logoutPending}
-                            onSelect={() => void endSession()}
-                          >
-                            로그아웃
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </div>
-                  </header>
-                  <ConnectionNotice />
-                  {logoutError && (
-                    <p role="alert" className="shrink-0 px-4 py-2 text-sm">
-                      로그아웃하지 못했습니다. 다시 시도하세요.
-                    </p>
-                  )}
-                  <main
-                    data-scroll-restoration-id={mainScrollId}
-                    className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-6 py-6 has-[[data-flush]]:p-0"
-                  >
-                    <Outlet />
-                  </main>
+                      <Outlet />
+                    </main>
+                  </div>
                 </div>
               </div>
-            </div>
-            <Toaster />
-            {/* 알림은 Toaster가 구독한 뒤에 띄워야 보인다. */}
-            <PcArrivalNotice />
-          </TooltipProvider>
-        </SidebarProvider>
-      </EnvironmentProvider>
+              <Toaster />
+              {/* 알림은 Toaster가 구독한 뒤에 띄워야 보인다. */}
+              <PcArrivalNotice />
+            </TooltipProvider>
+          </SidebarProvider>
+        </EnvironmentProvider>
+      </LiveProvider>
     </ProjectProvider>
   )
 }

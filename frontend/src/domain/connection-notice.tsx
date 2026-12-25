@@ -35,7 +35,7 @@ export function ConnectionNotice({
   silent?: boolean
   className?: string
 }) {
-  const { disconnected, reconnecting, asOf, retry } = useEnvironment()
+  const { disconnected, reconnecting, lostAsOf, retry } = useEnvironment()
   /** 초점이 「다시 시도」에 있던 채 띠가 지워졌다. 창 안의 띠면 그 창을 담는다. */
   const leftFocus = useRef<{ dialog: HTMLElement | null } | null>(null)
   // 창을 연 뒤에 끼워지는 본문 띠에는 `aria-hidden`이 붙지 않아 읽히지 않게 따로 막는다.
@@ -88,10 +88,10 @@ export function ConnectionNotice({
         ) : (
           <>
             서버 연결 끊김
-            {asOf > 0 && (
+            {lostAsOf > 0 && (
               <>
                 {' · '}
-                <ClockTime value={new Date(asOf).toISOString()} /> 기준
+                <ClockTime value={new Date(lostAsOf).toISOString()} /> 기준
               </>
             )}
           </>

@@ -159,6 +159,8 @@ function Disconnect({
   )
 
   function open(shown: Device) {
+    // 작업 수만 바뀌면 신호가 오지 않으므로 창을 열 때 다시 읽는다.
+    void reread()
     onReopen()
     setProblem(null)
     openRef.current = true

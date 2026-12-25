@@ -2,9 +2,9 @@ import '@testing-library/jest-dom/vitest'
 
 import { onlineManager } from '@tanstack/react-query'
 import { act, screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { toast } from 'sonner'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, onTestFinished, test, vi } from 'vitest'
 
 import type {
   Attempt,
@@ -23,10 +23,11 @@ import type {
   StopView,
   WaitingCancelled,
 } from '@/api/schema.gen'
-import { endpoint, item, project, refocus, setupCatalogServer, show, user } from '@/test/catalog-page'
+import { endpoint, item, project, setupCatalogServer, show, user } from '@/test/catalog-page'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment } from '@/test/environment'
+import { environmentChanged, roundChanged, streams } from '@/test/event-source'
 import { holdRequest } from '@/test/hold-response'
 import { builtinProfile as builtin, runAttempt as attempt, runDetail, runRound, runTc as tc } from '@/test/runs'
 
@@ -74,6 +75,12 @@ function detailOf(shown: Attempt, over: Partial<RunDetail> = {}): RunDetail {
 
 const round = (attempts: Attempt[], phase: RoundView['phase'] = 'in_progress'): RoundView =>
   runRound({ phase, cases: [{ ...tc, attempts }] })
+
+/** 서버의 값이 바뀌었다는 신호다. 회차 화면과 실행 환경을 다시 읽는다. */
+function changed() {
+  roundChanged(project.id, project.id)
+  environmentChanged(user.id)
+}
 
 /** 서버가 지금 답하는 시도들이다. 시험이 바꿔 가며 쓴다. */
 function serve(
@@ -161,7 +168,7 @@ test('주소로 열면 그 시도와 탭을 보이고 새 시도가 생겨도 �
   expect(title()).toHaveFocus()
 
   state.attempts = [aborted('timeout'), second()]
-  refocus()
+  changed()
   const picker = await screen.findByRole('group', { name: '시도' })
   expect(within(picker).getByRole('button', { name: /^#1/ })).toHaveAttribute('aria-pressed', 'true')
   expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/1')
@@ -179,13 +186,13 @@ test('다시 읽어 상태가 바뀌어도 고른 탭과 초점을 지키고, �
   expect(tab('증거')).toHaveFocus()
 
   state.attempts = [attempt({ status: 'running' })]
-  refocus()
+  changed()
   await waitFor(async () => expect(within(await panel()).getAllByText('시작하는 중')[0]).toBeVisible())
   expect(tab('증거')).toHaveAttribute('aria-selected', 'true')
   expect(tab('증거')).toHaveFocus()
 
   state.fail = true
-  refocus()
+  changed()
   await waitFor(async () => expect(within(await panel()).getByRole('button', { name: '다시 시도' })).toBeVisible())
   expect(tab('증거')).toBeVisible()
 })
@@ -199,7 +206,7 @@ test.each([
   await waitFor(async () => expect(within(await panel()).getAllByRole('link')).toHaveLength(1))
 
   state.attempts = [theirs]
-  refocus()
+  changed()
   await waitFor(async () => expect(within(await panel()).getByText('실행자 other@example.org')).toBeVisible())
   expect(within(await panel()).queryByRole('link')).not.toBeInTheDocument()
 })
@@ -378,7 +385,7 @@ test('실행 상세만 404면 회차를 한 번 다시 읽어 되살리고, 거�
   const [roundsRead, runsRead] = [roundReads, runReads]
   await settle()
   expect([roundReads, runReads]).toEqual([roundsRead, runsRead])
-  refocus()
+  changed()
   await waitFor(() => expect(runReads).toBeGreaterThan(runsRead))
   await settle()
   expect(link).toBeInTheDocument()
@@ -398,7 +405,7 @@ test.each([
   profileField.focus()
   expect(profileField).toHaveFocus()
   Object.assign(state, change)
-  refocus()
+  changed()
   await waitFor(() => expect(screen.queryByRole('combobox', { name: '내 회차 프로필' })).not.toBeInTheDocument())
   await waitFor(() => expect(title()).toHaveFocus())
 })
@@ -412,7 +419,7 @@ test('시도의 상태가 바뀌면 경과 시간을 기다리지 않고 지금 
     expect(await within(await panel()).findByText('실행 대기')).toBeVisible()
     vi.setSystemTime(new Date('2026-12-24T05:04:00Z'))
     state.attempts = [attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })]
-    refocus()
+    changed()
     expect(await screen.findByText('1분 경과')).toBeVisible()
   } finally {
     vi.useRealTimers()
@@ -488,7 +495,7 @@ test('시작 뒤 중단된 실행은 기록된 단계 결과를 보이고 나머
   expect(within(region).getByText('중단되어 기록이 없음')).toBeVisible()
 })
 
-test('환경 탭은 실제로 관측한 모델만 적는다', async () => {
+test('환경 탭은 관측한 모델을 적고, 확인하지 못했으면 요청한 모델과 나눠 적는다', async () => {
   const state = serve([attempt({ status: 'recorded', verdict: 'PASS', startedAt: '2026-12-24T05:03:00Z' })], {
     verdictReason: '모두 통과',
     observations: [seen({ provider: 'codex', observedModel: 'mock-other' })],
@@ -498,8 +505,19 @@ test('환경 탭은 실제로 관측한 모델만 적는다', async () => {
   await waitFor(() => expect(within(region).getByText('실제 모델')).toBeVisible())
   expect(within(region).getByText('Codex CLI · mock-other')).toBeVisible()
   state.details = { ...state.details, observations: [seen({ observedModel: null, source: 'unknown' })] }
-  refocus()
-  await waitFor(() => expect(within(region).queryByText('실제 모델')).not.toBeInTheDocument())
+  changed()
+  expect(await within(region).findByText('실제 모델 미확인 · 요청한 모델: opus')).toBeVisible()
+})
+
+test.each([
+  ['실행 중인 시도', () => startedRun()],
+  ['시작하지 않은 시도', () => aborted('spawn_failed')],
+])('%s의 환경 탭에는 실제 모델 줄을 두지 않는다', async (_, run) => {
+  serve([run()])
+  show(address + '&tab=environment')
+  const region = await panel()
+  expect(await within(region).findByText('TC 저장 버전')).toBeVisible()
+  expect(within(region).queryByText('실제 모델')).not.toBeInTheDocument()
 })
 
 test('다시 읽어도 펼친 단계와 초점을 지키고 시도를 바꾸면 처음 모습으로 돌아간다', async () => {
@@ -526,7 +544,7 @@ test('다시 읽어도 펼친 단계와 초점을 지키고 시도를 바꾸면 
   expect(within(await panel()).getByText('조회 관찰')).toBeVisible()
 
   state.details = { ...state.details, verdictReason: '바뀐 이유' }
-  refocus()
+  changed()
   await waitFor(() =>
     expect(within(screen.getByRole('region', { name: '실행 상세' })).getByText('바뀐 이유')).toBeVisible(),
   )
@@ -561,7 +579,7 @@ test('「이 TC 실행」이 꺼지는 순간 초점이 문서로 빠져도 상�
         HttpResponse.json({ ...connectedEnvironment, connection: 'offline', profiles: [builtin] }),
       ),
     )
-    refocus()
+    changed()
     await waitFor(() => expect(run).toBeDisabled())
   } finally {
     Reflect.deleteProperty(document, 'activeElement')
@@ -611,12 +629,12 @@ test('꺼진 실행 버튼 밖으로 초점이 옮겨진 뒤 바탕을 눌러 �
   )
   try {
     Object.defineProperty(document, 'activeElement', { configurable: true, get: () => elsewhere })
-    refocus()
+    changed()
     await waitFor(() => expect(run).toBeDisabled())
 
     Object.defineProperty(document, 'activeElement', { configurable: true, get: () => document.body })
     state.details = { ...state.details, deviceName: '다른 PC' }
-    refocus()
+    changed()
     await waitFor(async () => expect(within(await panel()).getByText('담당 PC 다른 PC')).toBeVisible())
   } finally {
     run.removeEventListener('focusout', noBlur)
@@ -662,7 +680,7 @@ test('올리는 파일 수를 모를 때는 개수를 빼고 결과를 받은 �
     ...state.details,
     steps: [step(1, '주문 조회', { outcome: 'passed', observation: '조회했다' })],
   }
-  refocus()
+  changed()
   await waitFor(async () =>
     expect(within(await panel()).getByText('실행이 끝나 증거 파일을 올리고 있습니다.')).toBeVisible(),
   )
@@ -850,14 +868,14 @@ test('실행 중단은 사유를 선택으로 받고, 실패를 다시 보내면
   expect(within(await panel()).getByText('PC에 중단을 요청했습니다. PC가 받으면 실행을 멈춥니다.')).toBeVisible()
 
   state.attempts = [startedRun({ stop: stopView('terminating') })]
-  refocus()
+  changed()
   await waitFor(async () => expect(within(await panel()).getByText('중단하는 중')).toBeVisible())
   expect(
     within(await panel()).getByText('PC가 중단 요청을 받았습니다. 실행 프로그램이 끝났는지 확인하고 있습니다.'),
   ).toBeVisible()
 
   state.attempts = [startedRun({ stop: stopView('evidence_pending', 3) })]
-  refocus()
+  changed()
   await waitFor(async () => expect(within(await panel()).getByText('증거 올리는 중')).toBeVisible())
   expect(
     within(await panel()).getByText(
@@ -867,7 +885,7 @@ test('실행 중단은 사유를 선택으로 받고, 실패를 다시 보내면
 
   state.attempts = [aborted('human_stop', { startedAt })]
   state.details = { ...state.details, abortActor: user.email, abortReason: '점검', endedAt }
-  refocus()
+  changed()
   await waitFor(async () => expect(within(await panel()).getByText('실행을 중단했습니다')).toBeVisible())
   const region = await panel()
   const noticeBox = alertOf(within(region).getByText('실행을 중단했습니다'))
@@ -946,10 +964,10 @@ test('S6 실행 상태는 중단 단계 이름과 취소를 쓴다', async () =>
   show('/rounds/12?project=QA')
   expect(await screen.findByText('중단하는 중')).toBeVisible()
   state.attempts = [startedRun({ stop: stopView('evidence_pending', 2) })]
-  refocus()
+  changed()
   expect(await screen.findByText('증거 올리는 중')).toBeVisible()
   state.attempts = [aborted('waiting_cancelled')]
-  refocus()
+  changed()
   const badge = await screen.findByText('취소')
   expect(badge).toHaveAttribute('data-slot', 'badge')
   expect(badge).toHaveClass('bg-neutral')
@@ -992,13 +1010,15 @@ test('서버 연결이 끊긴 동안 취소·중단 버튼과 확인을 막고 �
   expect(trigger).toBeEnabled()
 
   act(() => onlineManager.setOnline(false))
-  await waitFor(() => expect(trigger).toBeDisabled())
+  // 끊긴 것만으로 막힌 버튼은 초점을 받고, 누르면 끊김 띠로 간다.
+  await waitFor(() => expect(trigger).toHaveAttribute('aria-disabled', 'true'))
   expect(trigger).toHaveAccessibleDescription(/^서버 연결 끊김/)
   await page.input.click(trigger)
   expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  expect(screen.getByText(/^서버 연결 끊김/)).toHaveFocus()
 
   act(() => onlineManager.setOnline(true))
-  await waitFor(() => expect(trigger).toBeEnabled())
+  await waitFor(() => expect(trigger).not.toHaveAttribute('aria-disabled'))
   await page.input.click(trigger)
   const dialog = await screen.findByRole('alertdialog', { name: '실행을 중단할까요?' })
   const reason = within(dialog).getByLabelText('사유(선택)')
@@ -1057,7 +1077,7 @@ test('거절 뒤 다시 읽지 못하면 이전 상태의 문장을 보이지 �
   expect(within(region).queryByText('이미 판정이 기록되어 중단하지 않았습니다.')).not.toBeInTheDocument()
   expect(title()).toHaveFocus()
 
-  refocus()
+  changed()
   await waitFor(() => expect(within(region).getByText('판정 제출')).toBeVisible())
   const notice = await within(region).findByText('이미 판정이 기록되어 중단하지 않았습니다.')
   const box = alertOf(notice)
@@ -1081,7 +1101,7 @@ test('보내는 사이 주기 읽기가 끼고 거절 뒤 다시 읽지 못하�
 
   const behind = screen.getByRole('region', { name: '실행 상세', hidden: true })
   state.details = { ...state.details, deviceName: '새로 읽은 PC' }
-  refocus()
+  changed()
   await waitFor(() => expect(within(behind).getByText('담당 PC 새로 읽은 PC')).toBeInTheDocument())
 
   act(() => held.release())
@@ -1111,7 +1131,7 @@ test('창을 연 사이 새 값을 읽었고 거절 뒤 다시 읽은 값이 같
   const dialog = await openHalt(page, '실행 중단')
   state.attempts = [attempt({ status: 'recorded', verdict: 'PASS', startedAt })]
   state.details = { ...state.details, verdictReason: '모두 통과' }
-  refocus()
+  changed()
   const behind = await screen.findByRole('region', { name: '실행 상세', hidden: true })
   await waitFor(() => expect(within(behind).getByText('판정 제출')).toBeInTheDocument())
 
@@ -1127,7 +1147,7 @@ test('취소 창을 연 사이 실행 중으로 바뀐 뒤 닫으면 상세 제�
   const page = show(address)
   const dialog = await openHalt(page, '실행 취소')
   state.attempts = [startedRun()]
-  refocus()
+  changed()
   const behind = await screen.findByRole('region', { name: '실행 상세', hidden: true })
   await waitFor(() => expect(within(behind).getByText('실행 중')).toBeInTheDocument())
   await page.input.click(within(dialog).getByRole('button', { name: '닫기' }))
@@ -1170,7 +1190,7 @@ test('PC 확인 필요는 표에 보이고, 상세는 끊김을 먼저 알리다
   )
 
   state.details = { ...state.details, daemonConnection: 'connected' }
-  refocus()
+  changed()
   expect(await within(region).findByText('실행이 끝났는지 확인하지 못했습니다')).toBeVisible()
   expect(within(region).queryByText('PC와 연결이 끊겼습니다')).not.toBeInTheDocument()
 })
@@ -1244,7 +1264,7 @@ test('기록만 중단으로 바꾸면 확인 창을 거쳐 남긴 증거를 알
   expect(within(region).getByText('기록 없음')).toBeVisible()
 
   state.details = { ...state.details, cleanup: { ...cleaned, exitConfirmedAt: '2026-12-24T05:30:00Z' } }
-  refocus()
+  changed()
   await waitFor(() => expect(box).toHaveClass('bg-muted'))
   expect(box).toHaveTextContent('종료를 확인했습니다.')
   expect(box).not.toHaveTextContent('아직 돌고 있을 수 있습니다')
@@ -1320,7 +1340,7 @@ test.each([
 
   failing = false
   state.attempts = [aborted('timeout', { startedAt }), second({ status: 'running', startedAt })]
-  refocus()
+  changed()
   await waitFor(() => expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument())
 })
 
@@ -1386,7 +1406,7 @@ test('실행 중단: 접수 전에 보낸 첫 상세가 늦게 와도 잠그고,
   // 중단을 요청한 뒤 PC가 끊겼다.
   state.attempts = [{ ...cutRun, stop: { ...stopView('delivery_pending'), exitUnconfirmed: true } }]
   state.details = cutDetail
-  refocus()
+  changed()
   await waitFor(async () => expect(await cleanupButton()).toBeEnabled())
   expect(sent).toBe(1)
 })
@@ -1525,7 +1545,7 @@ describe('증거 창', () => {
     const first = reads
 
     state.details = { ...state.details, verdictReason: '바뀐 이유' }
-    refocus()
+    changed()
     await waitFor(() => expect(screen.getByText('바뀐 이유')).toBeInTheDocument())
     expect(content).toBeInTheDocument()
     expect(reads).toBe(first)
@@ -1606,7 +1626,7 @@ test('실행 상세가 거절되면 회차를 다시 읽지 못하는 동안 회
       return refusal('UNAVAILABLE', 503)
     }),
   )
-  refocus()
+  changed()
   await waitFor(() => expect(screen.queryByText('가려질 이유')).not.toBeInTheDocument())
   await waitFor(() => expect(failed).toBeGreaterThan(0))
   await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
@@ -1615,6 +1635,147 @@ test('실행 상세가 거절되면 회차를 다시 읽지 못하는 동안 회
   expect(screen.queryByText(user.email, { exact: false, selector: 'td, span' })).not.toBeInTheDocument()
 
   readable = true
-  refocus()
+  changed()
   expect(await screen.findByRole('link', { name: 'QA-001 로그인 검사' })).toBeVisible()
+})
+
+/** 강조를 건 칸의 글이다. */
+function highlights() {
+  const shown: string[] = []
+  // jsdom에는 animate가 없다.
+  Element.prototype.animate = function animate() {
+    shown.push(this.textContent)
+    return {} as Animation
+  }
+  onTestFinished(() => void Reflect.deleteProperty(Element.prototype, 'animate'))
+  return shown
+}
+
+test('다른 곳에서 바뀐 실행 상태와 판정 칸, 열어 둔 상세의 상태만 강조한다', async () => {
+  const shown = highlights()
+  const state = serve([startedRun()])
+  show(address)
+  await within(await panel()).findAllByText('실행 중')
+  expect(shown).toEqual([])
+
+  state.attempts = [startedRun({ status: 'recorded', verdict: 'PASS' })]
+  changed()
+  await waitFor(() => expect(shown).toHaveLength(3))
+  expect(shown.filter((text) => text.includes('PASS'))).not.toHaveLength(0)
+})
+
+test('움직임을 줄인 설정과 다시 연결해 읽은 값은 강조하지 않는다', async () => {
+  const shown = highlights()
+  const media = window.matchMedia.bind(window)
+  const preference = vi.spyOn(window, 'matchMedia')
+  preference.mockImplementation(media)
+  onTestFinished(() => preference.mockRestore())
+  const state = serve([startedRun()])
+  show(address)
+  await within(await panel()).findAllByText('실행 중')
+
+  state.attempts = [startedRun({ status: 'recorded', verdict: 'PASS' })]
+  act(() => streams.current()!.fail())
+  await waitFor(async () => expect(within(await panel()).getAllByText('PASS')[0]).toBeVisible(), { timeout: 4000 })
+  expect(shown).toEqual([])
+
+  preference.mockImplementation((query) => ({ ...media(query), matches: query === '(prefers-reduced-motion: reduce)' }))
+  await waitFor(() => expect(screen.queryByText(/^서버 연결 끊김|^서버에 다시 연결 중/)).not.toBeInTheDocument())
+  state.attempts = [startedRun({ status: 'recorded', verdict: 'FAIL' })]
+  changed()
+  await waitFor(async () => expect(within(await panel()).getAllByText('FAIL')[0]).toBeVisible())
+  expect(shown).toEqual([])
+})
+
+test('본인이 취소해 바뀐 상태는 강조하지 않는다', async () => {
+  const shown = highlights()
+  const state = serve([attempt()])
+  server.use(
+    http.post(endpoint('/runs/' + attempt().runId + '/cancel'), async () => {
+      state.attempts = [aborted('waiting_cancelled')]
+      // 요청의 답보다 신호가 먼저 오고, 신호로 읽은 값이 먼저 그려진다.
+      changed()
+      await delay(300)
+      return HttpResponse.json<WaitingCancelled>(
+        { runId: attempt().runId, status: 'aborted', abortCause: 'waiting_cancelled', endedAt },
+        { status: 202 },
+      )
+    }),
+  )
+  const page = show(address)
+  await page.input.click(await screen.findByRole('button', { name: '실행 취소' }))
+  const dialog = await screen.findByRole('alertdialog', { name: '대기 중인 실행을 취소할까요?' })
+  await page.input.click(within(dialog).getByRole('button', { name: '실행 취소' }))
+
+  await waitFor(async () => expect(within(await panel()).getAllByText('취소')[0]).toBeVisible())
+  expect(shown).toEqual([])
+})
+
+test('서버 연결이 끊기면 경과 시간이 마지막 값에서 멈춘다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  onTestFinished(() => void vi.useRealTimers())
+  vi.setSystemTime(new Date('2026-12-24T05:05:00Z'))
+  serve([startedRun({ startedAt: '2026-12-24T05:03:00Z' })])
+  show(address)
+  expect(await screen.findByText('2분 경과')).toBeVisible()
+
+  act(() => onlineManager.setOnline(false))
+  await act(() => vi.advanceTimersByTimeAsync(180_000))
+  expect(screen.getByText('2분 경과')).toBeVisible()
+
+  act(() => onlineManager.setOnline(true))
+  await act(() => vi.advanceTimersByTimeAsync(100))
+  expect(await screen.findByText('5분 경과')).toBeVisible()
+})
+
+test('서버 연결이 끊긴 동안 TC 추가·담당자 변경·이 TC 실행은 누르면 끊김 띠로 간다', async () => {
+  serve([aborted('timeout')])
+  const page = show(address)
+  const run = await screen.findByRole('button', { name: '이 TC 실행' })
+  await waitFor(() => expect(run).toBeEnabled())
+
+  act(() => onlineManager.setOnline(false))
+  for (const label of ['TC 추가', '담당자 변경', '이 TC 실행']) {
+    const button = screen.getByRole('button', { name: label })
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    await page.input.click(button)
+    expect(screen.getByText(/^서버 연결 끊김/)).toHaveFocus()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  }
+})
+
+test('접근을 잃었다는 신호를 받으면 그 프로젝트의 구독을 버리고 거절 안내를 보인다', async () => {
+  serve([attempt()])
+  show(address)
+  await within(await panel()).findByText('실행 대기')
+
+  server.use(http.get(path + '/execution-view', () => refusal('SCOPE_DENIED', 403)))
+  act(() => streams.current()!.reset('scope_changed'))
+
+  expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
+  await waitFor(() => expect(streams.current()?.url.searchParams.get('projectId')).toBeNull())
+})
+
+test('다른 사유로 막힌 「이 TC 실행」은 서버 연결이 끊겨도 그 사유로 막혀 있다', async () => {
+  serve([aborted('timeout')])
+  const blocked = { state: 'blocked', reason: 'login_required' } as const
+  server.use(
+    http.get('*/api/v1/console/me/daemon', () =>
+      HttpResponse.json({
+        ...connectedEnvironment,
+        tcExecution: blocked,
+        profiles: [{ ...builtin, tcExecution: blocked }],
+      }),
+    ),
+  )
+  show(address)
+  const button = await screen.findByRole('button', { name: '이 TC 실행' })
+  await waitFor(() => expect(button).toHaveAccessibleDescription(/.+/))
+  const reason = document.getElementById(button.getAttribute('aria-describedby')!)!.textContent
+
+  act(() => onlineManager.setOnline(false))
+  expect(await screen.findByText(/^서버 연결 끊김/)).toBeVisible()
+  expect(button).toBeDisabled()
+  expect(button).not.toHaveAttribute('aria-disabled')
+  expect(button).toHaveAccessibleDescription(reason)
 })
