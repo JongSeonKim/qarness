@@ -2,8 +2,6 @@
 
 import itertools
 
-from contextlib import contextmanager
-from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -11,7 +9,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from jsonschema import Draft202012Validator, FormatChecker
-from sqlalchemy import event, select
+from sqlalchemy import select
 
 from backend.app.catalog.service import test_cases, tools
 from backend.app.console.service import case_runs as console_case_runs
@@ -24,9 +22,9 @@ from backend.app.user.service import accounts
 from tests.support.console_accounts import API, assert_contract_error
 from tests.support.console_actions import cancel_run, clean_up_run
 from tests.support.console_execution import (
-    SUT,
     World,
     accept_runs,
+    another_round,
     build_world,
     claim_work,
     deny_permission,
@@ -40,6 +38,9 @@ from tests.support.console_execution import (
     app as app,
 )
 from tests.support.console_execution import (
+    page_signing as page_signing,
+)
+from tests.support.console_execution import (
     person as person,
 )
 from tests.support.console_execution import (
@@ -48,14 +49,12 @@ from tests.support.console_execution import (
 from tests.support.contract_tables import CASE_RUNS
 from tests.support.evidence_uploads import declared_files, result_with
 from tests.support.execution_reports import finalize_rounds, ran_report, start_task
+from tests.support.sql_statements import statements_sent
 from tests.support.stored_runs import place_run, stored_offer
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
-
     import httpx
 
-    from fastapi import FastAPI
     from jsonschema.protocols import Validator
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -70,13 +69,6 @@ def _validator(name: str) -> Validator:
 
 
 _LIST, _HISTORY = _validator('CaseRuns'), _validator('RunHistory')
-
-
-@pytest.fixture(autouse=True)
-def _page_signing(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The borrowed app was assembled without the key that signs page keys."""
-    signing = replace(app.state.audit_cursor_settings, cursor_key=b'synthetic-page-key')
-    monkeypatch.setattr(app.state, 'audit_cursor_settings', signing)
 
 
 async def _get(person: Person, path: str, **params: str) -> httpx.Response:
@@ -115,19 +107,6 @@ async def _request(person: Person, world: World, *, expected: int = 0) -> str:
     return item['runId']
 
 
-async def _another_round(person: Person, world: World) -> World:
-    """One more round of the same project that holds the same TCs."""
-    body = {'sutVersion': 'v1', 'sutUrls': SUT, 'tcIds': [str(case) for case in world.cases]}
-    body['profiles'] = {role: str(world.profiles[letter]) for role, letter in world.chosen.items()}
-    created = await person.client.post(
-        f'{API}/projects/{world.project_id}/rounds',
-        headers=person.headers | {'Idempotency-Key': str(uuid4())},
-        json=body,
-    )
-    assert created.status_code == 201, created.text
-    return replace(world, round_id=created.json()['roundId'])
-
-
 async def _store_end(isolated_db: Factory, run_id: str, now: datetime) -> None:
     async with isolated_db.begin() as db:
         run = await db.get_one(run_model.Run, UUID(run_id))
@@ -158,7 +137,7 @@ async def test_the_runs_of_a_tc_are_ordered_by_when_they_were_accepted(
     # A round keeps the number it was made with, so every number up to the largest one is made.
     rounds = {1: world}
     for number in range(2, max((entry[1] for entry in runs), default=1) + 1):
-        rounds[number] = await _another_round(person, world)
+        rounds[number] = await another_round(person, world)
     ids: dict[str, str] = {}
     for letter, number, _, _ in sorted(runs):
         earlier = [ids[other] for other, held, _, _ in runs if held == number and other in ids]
@@ -323,9 +302,9 @@ async def test_pages_neither_miss_nor_repeat_a_run_when_one_is_added(person: Per
     [tc] = world.cases
 
     async def statements() -> tuple[int, int]:
-        with _statements(person.sessions) as listed:
+        with statements_sent(person.sessions, starting=('SELECT', 'WITH')) as listed:
             await _latest(person, project)
-        with _statements(person.sessions) as history:
+        with statements_sent(person.sessions, starting=('SELECT', 'WITH')) as history:
             await _history(person, project, tc)
         return len(listed), len(history)
 
@@ -406,19 +385,3 @@ async def test_reading_runs_needs_the_permission_to_read_qa_work(person: Person,
         db.add(AccountPermission(account_id=person.owner_id, code='console.qa.read', effect='deny'))
     for path in paths:
         assert_contract_error(await _get(person, path), 403, 'SCOPE_DENIED')
-
-
-@contextmanager
-def _statements(isolated_db: Factory) -> Generator[list[str]]:
-    engine = isolated_db.kw['bind'].engine
-    sent: list[str] = []
-
-    def record(_connection: object, _cursor: object, statement: str, *_rest: object) -> None:
-        if statement.lstrip().startswith(('SELECT', 'WITH')):
-            sent.append(statement)
-
-    event.listen(engine, 'before_cursor_execute', record)
-    try:
-        yield sent
-    finally:
-        event.remove(engine, 'before_cursor_execute', record)
