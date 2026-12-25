@@ -263,6 +263,33 @@ test('편집 중 PC가 끊기면 입력과 초점을 두고 저장을 막으며 
   expect(sent).toHaveLength(0)
 })
 
+test('모델은 프로바이더를, 추론 강도는 모델을 고른 뒤에 열리고 프로바이더를 바꾸면 다시 비운다', async () => {
+  const { input } = show(`/environment/profiles?profile=${ids.tc}`)
+  const panel = await sheet('TC 실행 기본 프로필 편집')
+  const provider = panel.getByRole('combobox', { name: '프로바이더' })
+  const model = panel.getByRole('combobox', { name: '모델' })
+  const effort = panel.getByRole('combobox', { name: '추론 강도' })
+
+  for (const box of [model, effort]) {
+    expect(box).toHaveAttribute('aria-disabled', 'true')
+    await input.click(box)
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  }
+
+  await choose(input, panel, '프로바이더', 'Codex CLI')
+  expect(model).not.toHaveAttribute('aria-disabled')
+  expect(effort).toHaveAttribute('aria-disabled', 'true')
+
+  await choose(input, panel, '모델', 'mock-exec')
+  expect(effort).not.toHaveAttribute('aria-disabled')
+
+  await choose(input, panel, '프로바이더', 'Claude Code')
+  expect(provider).toHaveTextContent('Claude Code')
+  expect(model).toHaveTextContent('모델 선택')
+  expect(effort).toHaveTextContent('강도 선택')
+  expect(effort).toHaveAttribute('aria-disabled', 'true')
+})
+
 test('저장한 모델이 후보에서 빠지면 값을 두고 저장을 막는다', async () => {
   view = { ...connected, profiles: [...connected.profiles.slice(0, 2), custom({ model: 'mock-gone' })] }
   const sent = saves(saved(2))
