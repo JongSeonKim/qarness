@@ -189,6 +189,8 @@ def test_selectable_models_follow_the_contract_table(
             user_daemon.ProfileRecord(uuid4(), 'review_default', 'AI 검토 기본', 0, None, None, None, ''),
         ),
         providers=(user_daemon.ProviderSetting('codex', 1, enabled=state != 'disabled'),),
+        announced_connection=connection,
+        announced_session_id='s',
     )
     view = environment_view(facts, StoppedWork({}, {}), now=_NOW, review_dispatch_enabled=True)
     assert [model.id for model in view.providers.codex.models] == expected

@@ -70,7 +70,6 @@ type ViewBasis = Literal[
     'capacity_observed_at',
     'first_hello_pending_since',
     'credential_expires_at',
-    'pairing_expires_at',
 ]
 # What the owner's runs have to be told of: another connection, or the same one through a new session.
 type LinkShift = Literal['connection', 'session']
@@ -82,7 +81,6 @@ _DUE_AFTER: Mapping[ViewBasis, tuple[int, ...]] = {
     'capacity_observed_at': (READINESS_MAX_AGE_SECONDS,),
     'first_hello_pending_since': (FIRST_HELLO_SECONDS,),
     'credential_expires_at': (0,),
-    'pairing_expires_at': (0,),
 }
 WEB_PROVIDERS: Mapping[WebProvider, str] = {'codex': 'codex', 'claude': 'claude_code'}
 ROLES_BY_KIND: Mapping[str, tuple[WebRole, ...]] = {

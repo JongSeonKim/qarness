@@ -49,6 +49,7 @@ from tests.support.project_locks import ordered_behind_row_lock
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
+    from datetime import datetime
 
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -243,6 +244,47 @@ async def test_two_sweeps_that_overlap_signal_a_lost_connection_once(person: Per
     new = await _new_changes(person.sessions, before)
     assert _run_signals(new) == {run: version + 1 for run, version in versions.items()}
     assert [change[1] for change in new].count('workload.changed') == 1
+
+
+async def test_a_sweep_does_not_put_off_the_next_check_of_a_signal_that_arrives_while_it_runs(
+    person: Person, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A heartbeat that follows the sweep's reading decides when to look next, though the stored time reads the same.
+
+    The sweep finds the PC offline and due. The beat reaches a server whose clock is 45 seconds behind, so the
+    time it sets for the next check is the very one the sweep had found stored.
+    """
+    heard = person.clock[0]
+    person.clock[0] = heard + timedelta(seconds=90)
+    await _sweep(person)
+    await console_environment.check_every_view(person.sessions)
+    original = user_daemon.read_environment_facts
+    beats: list[asyncio.Task[None]] = []
+    waiting = text(
+        'SELECT count(*) FROM pg_stat_activity '
+        'WHERE datname = current_database() AND cardinality(pg_blocking_pids(pid)) > 0'
+    )
+
+    async def read_then_beat(db: AsyncSession, owner_id: UUID, *, now: datetime) -> object:
+        facts = await original(db, owner_id, now=now)
+        if not beats:
+            person.clock[0] = heard + timedelta(seconds=45)
+            beats.append(asyncio.ensure_future(person.report()))
+            # It is either committed already or waits for the owner the sweep holds.
+            async with person.sessions() as watch:
+                while not beats[0].done() and not await watch.scalar(waiting):
+                    await asyncio.sleep(0.01)
+                    await watch.rollback()
+        return facts
+
+    monkeypatch.setattr(user_daemon, 'read_environment_facts', read_then_beat)
+    async with asyncio.timeout(20):
+        await _sweep(person)
+        await beats[0]
+
+    async with person.sessions() as db:
+        owner = await db.get_one(DaemonOwner, person.owner_id)
+        assert (owner.announced_connection, owner.view_due_at) == ('connected', heard + timedelta(seconds=90))
 
 
 async def test_a_sweep_reads_only_the_owners_whose_view_can_have_moved(

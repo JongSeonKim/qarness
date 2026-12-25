@@ -1351,6 +1351,8 @@ async def read_environment_facts(db: AsyncSession, owner_id: UUID, *, now: datet
             daemon_domain.ProviderSetting(provider=row.provider, revision=row.revision, enabled=row.enabled)
             for row in await daemon_crud.list_provider_policies(db, owner_id)
         ),
+        announced_connection=owner.announced_connection,
+        announced_session_id=owner.announced_session_id,
     )
 
 
@@ -1423,15 +1425,6 @@ async def read_links(db: AsyncSession, owner_ids: Collection[UUID], *, now: date
     return links
 
 
-async def read_view_record(db: AsyncSession, owner_id: UUID) -> daemon_domain.ViewRecord:
-    owner = await daemon_crud.read_owner(db, owner_id)
-    if owner is None:
-        raise ContractFailureError('UNAVAILABLE')
-    return daemon_domain.ViewRecord(
-        owner.view_digest, owner.view_due_at, owner.announced_connection, owner.announced_session_id
-    )
-
-
 async def save_view(
     db: AsyncSession,
     owner_id: UUID,
@@ -1494,10 +1487,6 @@ async def save_provider_setting(db: AsyncSession, owner_id: UUID, setting: daemo
     await db.flush()
 
 
-async def read_pairing_deadline(db: AsyncSession, owner_id: UUID, *, now: datetime) -> datetime | None:
-    return await daemon_crud.read_pairing_deadline(db, owner_id, now=now)
-
-
 async def mark_registered_views_due(db: AsyncSession, now: datetime) -> None:
     """Have the next check look at every owner with a live registration."""
     await daemon_crud.mark_registered_views_due(db, now)
@@ -1505,10 +1494,6 @@ async def mark_registered_views_due(db: AsyncSession, now: datetime) -> None:
 
 async def list_due_owners(db: AsyncSession, now: datetime) -> list[UUID]:
     return await daemon_crud.list_due_owners(db, now)
-
-
-async def move_view_due(db: AsyncSession, owner_id: UUID, due_at: datetime | None, *, seen: datetime | None) -> None:
-    await daemon_crud.move_view_due(db, owner_id, due_at, seen=seen)
 
 
 async def lock_view_if_free(db: AsyncSession, owner_id: UUID) -> bool:

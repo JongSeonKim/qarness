@@ -250,17 +250,6 @@ def insert_provider_policy(db: AsyncSession, policy: ProviderPolicy) -> None:
     db.add(policy)
 
 
-async def read_pairing_deadline(db: AsyncSession, owner_id: UUID, *, now: datetime) -> datetime | None:
-    """When the owner's next open connection request expires."""
-    return await db.scalar(
-        select(func.min(DaemonPairing.expires_at)).where(
-            DaemonPairing.owner_id == owner_id,
-            DaemonPairing.state.in_(('prepared', 'bound', 'approved')),
-            DaemonPairing.expires_at > now,
-        )
-    )
-
-
 async def mark_registered_views_due(db: AsyncSession, now: datetime) -> None:
     registered = select(DaemonRegistration.owner_id).where(DaemonRegistration.retired_at.is_(None))
     await db.execute(update(DaemonOwner).where(DaemonOwner.owner_id.in_(registered)).values(view_due_at=now))
@@ -268,16 +257,6 @@ async def mark_registered_views_due(db: AsyncSession, now: datetime) -> None:
 
 async def list_due_owners(db: AsyncSession, now: datetime) -> list[UUID]:
     return list(await db.scalars(select(DaemonOwner.owner_id).where(DaemonOwner.view_due_at <= now)))
-
-
-async def move_view_due(db: AsyncSession, owner_id: UUID, due_at: datetime | None, *, seen: datetime | None) -> None:
-    """Set the next check, unless the row is locked or someone has set it since ``seen`` was read."""
-    free = (
-        select(DaemonOwner.owner_id)
-        .where(DaemonOwner.owner_id == owner_id, DaemonOwner.view_due_at.is_not_distinct_from(seen))
-        .with_for_update(skip_locked=True)
-    )
-    await db.execute(update(DaemonOwner).where(DaemonOwner.owner_id.in_(free)).values(view_due_at=due_at))
 
 
 async def lock_owner_if_free(db: AsyncSession, owner_id: UUID) -> bool:

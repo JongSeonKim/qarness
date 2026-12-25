@@ -184,14 +184,7 @@ class EnvironmentFacts:
     history: tuple[DeviceRecord, ...]
     profiles: tuple[ProfileRecord, ...]
     providers: tuple[ProviderSetting, ...]
-
-
-@dataclass(frozen=True, slots=True)
-class ViewRecord:
-    """What was stored when the owner's view was last looked at."""
-
-    digest: bytes | None
-    due_at: datetime | None
+    # The connection and session the owner's runs were last told of.
     announced_connection: str
     announced_session_id: str | None
 

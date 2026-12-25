@@ -13,7 +13,7 @@ from backend.app.review.service import device_work as review_work
 from backend.app.user.service import daemon as user_daemon
 from backend.common.daemon_contract import VIEW_SWEEP_INTERVAL_SECONDS
 from backend.common.log import log
-from backend.database.db import begin_read_snapshot, request_transaction
+from backend.database.db import request_transaction
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
@@ -311,11 +311,9 @@ async def publish_view(
         facts = replace(facts, setup_completed_at=now)
     stopped = await _stopped_work(db, owner_id)
     digest = view_digest(environment_view(facts, stopped, now=now, review_dispatch_enabled=review_dispatch_enabled))
-    record = await user_daemon.read_view_record(db, owner_id)
     current = _link(facts)
-    shift = judgement.link_shift(
-        judgement.Link(cast('judgement.Connection', record.announced_connection), record.announced_session_id), current
-    )
+    announced = judgement.Link(cast('judgement.Connection', facts.announced_connection), facts.announced_session_id)
+    shift = judgement.link_shift(announced, current)
     runs = []
     if shift is not None:
         runs = await execution_work.raise_link_versions(db, owner_id, unsettled_only=shift == 'session')
@@ -323,7 +321,7 @@ async def publish_view(
         db,
         owner_id,
         digest,
-        due_at=await _view_due(db, owner_id, facts, now=now),
+        due_at=_view_due(facts, now=now),
         announced_connection=current.connection,
         announced_session_id=current.session_id,
         setup_completed_at=completed_at,
@@ -349,12 +347,8 @@ def _link(facts: user_daemon.EnvironmentFacts) -> judgement.Link:
     return judgement.Link(device.connection, device.session_id)
 
 
-async def _view_due(
-    db: AsyncSession, owner_id: UUID, facts: user_daemon.EnvironmentFacts, *, now: datetime
-) -> datetime | None:
-    bases: list[tuple[judgement.ViewBasis, datetime | None]] = [
-        ('pairing_expires_at', await user_daemon.read_pairing_deadline(db, owner_id, now=now))
-    ]
+def _view_due(facts: user_daemon.EnvironmentFacts, *, now: datetime) -> datetime | None:
+    bases: list[tuple[judgement.ViewBasis, datetime | None]] = []
     device = facts.device
     # Nothing the PC of an ended registration reported is shown any more.
     if device is not None and device.connection != 'disconnected':
@@ -373,20 +367,10 @@ async def _view_due(
 
 
 async def _sweep_owner(sessions: SessionFactory, owner_id: UUID, *, review_dispatch_enabled: bool) -> None:
-    # Looking without a lock first keeps the sweep out of the way of owners whose view did not move.
     async with request_transaction(sessions) as db:
-        await begin_read_snapshot(db)
-        now = user_daemon.now_utc()
-        facts = await user_daemon.read_environment_facts(db, owner_id, now=now)
-        stopped = await _stopped_work(db, owner_id)
-        digest = view_digest(environment_view(facts, stopped, now=now, review_dispatch_enabled=review_dispatch_enabled))
-        record = await user_daemon.read_view_record(db, owner_id)
-        due_at = await _view_due(db, owner_id, facts, now=now)
-    async with request_transaction(sessions) as db:
-        if record.digest == digest:
-            await user_daemon.move_view_due(db, owner_id, due_at, seen=record.due_at)
-        # Whoever holds the lock publishes its own change; an owner still due is found again on the next pass.
-        elif await user_daemon.lock_view_if_free(db, owner_id):
+        # Judged under the lock: the next check set from an earlier reading could put off a later change.
+        # Whoever else holds it publishes its own change; an owner still due is found again on the next pass.
+        if await user_daemon.lock_view_if_free(db, owner_id):
             await publish_view(db, owner_id, now=user_daemon.now_utc(), review_dispatch_enabled=review_dispatch_enabled)
 
 

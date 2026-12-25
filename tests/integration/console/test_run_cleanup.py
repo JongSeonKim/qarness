@@ -228,6 +228,7 @@ async def test_a_cleaned_offer_answers_later_requests_without_changing_the_run(
     _silent(person)
     await _cleaned(person, given)
     before = (await run_rows(isolated_db), await assignment_rows(isolated_db), await _evidence_count(isolated_db))
+    signals = await project_signals(isolated_db)
 
     if request_kind == 'start':
         answers = [await start_task(person, given, request_id='start')]
@@ -265,7 +266,7 @@ async def test_a_cleaned_offer_answers_later_requests_without_changing_the_run(
         # The run now reads differently, so its version rises and is signalled; the run itself stays as it ended.
         [(status, version, ended)] = before[0]
         assert after[0] == [(status, version + 1, ended)]
-        assert (await project_signals(isolated_db))[-1] == 'run.changed'
+        assert await project_signals(isolated_db) == [*signals, 'run.changed']
         after = (before[0], *after[1:])
     assert (after != before) is changes
 
