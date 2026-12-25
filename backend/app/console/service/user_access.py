@@ -12,7 +12,7 @@ from backend.app.console.schema.catalog import (
 from backend.app.console.service import environment, task_wake, write_access
 from backend.app.console.service.user_manager import Rejection, audit_rejection, recheck_user_manager
 from backend.app.execution.service import device_work as execution_work
-from backend.app.execution.service import rounds
+from backend.app.execution.service import launches, rounds
 from backend.app.system.service import audit, instance
 from backend.app.user.service import accounts
 from backend.app.user.service import daemon as user_daemon
@@ -149,10 +149,21 @@ async def _apply(
         )
     await db.flush()
     reason = 'account_disabled' if disabled else 'access_lost'
-    await _replace(db, actor, target, affected, set(locked), event, now, reason, returned)
+    replaced, recipients = await _replace(db, actor, target, affected, set(locked), event, now, reason)
     if isinstance(body, _Disable):
-        # Takes the stream head, so nothing else is locked after it.
-        await environment.publish_view(db, target, now=now, review_dispatch_enabled=body.review_dispatch_enabled)
+        # Takes the stream heads, so nothing else is locked after it.
+        await environment.publish_view(
+            db,
+            target,
+            now=now,
+            review_dispatch_enabled=body.review_dispatch_enabled,
+            changes=launches.Changes(replaced, returned),
+            inbox=recipients,
+        )
+    else:
+        await changes_crud.record_changes(
+            db, [(item.project_id, item.round_id, item.version) for item in replaced], recipients, now
+        )
 
 
 async def _recheck_actor(
@@ -235,9 +246,9 @@ async def _replace(
     event: UUID,
     now: datetime,
     reason: str,
-    returned: list[execution_work.RunChange],
-) -> None:
-    signals = []
+) -> tuple[list[launches.RoundChange], set[UUID]]:
+    """Take the user off the open rounds they may no longer read; return the changed rounds and who to tell."""
+    signals: list[launches.RoundChange] = []
     recipients: set[UUID] = set()
     projects = {p for p, _ in affected}
     names = await catalog_projects.project_names(db, sorted(projects))
@@ -276,10 +287,9 @@ async def _replace(
             reason=reason,
             now=now,
         )
-        signals.append((project, key, row.version + 1))
+        signals.append(launches.RoundChange(project, key, row.version + 1))
         recipients.update(set(row.assignee_ids) ^ set(team))
-    runs = [(change.project_id, change.run_id, change.version) for change in returned]
-    await changes_crud.record_changes(db, signals, recipients, now, runs=runs)
+    return signals, recipients
 
 
 async def _update_assignments(

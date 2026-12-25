@@ -179,6 +179,9 @@ def test_selectable_models_follow_the_contract_table(
             last_seen_at=_NOW,
             report=report,
             report_received_at=_NOW,
+            session_id='s',
+            credential_expires_at=None,
+            first_hello_pending_since=None,
         ),
         history=(),
         profiles=(
@@ -186,9 +189,20 @@ def test_selectable_models_follow_the_contract_table(
             user_daemon.ProfileRecord(uuid4(), 'review_default', 'AI 검토 기본', 0, None, None, None, ''),
         ),
         providers=(user_daemon.ProviderSetting('codex', 1, enabled=state != 'disabled'),),
+        announced_connection=connection,
+        announced_session_id='s',
     )
     view = environment_view(facts, StoppedWork({}, {}), now=_NOW, review_dispatch_enabled=True)
     assert [model.id for model in view.providers.codex.models] == expected
+
+
+@pytest.mark.parametrize(('bases', 'due'), _TABLES['view_due'])
+def test_the_view_is_checked_again_at_the_earliest_time_it_can_change(
+    bases: dict[judgement.ViewBasis, int], due: int | None
+) -> None:
+    """Name the next moment a silent PC's view can read differently, or none."""
+    times = [(basis, _NOW + timedelta(seconds=offset)) for basis, offset in bases.items()]
+    assert judgement.view_due(times, now=_NOW) == (None if due is None else _NOW + timedelta(seconds=due))
 
 
 def _tc_case(change: dict[str, Any]) -> judgement.Execution:

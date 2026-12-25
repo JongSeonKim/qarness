@@ -250,8 +250,13 @@ def insert_provider_policy(db: AsyncSession, policy: ProviderPolicy) -> None:
     db.add(policy)
 
 
-async def list_registered_owners(db: AsyncSession) -> list[UUID]:
-    return list(await db.scalars(select(DaemonRegistration.owner_id).where(DaemonRegistration.retired_at.is_(None))))
+async def mark_registered_views_due(db: AsyncSession, now: datetime) -> None:
+    registered = select(DaemonRegistration.owner_id).where(DaemonRegistration.retired_at.is_(None))
+    await db.execute(update(DaemonOwner).where(DaemonOwner.owner_id.in_(registered)).values(view_due_at=now))
+
+
+async def list_due_owners(db: AsyncSession, now: datetime) -> list[UUID]:
+    return list(await db.scalars(select(DaemonOwner.owner_id).where(DaemonOwner.view_due_at <= now)))
 
 
 async def lock_owner_if_free(db: AsyncSession, owner_id: UUID) -> bool:

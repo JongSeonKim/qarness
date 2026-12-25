@@ -1,5 +1,5 @@
 # qarness-bmad 405acfa Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution
-# contract.yaml의 스트림 자료형과 contract-tests.yaml의 시작 위치·재개 판정 표다.
+# contract.yaml의 스트림 자료형과 contract-tests.yaml의 시작 위치·재개 판정·연결 변화 표다.
 $defs:
   Id: {type: string, format: uuid}
   Time: {type: string, format: date-time}
@@ -75,3 +75,19 @@ stream_resume:
   - [true, 10, 1, 266, replay]
   - [true, 10, 1, 267, gap]
   - [false, 7, 1, 7, invalid_cursor]
+# [알린 연결, 알린 세션, 지금 연결, 지금 세션, 열린 Run, 버전이 오르는 Run, 상단바 신호]
+# w는 대기, r은 실행 중, f는 결과를 받고 파일이 남은 실행 중이다.
+connection_changes:
+  - [none, null, none, null, [], [], null]  # 새 계정의 점검
+  - [none, null, unconfirmed, null, [], [], summary]  # 첫 연결을 승인하고 협상을 기다린다.
+  - [none, null, connected, a, [], [], summary]
+  - [none, null, connected, a, [w, r, f], [w, r, f], summary]  # 알린 값이 처음 값인 채로 열린 Run이 있어도 예외가 없다.
+  - [unconfirmed, null, connected, a, [], [], summary]
+  - [connected, a, connected, a, [w, r, f], [], null]
+  - [connected, a, unconfirmed, a, [w, r, f], [w, r, f], summary]
+  - [connected, a, unconfirmed, a, [], [], summary]
+  - [unconfirmed, a, offline, a, [w, r, f], [w, r, f], summary]
+  - [offline, a, connected, b, [w, r, f], [w, r, f], summary]
+  - [connected, a, connected, b, [w, r, f], [f], null]  # 끊김이 보이기 전에 다시 붙었다.
+  - [connected, a, connected, b, [w, r], [], null]
+  - [connected, a, disconnected, a, [w, r, f], [w, r, f], summary]

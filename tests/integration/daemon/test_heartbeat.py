@@ -120,7 +120,7 @@ async def _view(web: httpx.AsyncClient, headers: dict[str, str]) -> dict[str, An
 
 async def _changes(sessions: async_sessionmaker[AsyncSession]) -> list[tuple[str, int | None, int]]:
     async with sessions() as db:
-        rows = await db.scalars(select(Change).order_by(Change.seq))
+        rows = await db.scalars(select(Change).where(Change.type.startswith('daemon.')).order_by(Change.seq))
         return [(row.type, row.generation, row.version) for row in rows]
 
 

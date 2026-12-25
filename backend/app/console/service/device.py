@@ -2,8 +2,9 @@
 
 from typing import TYPE_CHECKING
 
-from backend.app.console.service import environment, task_claims, task_wake
+from backend.app.console.service import environment, task_wake
 from backend.app.execution.service import device_work as execution_work
+from backend.app.execution.service import launches
 from backend.app.system.service import audit
 from backend.app.user.service import daemon as user_daemon
 from backend.app.user.service import sessions as user_sessions
@@ -53,9 +54,12 @@ async def revoke(
             at=outcome.retired_at,
         )
         await db.flush()
-        await task_claims.signal_runs(db, returned, outcome.retired_at)
         await environment.publish_view(
-            db, owner_id, now=outcome.retired_at, review_dispatch_enabled=review_dispatch_enabled
+            db,
+            owner_id,
+            now=outcome.retired_at,
+            review_dispatch_enabled=review_dispatch_enabled,
+            changes=launches.Changes(runs=returned),
         )
         woken = await task_wake.targets(db)
     wake(woken)

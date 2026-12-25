@@ -1,13 +1,13 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, exists, func, or_, select, update
 
 from backend.app.execution.crud import queue_changes
 from backend.app.execution.domain.results import FILES_PENDING
 from backend.app.execution.domain.runs import OPEN_STATUSES
 from backend.app.execution.model.dispatch import Assignment, Launch
 from backend.app.execution.model.results import Artifact, ModelObservation
-from backend.app.execution.model.rounds import RoundCase
+from backend.app.execution.model.rounds import Round, RoundCase
 from backend.app.execution.model.runs import Closure, Job, Run, RunProfile, RunStep, Snapshot, Stop
 
 if TYPE_CHECKING:
@@ -184,6 +184,33 @@ async def shown_offer(db: AsyncSession, job_id: UUID) -> Assignment | None:
 async def count_runs(db: AsyncSession, requester_id: UUID, status: str) -> int:
     query = select(func.count()).select_from(Run).where(Run.requester_id == requester_id, Run.status == status)
     return await db.scalar(query) or 0
+
+
+async def raise_open_versions(db: AsyncSession, owner_id: UUID, *, unsettled_only: bool) -> Sequence[Row]:
+    """Raise the version of the owner's open runs with one statement, taking their rows in ID order.
+
+    ``unsettled_only`` keeps to the running ones with files the server still waits for. Returns each run's ID, project
+    and new version.
+    """
+    chosen = (
+        select(Run.id, Round.project_id)
+        .join(Job, _TC_JOB)
+        .join(RoundCase, RoundCase.id == Run.case_id)
+        .join(Round, Round.id == RoundCase.round_id)
+        .where(Job.owner_id == owner_id, Run.status.in_(('running',) if unsettled_only else OPEN_STATUSES))
+        .order_by(Run.id)
+        .with_for_update(of=Run, key_share=True)
+    )
+    if unsettled_only:
+        chosen = chosen.where(exists().where(Artifact.job_id == Job.id, Artifact.state.in_(FILES_PENDING)))
+    held = chosen.subquery()
+    query = (
+        update(Run)
+        .where(Run.id == held.c.id)
+        .values(version=Run.version + 1)
+        .returning(Run.id, held.c.project_id, Run.version)
+    )
+    return (await db.execute(query)).all()
 
 
 async def unfinished_uses(db: AsyncSession, owner_id: UUID, provider: str, roles: tuple[str, ...]) -> bool:
