@@ -49,6 +49,16 @@ function screenQuery(client: QueryClient, queryKey: QueryKey, initial: Value = {
   return Object.assign(server, { data: () => client.getQueryData<Value>(queryKey) })
 }
 
+/** 읽기의 답을 붙들어 둔다. */
+function holdReads(query: { hold: Promise<void> | null }) {
+  let release = () => undefined as void
+  query.hold = new Promise<void>((resolve) => (release = resolve))
+  return () => {
+    query.hold = null
+    release()
+  }
+}
+
 async function connect(followed: Followed | null = { project: 'qa', cursor: 'start', seq: 0, settled: true }) {
   const client = new QueryClient()
   const live = createLiveConnection(client, user)
@@ -114,8 +124,7 @@ test('한꺼번에 온 신호는 한 번만 읽고, 읽은 값이 반영한 순�
 
 test('읽는 중에 온 신호는 그 답 뒤에 한 번 더 읽어 앞선 값이 남지 않는다', async () => {
   const { detail } = await connect()
-  let release = () => undefined as void
-  detail.hold = new Promise<void>((resolve) => (release = resolve))
+  const release = holdReads(detail)
   detail.value = { ...detail.value, projectSeq: 1 }
   send('run.changed', 'run-1', 1)
   await pass(100)
@@ -126,7 +135,6 @@ test('읽는 중에 온 신호는 그 답 뒤에 한 번 더 읽어 앞선 값�
   await pass(100)
   expect(detail.reads).toBe(1)
 
-  detail.hold = null
   release()
   await pass(100)
   expect(detail.reads).toBe(2)
@@ -143,15 +151,13 @@ test('끊기면 마지막으로 적용한 위치에서 다시 열고, 모두 읽
 
   streams.current()!.fail()
   expect(live.state().lost).toBe(true)
-  let release = () => undefined as void
-  detail.hold = new Promise<void>((resolve) => (release = resolve))
+  const release = holdReads(detail)
   detail.value = { ...detail.value, projectSeq: 2 }
   await pass(1_000)
   await pass(10)
   expect(address()).toEqual({ projectId: 'qa', after: 'cursor-1' })
   expect(live.state()).toMatchObject({ lost: true, reconnecting: true })
 
-  detail.hold = null
   release()
   await pass()
   expect(live.state()).toMatchObject({ lost: false, reconnecting: false })
@@ -238,16 +244,13 @@ test('함께 읽던 조회가 이어받는 위치보다 앞선 값이면 열면�
 
 test('강조는 신호로 읽은 값에만 하고, 본인이 바꾼 대상과 5초 안의 같은 칸은 하지 않는다', async () => {
   const { live, detail } = await connect()
-  // 첫 읽기와 사람이 다시 읽은 값이다.
   expect(live.takeFlash('status', ['run-1'])).toBe(false)
 
   const signalled = async (check: () => void) => {
-    let release = () => undefined as void
-    detail.hold = new Promise<void>((resolve) => (release = resolve))
+    const release = holdReads(detail)
     send('run.changed', 'run-1')
     await pass(100)
     check()
-    detail.hold = null
     release()
     await pass(1_000)
   }
@@ -270,16 +273,6 @@ test('강조는 신호로 읽은 값에만 하고, 본인이 바꾼 대상과 5�
   await pass(1_100)
   expect(live.takeFlash('status', ['run-1'])).toBe(false)
 })
-
-/** 읽기의 답을 붙들어 둔다. */
-function holdReads(query: { hold: Promise<void> | null }) {
-  let release = () => undefined as void
-  query.hold = new Promise<void>((resolve) => (release = resolve))
-  return () => {
-    query.hold = null
-    release()
-  }
-}
 
 test('회차를 다시 읽는 사이에 온 새 Run의 신호는 그 답 뒤에 다시 읽는다', async () => {
   const { detail } = await connect()

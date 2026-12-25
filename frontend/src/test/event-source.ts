@@ -4,6 +4,8 @@ import { vi } from 'vitest'
 
 type Listener = (event: Event) => void
 
+export const streamPosition = { cursor: 'cursor', projectSeq: 0, selfSeq: 0 }
+
 export const streams = {
   all: [] as FakeEventSource[],
   /** 만들면 곧 열린다. 끄면 시험이 `open`을 부른다. */
@@ -24,6 +26,7 @@ export const streams = {
 
 export class FakeEventSource {
   readonly url: URL
+  opened = false
   closed = false
   private listeners = new Map<string, Listener[]>()
   private beat?: ReturnType<typeof setInterval>
@@ -58,6 +61,7 @@ export class FakeEventSource {
     if (streams.heartbeat) {
       this.beat = setInterval(() => streams.heartbeat && this.emit('heartbeat', {}), 5_000)
     }
+    this.opened = true
     this.emit('open')
   }
 

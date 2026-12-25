@@ -232,7 +232,6 @@ test('이름이 겹치면 이름 칸에 붙인다', async () => {
 })
 
 test('편집 중 PC가 끊기면 입력과 초점을 두고 저장을 막으며 이유를 저장 버튼에 잇는다', async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true })
   const sent = saves(saved(2))
   const { input } = show(`/environment/profiles?profile=${ids.custom}`)
   const panel = await sheet('결제 재현 편집')
@@ -488,7 +487,6 @@ test.each([
   { meanwhile: '지운 것이면', profiles: connected.profiles.slice(0, 2), listed: [] },
   { meanwhile: '저장 전 것이면', profiles: connected.profiles, listed: ['내 이름'] },
 ])('저장의 답을 받기 전에 읽은 값이 $meanwhile 그 뒤에 다시 읽지 못해도 목록이 맞다', async ({ profiles, listed }) => {
-  vi.useFakeTimers({ shouldAdvanceTime: true })
   let answer: (() => void) | undefined
   server.use(
     http.put(endpoint('/me/daemon/profiles/:id'), async () => {
@@ -520,7 +518,6 @@ test.each([
 })
 
 test('삭제를 확인하는 사이 다른 곳에서 지워지고 서버가 끊기면 시트의 끊김 안내가 읽힌다', async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true })
   const { input } = show(`/environment/profiles?profile=${ids.custom}`)
   const panel = await sheet('결제 재현 편집')
   await input.type(panel.getByRole('textbox', { name: /사용 시점/ }), ' 추가')
