@@ -15,13 +15,11 @@ import {
 
 import type { Attempt, RoundViewCase } from '@/api/schema.gen'
 import { flashChange, useLive } from '@/domain/live-context'
-import { Checkbox } from '@/ui/checkbox'
-import { toggleOnEnter } from '@/ui/toggle-on-enter'
 
 import { CellIcon } from './cell-face'
 import { cellSelector, cellShapes, cellState, focusCell, missingLabel } from './grid-cell'
+import { RangeCheckbox } from './range-checkbox'
 import { roundLink } from './run-route'
-import { toggle } from './search'
 import { SelectAll } from './select-all'
 import { useTip } from './use-tip'
 
@@ -61,6 +59,7 @@ export function RunGrid({
   cases,
   selected,
   select,
+  press,
   opened,
   open,
   user,
@@ -70,6 +69,8 @@ export function RunGrid({
   selected: string[]
   /** 확정된 회차에는 선택이 없다. */
   select?: (next: string[]) => void
+  /** TC 하나를 고르거나 푸는 것이다. `range`면 범위를 고른다. */
+  press: (tcId: string, range: boolean) => void
   /** 상세를 연 시도다. */
   opened: Position | null
   open: (tcKey: string, attemptNo: number) => void
@@ -89,12 +90,12 @@ export function RunGrid({
   // Tab이 들어갈 한 칸이다. 고른 적이 없으면 연 시도, 그것도 없으면 첫 칸이다.
   const stop = [active, opened].find(exists) ?? (cases[0] && { tcId: cases[0].tcId, col: columnsOf(cases[0])[0]! })
 
-  const latest = useRef({ selected, select })
+  const latest = useRef({ select, press })
   useLayoutEffect(() => {
-    latest.current = { selected, select }
+    latest.current = { select, press }
   })
-  const toggleCase = useCallback((tcId: string) => {
-    latest.current.select?.(toggle(latest.current.selected, tcId))
+  const pressCase = useCallback((tcId: string, range: boolean) => {
+    if (latest.current.select) latest.current.press(tcId, range)
   }, [])
 
   const tip = useTip()
@@ -119,14 +120,14 @@ export function RunGrid({
   function keyDown(event: KeyboardEvent) {
     tip.handlers.onKeyDown(event)
     const cell = cellOf(event.target)
-    if (!cell || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    if (!cell || event.altKey || event.ctrlKey || event.metaKey) return
     const at = positionOf(cell)
     if (event.key === ' ') {
       event.preventDefault()
-      if (!event.repeat) toggleCase(at.tcId)
+      if (!event.repeat) pressCase(at.tcId, event.shiftKey)
       return
     }
-    if (!event.key.startsWith('Arrow')) return
+    if (event.shiftKey || !event.key.startsWith('Arrow')) return
     event.preventDefault()
     const next = neighbor(cases, at, event.key)
     const target = next && event.currentTarget.querySelector<HTMLElement>(cellSelector(next.tcId, next.col))
@@ -211,7 +212,7 @@ export function RunGrid({
               search={round.searchStr}
               selectable={!!select}
               selected={!!select && selected.includes(tc.tcId)}
-              toggle={toggleCase}
+              press={pressCase}
               openedNo={opened?.tcId === tc.tcId ? opened.col : null}
               stopNo={stop?.tcId === tc.tcId ? stop.col : null}
               user={user}
@@ -236,7 +237,7 @@ const GridRow = memo(function GridRow({
   search,
   selectable,
   selected,
-  toggle,
+  press,
   openedNo,
   stopNo,
   user,
@@ -247,7 +248,7 @@ const GridRow = memo(function GridRow({
   search: string
   selectable: boolean
   selected: boolean
-  toggle: (tcId: string) => void
+  press: (tcId: string, range: boolean) => void
   openedNo: number | null
   stopNo: number | null
   user: string
@@ -265,14 +266,13 @@ const GridRow = memo(function GridRow({
       <th scope="row" className={`sticky left-0 z-[1] h-8.5 border-r border-b py-[3px] pr-3 pl-4 text-left ${rowTone}`}>
         <div className="flex min-w-53 items-start gap-2 font-medium">
           {selectable && (
-            <Checkbox
+            <RangeCheckbox
               // 격자는 Tab으로 한 칸에 들어간다. 키보드는 칸에서 Space로 고른다.
               tabIndex={-1}
               className="relative mt-0.5 shrink-0 before:absolute before:-inset-1 before:content-['']"
-              onKeyDown={toggleOnEnter}
               aria-label={name}
               checked={selected}
-              onCheckedChange={() => toggle(tc.tcId)}
+              press={(shift) => press(tc.tcId, shift)}
             />
           )}
           <span className="min-w-0 [overflow-wrap:anywhere]">
