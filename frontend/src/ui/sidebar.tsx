@@ -5,7 +5,7 @@ import * as React from 'react'
 
 import { Button } from '@/ui/button'
 import { Sheet, SheetContent, SheetTitle } from '@/ui/sheet'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/tooltip'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/ui/tooltip'
 
 const STORAGE_KEY = 'qarness-web:sidebar'
 const NARROW_QUERY = '(width < 1024px)'
@@ -334,6 +334,38 @@ function SidebarMenuBadge({ className, ...props }: React.ComponentProps<'span'>)
   )
 }
 
+// 접힌 사이드바의 말풍선이다. 머물러야 뜨고 옆 아이콘에서도 다시 기다린다. 누른 뒤에는 뜨지 않는다.
+function SidebarTooltip({ trigger, children }: { trigger: React.ReactNode; children: React.ReactNode }) {
+  const [open, setOpen] = React.useState(false)
+  // 누르기 전에 시작한 대기와 링크 이동은 Radix가 취소하지 않아 여기서 막는다.
+  const pressed = React.useRef(false)
+  const press = () => {
+    pressed.current = true
+    setOpen(false)
+  }
+  // 연 메뉴로 초점과 포인터가 옮겨 간 것은 벗어난 것이 아니다. 메뉴가 닫히며 돌려주는 초점에 다시 뜨지 않는다.
+  const release = (event: React.SyntheticEvent) => {
+    if (event.currentTarget.getAttribute('aria-expanded') !== 'true') pressed.current = false
+  }
+  return (
+    <TooltipProvider delayDuration={700} skipDelayDuration={0} disableHoverableContent>
+      <Tooltip open={open} onOpenChange={(next) => setOpen(next && !pressed.current)}>
+        <TooltipTrigger
+          asChild
+          onPointerDownCapture={press}
+          onClickCapture={press}
+          onPointerEnter={release}
+          onPointerLeave={release}
+          onBlur={release}
+        >
+          {trigger}
+        </TooltipTrigger>
+        {children}
+      </Tooltip>
+    </TooltipProvider>
+  )
+}
+
 function SidebarMenuButton({
   asChild = false,
   active = false,
@@ -372,14 +404,13 @@ function SidebarMenuButton({
 
   if (!tooltip) return button
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>{button}</TooltipTrigger>
+    <SidebarTooltip trigger={button}>
       {compact && (
         <TooltipContent side="right" align="center">
           {tooltip}
         </TooltipContent>
       )}
-    </Tooltip>
+    </SidebarTooltip>
   )
 }
 
@@ -409,6 +440,7 @@ export {
   SidebarMenuItem,
   SidebarMenuLabel,
   SidebarProvider,
+  SidebarTooltip,
   SidebarTopSlot,
   SidebarTrigger,
 }
