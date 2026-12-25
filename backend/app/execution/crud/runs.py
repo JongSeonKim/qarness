@@ -24,6 +24,8 @@ if TYPE_CHECKING:
 
 # The one job that runs the TC itself.
 _TC_JOB = and_(Job.run_id == Run.id, Job.role == 'tc')
+_TC_PROFILE = and_(RunProfile.run_id == Run.id, RunProfile.role == 'tc')
+_OPEN_OFFER = and_(Assignment.job_id == Job.id, Assignment.closed_at.is_(None))
 
 
 async def lock_case(db: AsyncSession, project_id: UUID, round_id: UUID, tc_id: UUID) -> UUID | None:
@@ -119,18 +121,19 @@ def _attempts(done: Collection[str]) -> Select:
             Stop.run_id.label('stop_run_id'),
             Stop.received_at.label('stop_received_at'),
             pending_files.label('pending_files'),
-            _cleaned_device().label('cleaned_device_name'),
+            # Looked up only for an attempt that waits on a cleanup, which alone says it.
+            case((Job.wait_reason == 'cleanup', _cleaned_device())).label('cleaned_device_name'),
             # As frozen for the attempt at acceptance.
             RunProfile.snapshot['provider'].astext.label('tc_provider'),
         )
         .join(Run, Run.case_id == RoundCase.id)
         .join(Snapshot, Snapshot.id == Run.snapshot_id)
         .join(Job, _TC_JOB)
-        .join(RunProfile, and_(RunProfile.run_id == Run.id, RunProfile.role == 'tc'))
+        .join(RunProfile, _TC_PROFILE)
         .outerjoin(Closure, Closure.run_id == Run.id)
         .outerjoin(Stop, Stop.run_id == Run.id)
         .outerjoin(Launch, Launch.job_id == Job.id)
-        .outerjoin(Assignment, and_(Assignment.job_id == Job.id, Assignment.closed_at.is_(None)))
+        .outerjoin(Assignment, _OPEN_OFFER)
     )
 
 
@@ -199,7 +202,7 @@ async def case_history(
         .join(RoundCase, RoundCase.id == Run.case_id)
         .join(Round, Round.id == RoundCase.round_id)
         .join(Snapshot, Snapshot.id == Run.snapshot_id)
-        .join(RunProfile, and_(RunProfile.run_id == Run.id, RunProfile.role == 'tc'))
+        .join(RunProfile, _TC_PROFILE)
         .order_by(page.c.queued_at.desc(), page.c.run_id.desc())
     )
     return (await db.execute(query)).all()
@@ -278,10 +281,6 @@ def _open_work(owner_id: UUID, projects: Sequence[UUID], *columns: ColumnElement
     )
 
 
-# The offer the PC holds now.
-_OPEN_OFFER = and_(Assignment.job_id == Job.id, Assignment.closed_at.is_(None))
-
-
 async def open_work_totals(db: AsyncSession, owner_id: UUID, projects: Sequence[UUID]) -> Row[int, int, int]:
     """How many of the open runs are running, waiting and, of the waiting, reported as held by the PC."""
     waiting = Run.status == 'waiting'
@@ -347,7 +346,7 @@ async def open_work(
         .join(Run, _TC_JOB)
         .join(RoundCase, RoundCase.id == Run.case_id)
         .join(Round, Round.id == RoundCase.round_id)
-        .join(RunProfile, and_(RunProfile.run_id == Run.id, RunProfile.role == 'tc'))
+        .join(RunProfile, _TC_PROFILE)
         .outerjoin(Assignment, _OPEN_OFFER)
         .outerjoin(Launch, Launch.job_id == Job.id)
         .outerjoin(Stop, Stop.run_id == Run.id)
