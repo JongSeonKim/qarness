@@ -41,6 +41,10 @@ docker compose -p qarness-web-local -f deploy/compose.local.yml down -v && docke
 
 컨트롤러는 DB 인스턴스 ID나 버킷 표식을 확인할 수 없으면 진입을 차단한다. 인스턴스 ID 불일치와 버킷 확인 실패는 구조화 로그에 남긴다.
 
+## 접속자 주소
+
+로그인과 PC 등록·인증의 IP별 한도는 기본으로 연결의 상대 주소를 센다. 모든 요청이 프록시를 거치는 배포에서는 프록시가 접속자 주소를 넣는 헤더 이름을 `CLIENT_IP_HEADER`에 설정한다. 접속자가 직접 보낸 값을 프록시가 덮어쓰는 헤더만 쓴다. 컨트롤러에 직접 접속할 수 있는 환경에서는 비워 둔다. 헤더가 없거나 여러 개이거나 IP 주소가 아니면 연결의 상대 주소를 쓴다. IPv6 주소는 /64 단위로 센다.
+
 ## SUT 테스트 계정
 
 `SUT_SECRET_VERSIONS`에 웹 참조 이름과 현재 버전 UUID의 대응을 JSON 객체로 설정한다. 예를 들어 `secret://QA_ACCOUNT`에는 `QA_ACCOUNT` 키를 사용한다. `SUT_SECRET_DIRECTORY`는 기본 `/run/secrets`이며, 이 디렉터리의 `sut_<UUID>` JSON 파일을 컨트롤러에 읽기 전용으로 제공한다.

@@ -1,3 +1,4 @@
+from ipaddress import IPv6Address, IPv6Network, ip_address
 from typing import TYPE_CHECKING, Annotated
 from uuid import UUID, uuid4
 
@@ -17,9 +18,30 @@ def request_id() -> UUID:
     return UUID(value) if value else uuid4()
 
 
+def _visitor_address(value: str) -> str | None:
+    """Return one spelling per visitor, or None when the value is not an IP address."""
+    try:
+        # httptools leaves trailing whitespace on a header value.
+        address = ip_address(value.strip(' \t'))
+    except ValueError:
+        return None
+    if isinstance(address, IPv6Address):
+        if address.ipv4_mapped is None:
+            # One subscriber usually holds a whole /64 and can change addresses inside it at will.
+            return str(IPv6Network((int(address), 64), strict=False))
+        address = address.ipv4_mapped
+    return str(address)
+
+
 def client_ip(request: Request) -> str:
-    # Uvicorn applies proxy headers only for its configured trusted peers.
-    return request.client.host if request.client else 'unknown'
+    """Identify the visitor for per-IP limits. An IPv6 visitor is identified by its /64 network."""
+    header: str = request.app.state.client_ip_header
+    values = request.headers.getlist(header) if header else []
+    # A zone names an interface of this host, so only the peer address may carry one.
+    if len(values) == 1 and '%' not in values[0] and (visitor := _visitor_address(values[0])):
+        return visitor
+    peer = request.client.host if request.client else 'unknown'
+    return _visitor_address(peer) or peer
 
 
 def install_cookie(response: Response, *, token: str, max_age: int) -> None:

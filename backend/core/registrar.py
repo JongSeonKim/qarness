@@ -179,6 +179,7 @@ def configure_app_state(
     app.state.change_streams = ChangeStreams(async_db_session)
     app.state.review_dispatch_enabled = settings.REVIEW_DISPATCH_ENABLED
     app.state.person_tc_limit = settings.PERSON_TC_LIMIT
+    app.state.client_ip_header = settings.CLIENT_IP_HEADER
     app.state.run_system_checks = partial(
         system_checks.run_checks,
         checks,
