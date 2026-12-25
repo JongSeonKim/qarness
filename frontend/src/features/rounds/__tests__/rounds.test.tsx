@@ -3,6 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { QueryClient } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { toast } from 'sonner'
 import { beforeEach, expect, test } from 'vitest'
 
 import type { ContractError, ExecutionView, RoundCreated, RoundOptions, RoundView } from '@/api/schema.gen'
@@ -15,6 +16,9 @@ import { chooseTableView, runRound, runTc } from '@/test/runs'
 
 const server = setupCatalogServer()
 beforeEach(chooseTableView)
+beforeEach(() => {
+  toast.dismiss()
+})
 const path = endpoint('/projects/' + project.id)
 const team = [{ userId: user.id, email: user.email }]
 const tc = runTc
@@ -841,12 +845,28 @@ test.each([401, 403, 429])(
     await dialog.findByRole('button', { name: '다시 시도' })
     expect(dialog.getByText('저장 결과를 확인하지 못했습니다. 다시 시도하세요.')).toBeVisible()
     await input.click(dialog.getByRole('button', { name: '다시 시도' }))
-    expect(await screen.findByText(/이미 추가된 TC 1개/)).toBeVisible()
+    expect(await screen.findByText('고른 TC는 이미 모두 추가돼 있습니다.')).toBeVisible()
     expect(await screen.findByText('로그아웃')).toBeVisible()
     expect(requests).toEqual(Array(3).fill(requests[0]))
     await waitFor(() => expect(trigger).toHaveFocus())
   },
 )
+
+test('일부가 이미 있던 TC 추가는 추가한 수와 있던 수를 토스트로 알린다', async () => {
+  server.use(
+    views(),
+    http.get(path + '/round-options', () => HttpResponse.json(data)),
+    http.post(endpoint('/rounds/' + row.roundId + '/cases'), () =>
+      HttpResponse.json({ added: [projectB.id], existing: [tc.tcId] }),
+    ),
+  )
+  const { input } = show('/rounds/12')
+  await input.click(await screen.findByRole('button', { name: 'TC 추가' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  await input.click(await dialog.findByRole('checkbox', { name: /QA-002/ }))
+  await input.click(dialog.getByRole('button', { name: 'TC 추가' }))
+  expect(await screen.findByText('TC 1개를 추가했습니다. 1개는 이미 있습니다.')).toBeVisible()
+})
 
 test('명단 충돌은 최신 담당자를 보여 주고 다시 저장해야 반영한다', async () => {
   const next = { userId: projectB.id, email: 'next@example.org' }
@@ -884,7 +904,7 @@ test('명단 충돌은 최신 담당자를 보여 주고 다시 저장해야 반
   expect(dialog.getByRole('button', { name: '저장' })).toHaveAttribute('aria-disabled', 'true')
   await input.click(dialog.getByRole('checkbox', { name: me }))
   await input.click(dialog.getByRole('button', { name: '저장' }))
-  await screen.findByText('담당자 명단을 저장했습니다.')
+  await screen.findByText('회차 담당자를 변경했습니다.')
   expect(bodies[1]).toEqual({ expectedAssigneeVersion: 2, assigneeIds: [next.userId, user.id] })
 })
 
