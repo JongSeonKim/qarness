@@ -1,7 +1,7 @@
 from datetime import datetime  # ruff:ignore[typing-only-standard-library-import]
 from uuid import UUID  # ruff:ignore[typing-only-standard-library-import]
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Text, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Index, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from backend.database.base import Base
@@ -12,11 +12,22 @@ class InboxItem(Base):
 
     __tablename__ = 'inbox_item'
     __table_args__ = (
+        ForeignKeyConstraint(['project_id', 'round_id'], ['qa_round.project_id', 'qa_round.id']),
         CheckConstraint(
             "kind IN ('judgment', 'proposal', 'execution_failed', 'review_failed', 'wait_stalled', 'notice')",
             name='ck_inbox_item_kind',
         ),
-        CheckConstraint("grade IN ('action_required', 'warning', 'info')", name='ck_inbox_item_grade'),
+        # Only a notice names its round and run itself; the other kinds find their target through the subject.
+        CheckConstraint(
+            "CASE WHEN kind = 'notice' THEN notice_code IS NOT NULL AND round_id IS NOT NULL "
+            'ELSE num_nonnulls(notice_code, round_id, run_id) = 0 END',
+            name='ck_inbox_item_target',
+        ),
+        CheckConstraint("notice_code ~ '^[a-z][a-z0-9_]{0,63}$'", name='ck_inbox_item_notice_code'),
+        CheckConstraint(
+            "CASE WHEN kind = 'notice' THEN grade IN ('warning', 'info') ELSE grade = 'action_required' END",
+            name='ck_inbox_item_grade',
+        ),
         Index(
             'uq_inbox_item_open',
             'recipient_id',
@@ -33,6 +44,9 @@ class InboxItem(Base):
     recipient_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'))
     kind: Mapped[str] = mapped_column(Text)
     subject_id: Mapped[UUID]
+    notice_code: Mapped[str | None] = mapped_column(Text)
+    round_id: Mapped[UUID | None]
+    run_id: Mapped[UUID | None] = mapped_column(ForeignKey('run.id'))
     grade: Mapped[str] = mapped_column(Text)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -1,0 +1,15 @@
+# qarness-bmad 405acfa Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml의 받은 일 저장 표다.
+# [종류, 등급, notice_code, round_id 있음, run_id 있음, 저장할 수 있음]
+inbox_rows:
+  - [judgment, action_required, null, false, false, true]
+  - [proposal, action_required, null, false, false, true]
+  - [judgment, info, null, false, false, false]
+  - [judgment, action_required, round_ready, true, false, false]
+  - [wait_stalled, action_required, null, true, true, false]
+  - [notice, info, round_ready, true, false, true]
+  - [notice, warning, evidence_delayed, true, true, true]
+  - [notice, info, null, true, false, false]
+  - [notice, info, round_ready, false, false, false]
+  - [notice, warning, evidence_delayed, false, true, false]
+  - [notice, action_required, round_ready, true, false, false]
+  - [notice, info, Round ready, true, false, false]

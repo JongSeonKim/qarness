@@ -253,8 +253,17 @@ def upgrade() -> None:
         sa.Column('setup_completed_at', sa.DateTime(timezone=True), nullable=True),
         sa.Column('view_digest', sa.LargeBinary(32), nullable=True),
         sa.Column('view_due_at', sa.DateTime(timezone=True), nullable=True),
-        sa.Column('announced_connection', sa.Text(), nullable=True),
+        sa.Column('announced_connection', sa.Text(), server_default='none', nullable=False),
         sa.Column('announced_session_id', sa.Text(), nullable=True),
+        sa.CheckConstraint(
+            "announced_connection IN ('none', 'connected', 'unconfirmed', 'offline', 'update_required', "
+            "'reconnect_required', 'disconnected')",
+            name='ck_daemon_owner_announced_connection',
+        ),
+        sa.CheckConstraint(
+            "announced_connection <> 'none' OR announced_session_id IS NULL",
+            name='ck_daemon_owner_announced_session',
+        ),
         sa.CheckConstraint('octet_length(view_digest) = 32', name='ck_daemon_owner_view_digest_length'),
         sa.CheckConstraint('last_epoch >= 0', name='ck_daemon_owner_last_epoch'),
         sa.CheckConstraint('view_version >= 1', name='ck_daemon_owner_view_version'),
@@ -722,30 +731,6 @@ def upgrade() -> None:
     );
     """)
     op.execute("""
-    CREATE TABLE inbox_item (
-      id uuid PRIMARY KEY, project_id uuid NOT NULL REFERENCES project(id),
-      recipient_id uuid NOT NULL REFERENCES account(id), kind text NOT NULL, subject_id uuid NOT NULL,
-      grade text NOT NULL, updated_at timestamptz NOT NULL, resolved_at timestamptz, withdrawn_at timestamptz,
-      CONSTRAINT ck_inbox_item_kind CHECK(
-        kind IN ('judgment', 'proposal', 'execution_failed', 'review_failed', 'wait_stalled', 'notice')
-      ),
-      CONSTRAINT ck_inbox_item_grade CHECK(grade IN ('action_required', 'warning', 'info'))
-    );
-    """)
-    op.execute("""
-    CREATE UNIQUE INDEX uq_inbox_item_open ON inbox_item(recipient_id,project_id,kind,subject_id)
-      WHERE resolved_at IS NULL AND withdrawn_at IS NULL;
-    """)
-    op.execute("""
-    CREATE INDEX ix_inbox_item_listing ON inbox_item(project_id,recipient_id,updated_at,id);
-    """)
-    op.execute("""
-    CREATE TABLE inbox_state (
-      item_id uuid REFERENCES inbox_item(id), recipient_id uuid REFERENCES account(id), read_at timestamptz,
-      snoozed_at timestamptz, completed_at timestamptz, PRIMARY KEY(item_id,recipient_id)
-    );
-    """)
-    op.execute("""
     CREATE FUNCTION preserve_round() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
       IF (OLD.id,OLD.project_id,OLD.no,OLD.created_by,OLD.created_at,
@@ -810,6 +795,39 @@ def upgrade() -> None:
     """)
     op.execute("""
     CREATE UNIQUE INDEX uq_run_open ON run(case_id) WHERE status IN ('waiting','running');
+    """)
+    op.execute("""
+    CREATE TABLE inbox_item (
+      id uuid PRIMARY KEY, project_id uuid NOT NULL REFERENCES project(id),
+      recipient_id uuid NOT NULL REFERENCES account(id), kind text NOT NULL, subject_id uuid NOT NULL,
+      notice_code text, round_id uuid, run_id uuid REFERENCES run(id),
+      grade text NOT NULL, updated_at timestamptz NOT NULL, resolved_at timestamptz, withdrawn_at timestamptz,
+      FOREIGN KEY(project_id,round_id) REFERENCES qa_round(project_id,id),
+      CONSTRAINT ck_inbox_item_kind CHECK(
+        kind IN ('judgment', 'proposal', 'execution_failed', 'review_failed', 'wait_stalled', 'notice')
+      ),
+      CONSTRAINT ck_inbox_item_target CHECK(
+        CASE WHEN kind = 'notice' THEN notice_code IS NOT NULL AND round_id IS NOT NULL
+        ELSE num_nonnulls(notice_code, round_id, run_id) = 0 END
+      ),
+      CONSTRAINT ck_inbox_item_notice_code CHECK(notice_code ~ '^[a-z][a-z0-9_]{0,63}$'),
+      CONSTRAINT ck_inbox_item_grade CHECK(
+        CASE WHEN kind = 'notice' THEN grade IN ('warning', 'info') ELSE grade = 'action_required' END
+      )
+    );
+    """)
+    op.execute("""
+    CREATE UNIQUE INDEX uq_inbox_item_open ON inbox_item(recipient_id,project_id,kind,subject_id)
+      WHERE resolved_at IS NULL AND withdrawn_at IS NULL;
+    """)
+    op.execute("""
+    CREATE INDEX ix_inbox_item_listing ON inbox_item(project_id,recipient_id,updated_at,id);
+    """)
+    op.execute("""
+    CREATE TABLE inbox_state (
+      item_id uuid REFERENCES inbox_item(id), recipient_id uuid REFERENCES account(id), read_at timestamptz,
+      snoozed_at timestamptz, completed_at timestamptz, PRIMARY KEY(item_id,recipient_id)
+    );
     """)
     op.execute("""
     CREATE TABLE run_step (
@@ -1044,13 +1062,13 @@ def downgrade() -> None:
         'job',
         'run_profile',
         'run_step',
+        'inbox_state',
+        'inbox_item',
         'run',
         'snapshot',
     ):
         op.drop_table(table)
     for table in (
-        'inbox_state',
-        'inbox_item',
         'workload_head',
         'change',
         'stream_head',

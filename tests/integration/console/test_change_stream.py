@@ -3,12 +3,14 @@ import asyncio
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
+import yaml
 
 from sqlalchemy import event, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -16,6 +18,7 @@ from sqlalchemy.pool import QueuePool
 
 from backend.app.catalog.service import projects
 from backend.app.console.crud import changes as changes_crud
+from backend.app.console.domain import stream as stream_rules
 from backend.app.console.model.changes import Change as ChangeRecord
 from backend.app.console.model.changes import StreamHead
 from backend.app.console.schema.stream import Change, Ping
@@ -33,11 +36,16 @@ if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Collection
 
     from fastapi import FastAPI
+    from sqlalchemy.engine import Connection as Connectable
     from starlette.types import Message
 
 
 pytestmark = pytest.mark.integration
 type Factory = async_sessionmaker[AsyncSession]
+
+_CONTRACT = yaml.safe_load(
+    (Path(__file__).resolve().parents[2] / 'fixtures/contracts/change_stream.yaml').read_text(encoding='utf-8')
+)
 
 
 @dataclass
@@ -258,6 +266,31 @@ async def test_streams_hold_no_connection_and_share_their_reads(world: World, is
     finally:
         async_db_session.configure(bind=previous)
         await engine.dispose()
+
+
+async def test_an_idle_poll_is_one_statement_outside_a_transaction(world: World, isolated_db: Factory) -> None:
+    """A poll that finds nothing new reads the heads alone; a change is then read from a snapshot again."""
+    reader = await world.open()
+    assert await reader.nothing()
+    autocommit: list[bool] = []
+
+    def seen(connection: Connectable, *_: object) -> None:
+        autocommit.append(getattr(connection.connection.dbapi_connection, 'autocommit', False))
+
+    engine = isolated_db.kw['bind'].sync_engine
+    event.listen(engine, 'before_cursor_execute', seen)
+    try:
+        await world.hub.publish()
+        assert autocommit == [True]
+
+        await _write_unnoticed(world, 1)
+        autocommit.clear()
+        await world.hub.publish()
+        # The pooled connection that served the idle read is back to running transactions.
+        assert autocommit[0] is True and len(autocommit) > 1 and not any(autocommit[1:])
+    finally:
+        event.remove(engine, 'before_cursor_execute', seen)
+    assert _summary(await reader.changes(1)) == [('project', 'round.changed', 1)]
 
 
 @pytest.mark.parametrize('foreign', ['person', 'project', 'no_project', 'text'])
@@ -492,9 +525,11 @@ class Connection:
 
 
 @asynccontextmanager
-async def connected(world: World, query: dict[str, str]) -> AsyncGenerator[Connection]:
+async def connected(
+    world: World, query: dict[str, str], headers: dict[str, str] | None = None
+) -> AsyncGenerator[Connection]:
     """A member's request held open until the test is done with it."""
-    connection = Connection(world.app, await world.headers(), query)
+    connection = Connection(world.app, await world.headers() | (headers or {}), query)
     try:
         yield connection
     finally:
@@ -520,6 +555,28 @@ async def test_the_response_streams_until_the_client_leaves(world: World) -> Non
         connection.gone.set()
         await asyncio.wait_for(connection.done, 5)
         assert world.hub.open_count == 0
+
+
+@pytest.mark.parametrize(('last_event_id', 'after', 'start'), _CONTRACT['stream_start'])
+async def test_where_a_stream_starts(world: World, last_event_id: str | None, after: str | None, start: str) -> None:
+    """The last received ID comes before the URL's cursor, and without either the stream starts at the head."""
+    await world.record(rounds=8)
+
+    def cursor(name: str) -> str:
+        if not name.startswith('p'):
+            return name
+        return stream_rules.encode(stream_rules.Cursor(world.member, world.project, int(name[1:]), 0))
+
+    query = {'projectId': str(world.project)} | ({} if after is None else {'after': cursor(after)})
+    header = {} if last_event_id is None else {'Last-Event-ID': cursor(last_event_id)}
+    async with connected(world, query, header) as connection:
+        assert (await connection.next())['status'] == 200
+        await world.record()
+        first = (await connection.next())['body'].decode()
+    if start == 'invalid_cursor':
+        assert first.startswith('event: reset\n') and '"reason":"invalid_cursor"' in first
+    else:
+        assert first.startswith('event: change\n') and f'"seq":{ {"head": 9, "p5": 6, "p7": 8}[start] },' in first
 
 
 async def test_a_client_that_stopped_reading_does_not_keep_its_slot(world: World) -> None:

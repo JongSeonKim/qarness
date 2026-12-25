@@ -3,6 +3,7 @@
 A stream holds no database connection. It is checked and positioned in one short transaction, and the publisher
 reads for every open stream together: the heads of their scopes, the changes of the scopes that advanced and the
 sessions of the streams about to receive something. Committed writes wake it, and it polls for what a wake missed.
+A poll that finds no scope advanced and no session to check is one statement outside a transaction.
 """
 
 import asyncio
@@ -23,10 +24,15 @@ from backend.app.console.service import project_access
 from backend.app.user.service import sessions
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database import commit_watch
-from backend.database.db import begin_read_snapshot, request_transaction
+from backend.database.db import (
+    begin_autocommit,
+    begin_read_snapshot,
+    open_request_session,
+    request_transaction,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable, Iterable
+    from collections.abc import AsyncIterator, Callable, Collection, Iterable
     from uuid import UUID
 
     from backend.database import AsyncSession
@@ -366,29 +372,44 @@ class ChangeStreams:
         except BaseException:
             self._recheck |= recheck
             raise
+        if read is None:
+            return
         for stream in read.targets:
             if not stream.stopping.is_set():
                 self._feed(stream, read.live.get(stream.session_id), read.heads, read.found, now)
 
-    async def _read(self, streams: list[Stream], *, recheck: bool, now: float) -> _Read:
-        """Read for all streams from one snapshot: heads, the changes behind them and the sessions to check."""
+    async def _read(self, streams: list[Stream], *, recheck: bool, now: float) -> _Read | None:
+        """Read for all streams from one snapshot: heads, the changes behind them and the sessions to check.
+
+        Return ``None``, without opening the snapshot, when no scope advanced and no session is due.
+        """
+        scopes = {scope for item in streams for scope in item.positions}
+        idle = {item for item in streams if item.checked_at is None or now - item.checked_at >= IDLE_CHECK_SECONDS}
+        if not recheck and not idle:
+            heads = await self._peek_heads(scopes)
+            if not any(heads[scope] > seq for item in streams for scope, seq in item.positions.items()):
+                return None
         async with request_transaction(self._factory) as db:
             await begin_read_snapshot(db)
-            heads = await changes_crud.read_heads(db, {scope for item in streams for scope in item.positions})
+            heads = await changes_crud.read_heads(db, scopes)
             behind: dict[changes_crud.Scope, int] = {}
             targets = []
             for stream in streams:
                 advanced = {scope: seq for scope, seq in stream.positions.items() if heads[scope] > seq}
                 for scope, seq in advanced.items():
                     behind[scope] = min(seq, behind.get(scope, seq))
-                idle = stream.checked_at is None or now - stream.checked_at >= IDLE_CHECK_SECONDS
-                if advanced or recheck or idle:
+                if advanced or recheck or stream in idle:
                     targets.append(stream)
             found: defaultdict[changes_crud.Scope, list[changes_crud.ChangeRow]] = defaultdict(list)
             for row in await changes_crud.read_changes(db, behind) if behind else []:
                 found[row.scope, row.id].append(row)
             live = await sessions.live_sessions(db, [item.session_id for item in targets]) if targets else {}
         return _Read(targets, heads, found, live)
+
+    async def _peek_heads(self, scopes: Collection[changes_crud.Scope]) -> dict[changes_crud.Scope, int]:
+        async with open_request_session(self._factory) as db:
+            await begin_autocommit(db)
+            return await changes_crud.read_heads(db, scopes)
 
     def _feed(
         self,

@@ -1,5 +1,5 @@
-# qarness-bmad a8767f1 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution
-# contract.yaml의 스트림 자료형과 contract-tests.yaml의 재개 판정 표다.
+# qarness-bmad 405acfa Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution
+# contract.yaml의 스트림 자료형과 contract-tests.yaml의 시작 위치·재개 판정 표다.
 $defs:
   Id: {type: string, format: uuid}
   Time: {type: string, format: date-time}
@@ -23,8 +23,6 @@ $defs:
       version: {$ref: '#/$defs/Positive'}
       recordedAt: {$ref: '#/$defs/Time'}
       projectId: {$ref: '#/$defs/Id'}
-      roundId: {$ref: '#/$defs/Id'}
-      runId: {$ref: '#/$defs/Id'}
       generation: {$ref: '#/$defs/Positive'}
       impact: {enum: [summary, detail]}
     dependentSchemas:
@@ -35,7 +33,7 @@ $defs:
       properties: {type: {enum: [round.changed, run.changed, review.changed, proposal.changed]}}
       not: {required: [generation]}
     else:
-      not: {anyOf: [{required: [projectId]}, {required: [runId]}, {required: [roundId]}]}
+      not: {required: [projectId]}
       if: {properties: {type: {enum: [inbox.changed, workload.changed]}}}
       then:
         not: {required: [generation]}
@@ -54,6 +52,15 @@ $defs:
     additionalProperties: false
     required: [reason]
     properties: {reason: {enum: [gap, expired, scope_changed, invalid_cursor]}}
+# [Last-Event-ID, after, 시작 위치]
+stream_start:
+  - [null, null, head]
+  - [null, p5, p5]
+  - [p7, p5, p7]
+  - [p7, null, p7]
+  - ['', p5, p5]
+  - ['', null, head]
+  - [broken, p5, invalid_cursor]
 # [커서의 사용자와 프로젝트가 맞음, 커서 순번, 남아 있는 가장 오래된 순번, 현재 순번, 처리]. 한 범위의 판정이다.
 stream_resume:
   - [true, 7, 1, 7, continue]
