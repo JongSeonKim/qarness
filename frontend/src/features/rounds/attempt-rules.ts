@@ -161,12 +161,11 @@ export function endNotice(detail: RunDetail, mine: boolean): EndNotice {
   return { ...notice, next, tone: 'danger' }
 }
 
-const shortWaits: Partial<Record<TcWaitReason, { text: string; act?: boolean }>> = {
+const shortWaits: Partial<Record<Exclude<TcWaitReason, 'login'>, { text: string; act?: boolean }>> = {
   person_limit: { text: '동시 실행 한도 대기' },
   exclusive: { text: '단독 실행 대기' },
   slot: { text: '슬롯 대기' },
   connection: { text: 'PC 연결 대기', act: true },
-  login: { text: '로그인 필요', act: true },
   isolation_not_ready: { text: '실행 환경 문제', act: true },
   isolation_unknown: { text: '실행 환경 상태 미확인', act: true },
   provider_not_installed: { text: '프로바이더 미설치', act: true },
@@ -176,8 +175,12 @@ const shortWaits: Partial<Record<TcWaitReason, { text: string; act?: boolean }>>
   cleanup: { text: '이전 실행 종료 대기', act: true },
 }
 
+/** 다른 사람의 실행은 로그인하거나 PC를 확인할 사람이 실행자임을 이름에 밝힌다. */
+export const actorName = (name: string, mine: boolean) => (mine ? name : `실행자 ${name}`)
+
 /** 표의 대기 사유다. `act`는 기다려도 시작되지 않는 사유다. */
-export function shortWait({ waitReason, waitProvider }: Pick<Attempt, 'waitReason' | 'waitProvider'>) {
+export function shortWait({ waitReason, waitProvider }: Pick<Attempt, 'waitReason' | 'waitProvider'>, mine: boolean) {
+  if (waitReason === 'login') return { text: actorName('로그인 필요', mine), act: true }
   if (waitReason === 'not_ready') {
     return waitProvider && { text: `${providerLabels[waitProvider]} 확인 대기`, act: false }
   }

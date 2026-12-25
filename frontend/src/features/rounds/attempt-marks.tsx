@@ -4,18 +4,20 @@ import { ActionLine } from '@/domain/attempt-marks'
 import { checkPcLabel } from '@/domain/attempt-state'
 import { Badge } from '@/ui/badge'
 
-import { shortWait, type StepOutcome, stepOutcomeLabels } from './attempt-rules'
+import { actorName, shortWait, type StepOutcome, stepOutcomeLabels } from './attempt-rules'
 
 /** 표의 상태 아래에 두는 대기 사유와 「PC 확인 필요」다. */
-export function WaitLine({ attempt }: { attempt: Attempt }) {
+export function WaitLine({ attempt, mine }: { attempt: Attempt; mine: boolean }) {
   const item = attempt.exitUnconfirmed
-    ? { text: checkPcLabel, act: true }
+    ? { text: actorName(checkPcLabel, mine), act: true }
     : attempt.status === 'waiting'
-      ? shortWait(attempt)
+      ? shortWait(attempt, mine)
       : undefined
   if (!item) return null
   if (!item.act) return <p className="text-muted-foreground text-xs leading-4">{item.text}</p>
-  return <ActionLine text={item.text} />
+  // 다른 사람이 로그인하거나 PC를 확인할 일은 「조치 필요」로 읽지 않는다.
+  const theirs = !mine && (!!attempt.exitUnconfirmed || attempt.waitReason === 'login')
+  return <ActionLine text={item.text} silent={theirs} />
 }
 
 const outcomeTones = { passed: 'success', failed: 'danger', blocked: 'neutral' } as const

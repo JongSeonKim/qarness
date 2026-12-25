@@ -37,7 +37,8 @@ const phaseLabels: Partial<Record<WorkloadPhase, string>> = {
 function statusLabel(job: ListedJob) {
   if (job.state === 'running') return phaseLabels[job.phase]
   const waitReason = job.waitReason as Attempt['waitReason']
-  const wait = shortWait({ waitReason, waitProvider: job.waitProvider })?.text
+  // 이 PC의 작업은 모두 내 실행이다.
+  const wait = shortWait({ waitReason, waitProvider: job.waitProvider }, true)?.text
   // 슬롯 대기는 어느 한도가 찼는지까지 적는다. 알 수 없으면 「대기 중」 묶음의 이름으로 충분하다.
   if (!job.slotWait) return wait
   const { provider, scope } = job.slotWait
