@@ -151,6 +151,7 @@ function entry(number: number, over: Partial<Item> = {}): Item {
     roundName: null,
     tcRevision: 1,
     tools: [],
+    requestedModel: 'model-asked',
     requestedAt,
     endedAt: startedAt,
     attempt: runAttempt({ runId: id(number), status: 'recorded', verdict: 'PASS', startedAt }),
@@ -210,6 +211,20 @@ test('실행 이력은 회차·저장 버전·Tool을 당시 값으로 연결하
         },
       ],
     }),
+    // 끝났지만 실제 모델을 확인하지 못한 실행이다.
+    entry(0, {
+      attempt: runAttempt({ runId: id(0), status: 'aborted', abortCause: 'timeout', startedAt }),
+      observations: [
+        {
+          launchId: id(902),
+          provider: 'codex',
+          cliVersion: null,
+          appliedRevision: null,
+          observedModel: null,
+          source: 'unknown',
+        },
+      ],
+    }),
   ]
   server.use(
     caseDetailResponse(),
@@ -231,14 +246,21 @@ test('실행 이력은 회차·저장 버전·Tool을 당시 값으로 연결하
     '조치 필요 · PC 확인 필요',
     '시작 못 함',
     'PASS',
+    '중단',
   ])
-  const [waiting, , , , recorded] = historyRows()
-  // 시작하지 않은 시도는 요청한 날을 보이고 모델을 적지 않는다.
-  expect(within(waiting!).getAllByRole('cell')[4]!.textContent).toBe(formatShortDateTime(requestedAt))
-  expect(within(recorded!).getAllByRole('cell')[4]!.textContent).toBe(
-    `${formatShortDateTime(startedAt)}Codex CLI · model-a`,
-  )
-  const href = (name: string) => within(recorded!).getByRole('link', { name }).getAttribute('href')
+  const [asked, started] = [formatShortDateTime(requestedAt), formatShortDateTime(startedAt)]
+  // 시작하지 않은 시도는 요청한 날을 보인다. 모델은 끝난 실행에만 적는다.
+  const times = historyRows().map((tableRow) => within(tableRow).getAllByRole('cell')[4]!.textContent)
+  expect(times).toEqual([
+    asked,
+    started,
+    started,
+    asked,
+    `${started}Codex CLI · model-a`,
+    `${started}실제 모델 미확인 · 요청한 모델: model-asked`,
+  ])
+  const recorded = historyRows()[4]!
+  const href = (name: string) => within(recorded).getByRole('link', { name }).getAttribute('href')
   expect(href('1회차')).toBe(`/rounds/1/runs/${item.key}/1?project=${project.key}`)
   expect(href('rev.7')).toBe(`/tcs/${item.id}?project=${project.key}&rev=7`)
   expect(href('당시 이름 rev.3')).toBe(`/tools/${id(900)}?project=${project.key}&rev=3`)

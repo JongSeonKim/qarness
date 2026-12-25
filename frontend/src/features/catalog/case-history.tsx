@@ -41,8 +41,7 @@ function Result({ attempt }: { attempt: Attempt }) {
 }
 
 function Model({ item }: { item: Item }) {
-  // 응답에 요청 모델이 없어, 지금은 끝난 실행의 실제 모델을 모르면 줄을 두지 않는다.
-  const model = actualModel(item.attempt, item.observations, undefined)
+  const model = actualModel(item.attempt, item.observations, item.requestedModel)
   return model && <span className="text-muted-foreground text-xs leading-4">{model}</span>
 }
 
