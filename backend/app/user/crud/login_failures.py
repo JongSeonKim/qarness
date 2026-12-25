@@ -7,6 +7,7 @@ from backend.app.user.model import LoginFailure
 
 if TYPE_CHECKING:
     from datetime import datetime
+    from uuid import UUID
 
     from backend.database import AsyncSession
 
@@ -36,6 +37,12 @@ async def failure_thresholds(
     return thresholds
 
 
-async def record_failure(db: AsyncSession, *, email_key: str, ip_key: str, now: datetime, cutoff: datetime) -> None:
+async def record_failure(db: AsyncSession, *, email_key: str, ip_key: str, now: datetime, cutoff: datetime) -> UUID:
     await db.execute(delete(LoginFailure).where(LoginFailure.at <= cutoff))
-    db.add(LoginFailure(id=uuid4(), email_key=email_key, ip_key=ip_key, at=now))
+    failure_id = uuid4()
+    db.add(LoginFailure(id=failure_id, email_key=email_key, ip_key=ip_key, at=now))
+    return failure_id
+
+
+async def delete_failure(db: AsyncSession, failure_id: UUID) -> None:
+    await db.execute(delete(LoginFailure).where(LoginFailure.id == failure_id))
