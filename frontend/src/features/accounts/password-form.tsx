@@ -6,7 +6,7 @@ import { Alert, AlertDescription } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EntryCard } from '@/ui/entry-card'
 import { formText, lockedButtonClass } from '@/ui/form'
-import { Input } from '@/ui/input'
+import { PasswordField } from '@/ui/password-field'
 
 const rules = '8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.'
 const passwordRules = { passwordrules: 'minlength: 8; maxlength: 64; required: lower, upper; required: digit;' }
@@ -155,19 +155,17 @@ export function PasswordForm({
       <div className={restricted ? 'contents' : 'mt-1 flex flex-col gap-3'}>
         {!restricted && (
           <div className="flex flex-col gap-[5px]">
-            <label>
-              현재 암호
-              <Input
-                ref={currentInput}
-                name="current"
-                type="password"
-                autoComplete="current-password"
-                aria-invalid={currentError ? true : undefined}
-                aria-describedby={currentError ? 'current-error' : undefined}
-                required
-                onChange={currentChanged}
-              />
-            </label>
+            <PasswordField
+              ref={currentInput}
+              label="현재 암호"
+              name="current"
+              autoComplete="current-password"
+              aria-invalid={currentError ? true : undefined}
+              aria-describedby={currentError ? 'current-error' : undefined}
+              required
+              readOnly={pending}
+              onChange={currentChanged}
+            />
             {currentError && (
               <p id="current-error" role="alert" className="text-destructive">
                 {currentError}
@@ -176,20 +174,18 @@ export function PasswordForm({
           </div>
         )}
         <div className={restricted ? 'grid gap-2' : 'flex flex-col gap-[5px]'}>
-          <label>
-            새 암호
-            <Input
-              ref={newInput}
-              name="new"
-              type="password"
-              autoComplete="new-password"
-              {...passwordRules}
-              aria-invalid={newError ? true : undefined}
-              aria-describedby={newError ? 'password-rules password-error' : 'password-rules'}
-              required
-              onChange={newChanged}
-            />
-          </label>
+          <PasswordField
+            ref={newInput}
+            label="새 암호"
+            name="new"
+            autoComplete="new-password"
+            {...passwordRules}
+            aria-invalid={newError ? true : undefined}
+            aria-describedby={newError ? 'password-rules password-error' : 'password-rules'}
+            required
+            readOnly={pending}
+            onChange={newChanged}
+          />
           <p className="text-muted-foreground text-xs leading-4" id="password-rules">
             {rules}
           </p>
@@ -200,19 +196,17 @@ export function PasswordForm({
           )}
         </div>
         <div className={restricted ? 'grid gap-2' : 'flex flex-col gap-[5px]'}>
-          <label>
-            새 암호 확인
-            <Input
-              ref={confirmInput}
-              name="confirm"
-              type="password"
-              autoComplete="new-password"
-              required
-              aria-invalid={confirmError ? true : undefined}
-              aria-describedby={confirmError ? 'confirm-error' : undefined}
-              onChange={confirmChanged}
-            />
-          </label>
+          <PasswordField
+            ref={confirmInput}
+            label="새 암호 확인"
+            name="confirm"
+            autoComplete="new-password"
+            required
+            readOnly={pending}
+            aria-invalid={confirmError ? true : undefined}
+            aria-describedby={confirmError ? 'confirm-error' : undefined}
+            onChange={confirmChanged}
+          />
           {confirmError && (
             <p id="confirm-error" role="alert" className="text-destructive">
               {confirmError}

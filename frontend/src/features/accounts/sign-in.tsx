@@ -6,6 +6,7 @@ import { Button } from '@/ui/button'
 import { EntryCard } from '@/ui/entry-card'
 import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
+import { PasswordField } from '@/ui/password-field'
 import { useRetryCountdown } from '@/ui/use-retry-countdown'
 
 type Notice = { kind: 'danger'; message: string } | { kind: 'warning'; message: string } | { kind: 'rate-limited' }
@@ -106,10 +107,14 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
               이메일
               <Input name="email" autoComplete="username" type="email" required maxLength={254} defaultValue={email} />
             </label>
-            <label>
-              암호
-              <Input ref={passwordInput} name="password" type="password" autoComplete="current-password" required />
-            </label>
+            <PasswordField
+              ref={passwordInput}
+              label="암호"
+              name="password"
+              autoComplete="current-password"
+              required
+              readOnly={pending}
+            />
             <Button disabled={pending}>로그인</Button>
             <p className="text-muted-foreground text-xs leading-4">암호를 잊었으면 관리자에게 문의하세요.</p>
           </form>
