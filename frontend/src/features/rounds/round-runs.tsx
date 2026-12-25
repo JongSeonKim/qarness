@@ -376,7 +376,6 @@ export function RoundRuns({
       >
         {cases.length && viewMode === 'grid' ? (
           <RunGrid
-            heading={heading}
             user={user}
             no={row.roundNo}
             cases={cases}
@@ -392,7 +391,6 @@ export function RoundRuns({
           />
         ) : cases.length ? (
           <RunTable
-            heading={heading}
             user={user}
             no={row.roundNo}
             cases={cases}

@@ -6,7 +6,6 @@ import {
   type KeyboardEvent,
   memo,
   type MouseEvent,
-  type RefObject,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -64,7 +63,6 @@ export function RunGrid({
   select,
   opened,
   open,
-  heading,
   user,
 }: {
   no: number
@@ -75,8 +73,6 @@ export function RunGrid({
   /** 상세를 연 시도다. */
   opened: Position | null
   open: (tcKey: string, attemptNo: number) => void
-  /** 전체 선택이 꺼지며 초점을 맡기는 목록 제목이다. */
-  heading: RefObject<HTMLElement | null>
   /** 내 실행과 다른 사람의 실행을 가른다. */
   user: string
 }) {
@@ -167,7 +163,7 @@ export function RunGrid({
               className="bg-card sticky top-0 left-0 z-[3] h-10 w-full border-r border-b pr-3 pl-4 text-left"
             >
               <div className="flex items-center gap-2">
-                {select && <SelectAll cases={cases} selected={selected} select={select} fallback={heading} />}
+                {select && <SelectAll cases={cases} selected={selected} select={select} />}
                 TC
               </div>
             </th>

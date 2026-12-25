@@ -114,15 +114,15 @@ test('격자 머리에서 Tab과 Space로 모두 고르고, 표 보기로 바꿔
   serve()
   const { input } = show(address)
   await grid()
-  const all = () => screen.getByRole('checkbox', { name: '실행할 수 있는 TC 모두 선택' })
+  const all = () => screen.getByRole('checkbox', { name: 'TC 모두 선택' })
   act(() => screen.getByRole('button', { name: '표 보기' }).focus())
   while (document.activeElement !== all()) await input.tab()
   await input.keyboard('[Space]')
-  expect(screen.getByText('2개 선택')).toBeVisible()
+  expect(screen.getByText('3개 선택')).toBeVisible()
   await input.click(screen.getByRole('button', { name: '표 보기' }))
   await table()
   expect(all()).toBeChecked()
-  expect(screen.getByRole('checkbox', { name: 'QA-003 검색' })).not.toBeChecked()
+  expect(screen.getByRole('checkbox', { name: 'QA-003 검색' })).toBeChecked()
 })
 
 test('칸에서 연 상세는 Esc 한 번이나 닫기로 닫고, 연 칸으로 초점을 돌린다', async () => {
