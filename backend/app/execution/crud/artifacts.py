@@ -11,6 +11,7 @@ from backend.app.execution.model.runs import Job, Run, Stop
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from datetime import datetime
     from uuid import UUID
 
     from sqlalchemy import Row
@@ -81,6 +82,12 @@ async def pending_count(db: AsyncSession, job_id: UUID, assignment_no: int) -> i
 
 async def count_evidence(db: AsyncSession, run_id: UUID) -> int:
     return await db.scalar(select(func.count()).select_from(Evidence).where(Evidence.run_id == run_id)) or 0
+
+
+async def evidence_usage(db: AsyncSession) -> tuple[int, datetime | None]:
+    # Only retained originals have evidence rows, and their object keys are unique.
+    total, latest = (await db.execute(select(func.sum(Evidence.bytes), func.max(Evidence.registered_at)))).one()
+    return int(total or 0), latest
 
 
 async def evidence_for_run(db: AsyncSession, run_id: UUID) -> dict[str, Evidence]:

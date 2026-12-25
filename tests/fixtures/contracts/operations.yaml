@@ -178,3 +178,10 @@ audit_snapshots:
   - [*unknownLogin, {}, {}, [unknown, null]]
   - [*audit, {}, {}, [null, null]]
   - [*guideAudit, {}, {}, [null, null]]
+
+web_system_usage:
+  - [null, null, null]
+  - [[], 0, null]
+  - [[[a, 12, 1, committed], [a, 12, 1, replay], [b, 12, 3, committed], [c, 8, 4, deleted]], 24, 3]
+  - [[[a, 0, 3, committed], [b, 8, 4, pending], [c, 8, 5, quarantined]], 0, 3]
+  - [[[a, 12, 1, deleted], [b, 12, 2, unknown_commit]], 0, null]
