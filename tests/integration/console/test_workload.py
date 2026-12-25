@@ -18,7 +18,6 @@ from backend.app.console.crud import changes as changes_crud
 from backend.app.console.model.changes import Change
 from backend.app.console.model.workload import WorkloadHead
 from backend.app.console.service import workload as console_workload
-from backend.app.execution.model import dispatch as dispatch_model
 from backend.app.execution.model import runs as run_model
 from backend.app.execution.model.rounds import RoundCase
 from backend.app.proposal.model.proposals import Proposal
@@ -69,10 +68,10 @@ from tests.support.execution_reports import (
     unconfirmed_report,
 )
 from tests.support.project_locks import until_blocked_by
+from tests.support.stored_runs import place_run
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Coroutine
-    from datetime import datetime
 
     import httpx
 
@@ -184,73 +183,6 @@ def _observed(used: int, total: int, **providers: tuple[int, int] | None) -> Edi
     return edit
 
 
-def _offer(job_id: UUID, person: Person, no: int, **changes: Any) -> dispatch_model.Assignment:
-    return dispatch_model.Assignment(
-        job_id=job_id,
-        no=no,
-        device_id=person.device_id,
-        generation=person.generation,
-        device_name='Desk',
-        os='macos',
-        arch='arm64',
-        profile_id=uuid4(),
-        revision=1,
-        provider='claude',
-        requested_model='mock-exec',
-        **changes,
-    )
-
-
-async def _place(
-    isolated_db: Factory,
-    person: Person,
-    run_id: UUID,
-    phase: str,
-    *,
-    returned: int = 0,
-    since: datetime | None = None,
-) -> None:
-    """Store what makes an accepted run read as this phase.
-
-    ``returned`` earlier offers of the job were taken back, and ``since`` is when it was queued or allowed to start.
-    """
-    now = since or person.clock[0]
-    async with isolated_db.begin() as db:
-        job = (await db.scalars(select(run_model.Job).where(run_model.Job.run_id == run_id))).one()
-        run = await db.get_one(run_model.Run, run_id)
-        db.add_all(_offer(job.id, person, no, closed_at=now, closed_by='server') for no in range(1, returned + 1))
-        if since is not None:
-            job.queued_at = since
-        if phase == 'queued':
-            return
-        if phase in {'recorded', 'aborted'}:
-            run.status, run.ended_at, job.state = phase, now, 'terminal'
-            return
-        no = returned + 1
-        db.add(_offer(job.id, person, no, daemon_state='start_pending' if phase == 'reserved' else None))
-        if phase in {'offered', 'reserved'}:
-            job.state = 'assigned'
-            return
-        await db.flush()
-        run.status = 'running'
-        # An end report leaves the job terminal while the run stays open for its files or its exit.
-        job.state = 'terminal' if phase in {'finishing', 'exit_unconfirmed'} else 'running'
-        exit_state = {'finishing': 'confirmed', 'exit_unconfirmed': 'unconfirmed'}.get(phase)
-        db.add(
-            dispatch_model.Launch(
-                id=uuid4(),
-                job_id=job.id,
-                assignment_no=no,
-                approved_at=now,
-                started_at=None if phase == 'starting' else now,
-                exit_state=exit_state,
-                exit_confirmed_at=now if exit_state == 'confirmed' else None,
-            )
-        )
-        if phase == 'stopping':
-            db.add(run_model.Stop(run_id=run_id, actor_id=person.owner_id, requested_at=now))
-
-
 async def _table_jobs(person: Person, project: UUID, isolated_db: Factory) -> tuple[dict[str, UUID], dict[int, UUID]]:
     """Store the table's TC jobs: its projects by letter and its runs by job number.
 
@@ -281,7 +213,7 @@ async def _table_jobs(person: Person, project: UUID, isolated_db: Factory) -> tu
         runs |= {row[0]: found[world.cases[number]] for number, row in enumerate(rows[name])}
     for number, run_id in runs.items():
         again = sum(row[0] == number for row in _TC_ROWS) - 1
-        await _place(isolated_db, person, run_id, _JOBS[number][5], returned=again)
+        await place_run(isolated_db, person, run_id, _JOBS[number][5], returned=again)
     return {name: world.project_id for name, world in worlds.items()}, runs
 
 
@@ -726,7 +658,7 @@ async def test_the_totals_counted_in_the_database_agree_with_the_listed_phases(
     await accept_runs(world, len(_PHASES))
     for age, ((run_id, _, _), phase) in enumerate(zip(await world.runs(), _PHASES, strict=True)):
         # The later in the list of phases, the older, so that neither the phase nor the ID gives the order away.
-        await _place(isolated_db, person, run_id, phase, since=person.clock[0] - timedelta(minutes=age))
+        await place_run(isolated_db, person, run_id, phase, since=person.clock[0] - timedelta(minutes=age))
 
     summary = await _workload(person)
     body = await _workload(person, view='jobs')

@@ -4,7 +4,7 @@ import secrets
 import string
 
 from dataclasses import asdict, dataclass
-from typing import TYPE_CHECKING, Literal, cast
+from typing import TYPE_CHECKING, Any, Literal, cast
 from uuid import uuid4
 
 from backend.app.catalog.service import test_cases
@@ -21,6 +21,7 @@ from backend.app.execution.model import runs as run_model
 from backend.app.guide.service import guides
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
     from datetime import datetime
     from uuid import UUID
 
@@ -291,39 +292,60 @@ async def queue(db: AsyncSession, new: NewRun, *, now: datetime) -> UUID:
     return run.id
 
 
+def _attempt(row: Any) -> Attempt:
+    return Attempt(
+        run_id=row.run_id,
+        attempt_no=row.attempt,
+        status=cast('Status', row.status),
+        version=row.version,
+        requester_id=row.requester_id,
+        step_count=row.step_count,
+        step_done=row.step_done,
+        verdict=cast('Verdict | None', row.verdict),
+        verdict_reason=row.reason,
+        started_at=row.started_at,
+        end_cause=row.cause,
+        offered=row.state == 'assigned',
+        wait_reason=row.wait_reason,
+        offer_wait_reason=row.offer_wait_reason,
+        tc_provider=row.tc_provider,
+        launch_granted=row.launch_id is not None,
+        stop_requested=row.stop_run_id is not None,
+        stop_received=row.stop_received_at is not None,
+        exit_state=row.launch_exit_state,
+        pending_files=row.pending_files or 0,
+        cleaned_device_name=row.cleaned_device_name,
+    )
+
+
 async def round_attempts(db: AsyncSession, round_id: UUID) -> dict[UUID, list[Attempt]]:
     """Each TC's attempts in the round, in attempt order."""
     found: dict[UUID, list[Attempt]] = {}
-    cleaned: dict[UUID, str] = {}
     for row in await runs_crud.round_runs(db, round_id, results.STEPS_DONE):
-        found.setdefault(row.tc_id, []).append(
-            Attempt(
-                run_id=row.run_id,
-                attempt_no=row.attempt,
-                status=cast('Status', row.status),
-                version=row.version,
-                requester_id=row.requester_id,
-                step_count=row.step_count,
-                step_done=row.step_done,
-                verdict=cast('Verdict | None', row.verdict),
-                verdict_reason=row.reason,
-                started_at=row.started_at,
-                end_cause=row.cause,
-                offered=row.state == 'assigned',
-                wait_reason=row.wait_reason,
-                offer_wait_reason=row.offer_wait_reason,
-                tc_provider=row.tc_provider,
-                launch_granted=row.launch_id is not None,
-                stop_requested=row.stop_run_id is not None,
-                stop_received=row.stop_received_at is not None,
-                exit_state=row.launch_exit_state,
-                pending_files=row.pending_files or 0,
-                cleaned_device_name=cleaned.get(row.tc_id),
-            )
-        )
-        if row.cause == 'cleanup':
-            cleaned[row.tc_id] = row.launched_device_name
+        found.setdefault(row.tc_id, []).append(_attempt(row))
     return found
+
+
+async def attempts_by_id(db: AsyncSession, run_ids: Collection[UUID]) -> dict[UUID, Attempt]:
+    """The same view of runs picked from any rounds the caller may read."""
+    return {row.run_id: _attempt(row) for row in await runs_crud.runs_by_id(db, run_ids, results.STEPS_DONE)}
+
+
+async def observations(db: AsyncSession, job_ids: Collection[UUID]) -> dict[UUID, tuple[Observation, ...]]:
+    """What each job's launch was observed to run with; a job without an observation is left out."""
+    return {
+        seen.job_id: (
+            Observation(
+                launch_id=seen.launch_id,
+                provider=seen.provider,
+                cli_version=seen.cli_version,
+                applied_revision=seen.applied_revision,
+                observed_model=seen.observed_model,
+                source=seen.source,
+            ),
+        )
+        for seen in await runs_crud.observations(db, job_ids)
+    }
 
 
 async def read_record(db: AsyncSession, run_id: UUID) -> Record:
@@ -392,17 +414,7 @@ async def read_record(db: AsyncSession, run_id: UUID) -> Record:
             if step.result is not None
         },
         step_evidence={step_id: tuple(items) for step_id, items in evidence_by_step.items()},
-        observations=tuple(
-            Observation(
-                launch_id=seen.launch_id,
-                provider=seen.provider,
-                cli_version=seen.cli_version,
-                applied_revision=seen.applied_revision,
-                observed_model=seen.observed_model,
-                source=seen.source,
-            )
-            for seen in await runs_crud.observations(db, row.job_id)
-        ),
+        observations=(await observations(db, [row.job_id])).get(row.job_id, ()),
         pending_evidence=await runs_crud.count_files(db, row.job_id, results.FILES_PENDING),
         cleanup=Cleanup(
             recorded_by=row.actor_id,

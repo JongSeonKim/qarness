@@ -1,6 +1,8 @@
 from typing import TYPE_CHECKING
 
 from sqlalchemy import and_, case, exists, func, literal, or_, select, tuple_, update
+from sqlalchemy.dialects.postgresql import distinct_on
+from sqlalchemy.orm import aliased
 
 from backend.app.execution.crud import queue_changes
 from backend.app.execution.domain.results import FILES_PENDING
@@ -61,21 +63,31 @@ async def insert_run(db: AsyncSession, run: Run, steps: list[RunStep], profiles:
     queue_changes.note(db, job.owner_id)
 
 
-async def round_runs(db: AsyncSession, round_id: UUID, done: Collection[str]) -> Sequence[Row]:
-    """Every attempt of the round in attempt order, with its work, its verdict or why it ended without one.
+def _cleaned_device() -> ScalarSelect:
+    """The PC name of the latest earlier attempt of the same case that a person cleaned up."""
+    earlier, ended, worked = aliased(Run), aliased(Closure), aliased(Job)
+    granted, given = aliased(Launch), aliased(Assignment)
+    return (
+        select(given.device_name)
+        .select_from(earlier)
+        .join(ended, ended.run_id == earlier.id)
+        .join(worked, and_(worked.run_id == earlier.id, worked.role == 'tc'))
+        .join(granted, granted.job_id == worked.id)
+        .join(given, and_(given.job_id == granted.job_id, given.no == granted.assignment_no))
+        .where(earlier.case_id == Run.case_id, earlier.attempt < Run.attempt, ended.cause == 'cleanup')
+        .order_by(earlier.attempt.desc())
+        .limit(1)
+        .correlate(Run)
+        .scalar_subquery()
+    )
 
-    ``done`` names the step outcomes that are counted.
-    """
+
+def _attempts(done: Collection[str]) -> Select:
+    """Attempts with their work, verdict or why they ended without one; ``done`` names the counted step outcomes."""
     step_done = (
         select(func.count())
         .select_from(RunStep)
         .where(RunStep.run_id == Run.id, RunStep.result['outcome'].astext.in_(done))
-        .scalar_subquery()
-    )
-    launched_device = (
-        select(Assignment.device_name)
-        .where(Assignment.job_id == Launch.job_id, Assignment.no == Launch.assignment_no)
-        .correlate(Launch)
         .scalar_subquery()
     )
     pending_files = (
@@ -85,45 +97,110 @@ async def round_runs(db: AsyncSession, round_id: UUID, done: Collection[str]) ->
         .scalar_subquery()
     )
     return (
-        await db.execute(
-            select(
-                RoundCase.tc_id,
-                Run.id.label('run_id'),
-                Run.attempt,
-                Run.status,
-                Run.version,
-                Run.requester_id,
-                func.jsonb_array_length(Snapshot.steps).label('step_count'),
-                step_done.label('step_done'),
-                Run.verdict,
-                Run.reason,
-                Launch.started_at,
-                Launch.id.label('launch_id'),
-                Launch.exit_state.label('launch_exit_state'),
-                Closure.cause,
-                Job.state,
-                Job.wait_reason,
-                # What the PC reports of the offer it holds now.
-                Assignment.wait_reason.label('offer_wait_reason'),
-                Stop.run_id.label('stop_run_id'),
-                Stop.received_at.label('stop_received_at'),
-                pending_files.label('pending_files'),
-                launched_device.label('launched_device_name'),
-                # As frozen for the attempt at acceptance.
-                RunProfile.snapshot['provider'].astext.label('tc_provider'),
-            )
-            .join(Run, Run.case_id == RoundCase.id)
-            .join(Snapshot, Snapshot.id == Run.snapshot_id)
-            .join(Job, _TC_JOB)
-            .join(RunProfile, and_(RunProfile.run_id == Run.id, RunProfile.role == 'tc'))
-            .outerjoin(Closure, Closure.run_id == Run.id)
-            .outerjoin(Stop, Stop.run_id == Run.id)
-            .outerjoin(Launch, Launch.job_id == Job.id)
-            .outerjoin(Assignment, and_(Assignment.job_id == Job.id, Assignment.closed_at.is_(None)))
-            .where(RoundCase.round_id == round_id)
-            .order_by(Run.attempt)
+        select(
+            RoundCase.tc_id,
+            Run.id.label('run_id'),
+            Run.attempt,
+            Run.status,
+            Run.version,
+            Run.requester_id,
+            func.jsonb_array_length(Snapshot.steps).label('step_count'),
+            step_done.label('step_done'),
+            Run.verdict,
+            Run.reason,
+            Launch.started_at,
+            Launch.id.label('launch_id'),
+            Launch.exit_state.label('launch_exit_state'),
+            Closure.cause,
+            Job.state,
+            Job.wait_reason,
+            # What the PC reports of the offer it holds now.
+            Assignment.wait_reason.label('offer_wait_reason'),
+            Stop.run_id.label('stop_run_id'),
+            Stop.received_at.label('stop_received_at'),
+            pending_files.label('pending_files'),
+            _cleaned_device().label('cleaned_device_name'),
+            # As frozen for the attempt at acceptance.
+            RunProfile.snapshot['provider'].astext.label('tc_provider'),
         )
-    ).all()
+        .join(Run, Run.case_id == RoundCase.id)
+        .join(Snapshot, Snapshot.id == Run.snapshot_id)
+        .join(Job, _TC_JOB)
+        .join(RunProfile, and_(RunProfile.run_id == Run.id, RunProfile.role == 'tc'))
+        .outerjoin(Closure, Closure.run_id == Run.id)
+        .outerjoin(Stop, Stop.run_id == Run.id)
+        .outerjoin(Launch, Launch.job_id == Job.id)
+        .outerjoin(Assignment, and_(Assignment.job_id == Job.id, Assignment.closed_at.is_(None)))
+    )
+
+
+async def round_runs(db: AsyncSession, round_id: UUID, done: Collection[str]) -> Sequence[Row]:
+    """Every attempt of the round in attempt order."""
+    query = _attempts(done).where(RoundCase.round_id == round_id).order_by(Run.attempt)
+    return (await db.execute(query)).all()
+
+
+async def runs_by_id(db: AsyncSession, run_ids: Collection[UUID], done: Collection[str]) -> Sequence[Row]:
+    return (await db.execute(_attempts(done).where(Run.id.in_(run_ids)))).all()
+
+
+async def latest_runs(db: AsyncSession, project_id: UUID) -> Sequence[Row]:
+    """The last accepted run of each TC that was ever run in the project, the larger run ID first on a tie."""
+    query = (
+        select(RoundCase.tc_id, Run.id.label('run_id'), Job.queued_at)
+        .join(Run, Run.case_id == RoundCase.id)
+        .join(Job, _TC_JOB)
+        .where(RoundCase.project_id == project_id)
+        .ext(distinct_on(RoundCase.tc_id))
+        .order_by(RoundCase.tc_id, Job.queued_at.desc(), Run.id.desc())
+    )
+    return (await db.execute(query)).all()
+
+
+async def case_history(
+    db: AsyncSession,
+    project_id: UUID,
+    tc_id: UUID,
+    *,
+    after: tuple[datetime, UUID] | None,
+    limit: int,
+) -> Sequence[Row]:
+    """One page of every round's runs of the TC, the last accepted first, with what each run had frozen.
+
+    ``after`` is the position of the last row already read.
+    """
+    chosen = (
+        select(Run.id.label('run_id'), Job.id.label('job_id'), Job.queued_at)
+        .select_from(RoundCase)
+        .join(Run, Run.case_id == RoundCase.id)
+        .join(Job, _TC_JOB)
+        .where(RoundCase.project_id == project_id, RoundCase.tc_id == tc_id)
+    )
+    if after is not None:
+        last = (literal(after[0], Job.queued_at.type), literal(after[1], Run.id.type))
+        chosen = chosen.where(tuple_(Job.queued_at, Run.id) < tuple_(*last))
+    # Only the rows of the page are joined to what they show.
+    page = chosen.order_by(Job.queued_at.desc(), Run.id.desc()).limit(limit).cte('page')
+    query = (
+        select(
+            page.c.run_id,
+            page.c.job_id,
+            page.c.queued_at,
+            Run.ended_at,
+            Round.id.label('round_id'),
+            Round.no.label('round_no'),
+            Round.name.label('round_name'),
+            Snapshot.tc_revision,
+            Snapshot.tools,
+        )
+        .select_from(page)
+        .join(Run, Run.id == page.c.run_id)
+        .join(RoundCase, RoundCase.id == Run.case_id)
+        .join(Round, Round.id == RoundCase.round_id)
+        .join(Snapshot, Snapshot.id == Run.snapshot_id)
+        .order_by(page.c.queued_at.desc(), page.c.run_id.desc())
+    )
+    return (await db.execute(query)).all()
 
 
 async def run_record(db: AsyncSession, run_id: UUID) -> Row:
@@ -360,10 +437,11 @@ async def count_files(db: AsyncSession, job_id: UUID, states: Collection[str]) -
     return await db.scalar(query) or 0
 
 
-async def observations(db: AsyncSession, job_id: UUID) -> Sequence[Row]:
-    """The model observed at each launch of the job, with the provider asked of it."""
+async def observations(db: AsyncSession, job_ids: Collection[UUID]) -> Sequence[Row]:
+    """The model observed at each launch of the jobs, with the provider asked of it."""
     query = (
         select(
+            Launch.job_id,
             ModelObservation.launch_id,
             Assignment.provider,
             ModelObservation.cli_version,
@@ -373,6 +451,6 @@ async def observations(db: AsyncSession, job_id: UUID) -> Sequence[Row]:
         )
         .join(Launch, Launch.id == ModelObservation.launch_id)
         .join(Assignment, and_(Assignment.job_id == Launch.job_id, Assignment.no == Launch.assignment_no))
-        .where(Launch.job_id == job_id)
+        .where(Launch.job_id.in_(job_ids))
     )
     return (await db.execute(query)).all()
