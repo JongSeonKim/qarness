@@ -30,7 +30,8 @@ class ManualClock:
     def __init__(self) -> None:
         self._start = datetime.now(UTC)
         self._elapsed = 0.0
-        self._waits: list[tuple[float, asyncio.Future[None]]] = []
+        self._waits: list[tuple[float, asyncio.Future[None], asyncio.Event]] = []
+        self._slept = asyncio.Event()
 
     def now(self) -> datetime:
         return self._start + timedelta(seconds=self._elapsed)
@@ -40,8 +41,9 @@ class ManualClock:
 
     async def wait(self, event: asyncio.Event, seconds: float) -> None:
         due = asyncio.get_running_loop().create_future()
-        entry = (self._elapsed + seconds, due)
+        entry = (self._elapsed + seconds, due, event)
         self._waits.append(entry)
+        self._slept.set()
         woken = asyncio.create_task(event.wait())
         try:
             await asyncio.wait({woken, due}, return_when=asyncio.FIRST_COMPLETED)
@@ -51,9 +53,17 @@ class ManualClock:
 
     def advance(self, seconds: float) -> None:
         self._elapsed += seconds
-        for deadline, due in self._waits:
+        for deadline, due, _ in self._waits:
             if deadline <= self._elapsed and not due.done():
                 due.set_result(None)
+
+    async def waiting(self, seconds: float) -> None:
+        """Return once somebody sleeps until ``seconds`` from now and has nothing to wake it."""
+        deadline = self._elapsed + seconds
+        async with asyncio.timeout(5):
+            while not any(at == deadline and not event.is_set() for at, _, event in self._waits):
+                self._slept.clear()
+                await self._slept.wait()
 
 
 class Reader:

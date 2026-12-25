@@ -1,6 +1,7 @@
 import asyncio
+import json
 
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -22,7 +23,7 @@ from backend.app.console.domain import stream as stream_rules
 from backend.app.console.model.changes import Change as ChangeRecord
 from backend.app.console.model.changes import StreamHead
 from backend.app.console.schema.stream import Change, Ping
-from backend.app.console.service.stream import MAX_STREAMS, QUEUE_MAX, ChangeStreams
+from backend.app.console.service.stream import MAX_STREAMS, POLL_SECONDS, QUEUE_MAX, ChangeStreams
 from backend.app.user.model import Account, AccountProject
 from backend.app.user.service import add_human
 from backend.common.exception.contract_failure import ContractFailureError
@@ -217,52 +218,103 @@ async def test_the_poll_finds_a_change_no_commit_woke_for(world: World) -> None:
     assert _summary(await reader.changes(1)) == [('project', 'round.changed', 1)]
 
 
-async def _write_unnoticed(world: World, seq: int) -> None:
+async def _write_unnoticed(world: World, seq: int, *, scope: str = 'project', key: UUID | None = None) -> None:
+    """Store one change, of the member's project unless named, without reporting it to the publisher."""
+    values = {'scope': scope, 'id': key or world.project, 'seq': seq}
     async with world.factory.begin() as db:
         await db.execute(
             text(
-                "INSERT INTO stream_head (scope, id, seq) VALUES ('project', :id, :seq) "
+                'INSERT INTO stream_head (scope, id, seq) VALUES (:scope, :id, :seq) '
                 'ON CONFLICT (scope, id) DO UPDATE SET seq = :seq'
             ),
-            {'id': world.project, 'seq': seq},
+            values,
         )
         await db.execute(
             text(
                 'INSERT INTO change (scope, id, seq, type, entity_id, version, at) '
-                "VALUES ('project', :id, :seq, 'round.changed', :entity, 1, :at)"
+                'VALUES (:scope, :id, :seq, :type, :entity, 1, :at)'
             ),
-            {'id': world.project, 'seq': seq, 'entity': uuid4(), 'at': world.clock.now()},
+            values
+            | {
+                'type': 'round.changed' if scope == 'project' else 'inbox.changed',
+                'entity': uuid4() if scope == 'project' else values['id'],
+                'at': world.clock.now(),
+            },
         )
 
 
+async def _delivered(connection: Connection, count: int) -> list[tuple[str, str | None, int]]:
+    """The scope, project and sequence number of the next changes the response carries."""
+    found = []
+    for _ in range(count):
+        event_line, _, data_line = (await connection.next())['body'].decode().split('\n')[:3]
+        assert event_line == 'event: change'
+        change = json.loads(data_line.removeprefix('data: '))
+        found.append((change['scope'], change.get('projectId'), change['seq']))
+    return found
+
+
 async def test_streams_hold_no_connection_and_share_their_reads(world: World, isolated_db: Factory) -> None:
-    """With the deployed pool of five, more streams than connections leave it free for requests."""
+    """With the deployed pool of five, open responses of several people and projects leave it free for requests.
+
+    One round of publishing costs the same statements for all of them as for one.
+    """
+    async with isolated_db.begin() as db:
+        outsider = await add_human(db, email='outsider@example.org', hashed_password='fixture', role='user')
+        db.add(AccountProject(account_id=outsider, project_id=world.other_project))
+    # Signed in before any stream opens, so that no new session makes the publisher check the open ones again.
+    member, other, admin = [await world.headers(user) for user in (world.member, outsider, world.admin)]
     engine = create_database_async_engine(isolated_db.kw['bind'].url, pool_size=5, max_overflow=0)
     statements: list[str] = []
     event.listen(engine.sync_engine, 'before_cursor_execute', lambda *args: statements.append(args[2]))
     previous = async_db_session.kw['bind']
     async_db_session.configure(bind=engine)
     try:
-        headers = await world.headers()
+        async with AsyncExitStack() as responses:
 
-        async def reads_of_one_round(seq: int) -> int:
-            await asyncio.sleep(0.3)
-            await _write_unnoticed(world, seq)
-            statements.clear()
-            await world.hub.publish()
-            return len(statements)
+            async def listen(headers: dict[str, str], project: UUID | None) -> Connection:
+                query = {} if project is None else {'projectId': str(project)}
+                connection = await responses.enter_async_context(connected(world, query, signed_in=headers))
+                assert (await connection.next())['status'] == 200
+                return connection
 
-        readers = [await world.open(headers)]
-        alone = await reads_of_one_round(1)
-        readers += [await world.open(headers) for _ in range(7)]
-        together = await reads_of_one_round(2)
-        assert together == alone
-        assert isinstance(engine.pool, QueuePool)
-        assert engine.pool.checkedout() == 0
-        async with asyncio.timeout(10):
-            assert (await world.cursor(headers))['projectSeq'] == 2
-        for reader in readers[1:]:
-            assert _summary(await reader.changes(1)) == [('project', 'round.changed', 2)]
+            async def statements_of_one_round() -> int:
+                statements.clear()
+                await world.hub.publish()
+                return len(statements)
+
+            first = await listen(member, world.project)
+            await world.clock.waiting(POLL_SECONDS)
+            await _write_unnoticed(world, 1)
+            alone = await statements_of_one_round()
+            mine, theirs = str(world.project), str(world.other_project)
+            assert await _delivered(first, 1) == [('project', mine, 1)]
+
+            expected = [(first, [('project', mine, 2), ('self', None, 1)])]
+            for headers, project, changes in [
+                (member, world.project, [('project', mine, 2), ('self', None, 1)]),
+                (member, None, [('self', None, 1)]),
+                (other, world.other_project, [('project', theirs, 1), ('self', None, 1)]),
+                (other, None, [('self', None, 1)]),
+                (admin, world.project, [('project', mine, 2), ('self', None, 1)]),
+                (admin, world.other_project, [('project', theirs, 1), ('self', None, 1)]),
+                (admin, None, [('self', None, 1)]),
+            ]:
+                expected.append((await listen(headers, project), changes))
+            await world.clock.waiting(POLL_SECONDS)
+            await _write_unnoticed(world, 2)
+            await _write_unnoticed(world, 1, key=world.other_project)
+            for user in (world.member, outsider, world.admin):
+                await _write_unnoticed(world, 1, scope='self', key=user)
+
+            assert alone > 0
+            assert await statements_of_one_round() == alone
+            assert isinstance(engine.pool, QueuePool)
+            assert engine.pool.checkedout() == 0
+            async with asyncio.timeout(10):
+                assert (await world.cursor(member))['projectSeq'] == 2
+            for connection, changes in expected:
+                assert await _delivered(connection, len(changes)) == changes
     finally:
         async_db_session.configure(bind=previous)
         await engine.dispose()
@@ -526,10 +578,14 @@ class Connection:
 
 @asynccontextmanager
 async def connected(
-    world: World, query: dict[str, str], headers: dict[str, str] | None = None
+    world: World,
+    query: dict[str, str],
+    headers: dict[str, str] | None = None,
+    *,
+    signed_in: dict[str, str] | None = None,
 ) -> AsyncGenerator[Connection]:
-    """A member's request held open until the test is done with it."""
-    connection = Connection(world.app, await world.headers() | (headers or {}), query)
+    """A request held open until the test is done with it, by a newly signed-in member unless ``signed_in``."""
+    connection = Connection(world.app, (signed_in or await world.headers()) | (headers or {}), query)
     try:
         yield connection
     finally:
