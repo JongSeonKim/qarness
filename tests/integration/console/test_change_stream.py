@@ -360,17 +360,28 @@ async def test_a_cursor_from_elsewhere_resets_without_changes(world: World, fore
     assert resets(await reader.rest()) == ['invalid_cursor']
 
 
-async def test_a_cursor_whose_changes_were_deleted_resets_as_expired(world: World) -> None:
+@pytest.mark.parametrize(('lost', 'reason'), [('deleted', 'expired'), ('too_many', 'gap'), ('ahead', 'gap')])
+async def test_a_cursor_that_cannot_be_replayed_resets(
+    world: World, monkeypatch: pytest.MonkeyPatch, lost: str, reason: str
+) -> None:
     """A position that would skip changes is never continued from."""
     headers = await world.headers()
     await world.record()
     after = (await world.cursor(headers))['cursor']
-    await world.record(rounds=2)
-    async with world.factory.begin() as db:
-        await db.execute(text('DELETE FROM change WHERE seq = 2'))
+    if lost == 'ahead':
+        async with world.factory.begin() as db:
+            await db.execute(text('DELETE FROM change'))
+            await db.execute(text('DELETE FROM stream_head'))
+    else:
+        await world.record(rounds=2)
+    if lost == 'deleted':
+        async with world.factory.begin() as db:
+            await db.execute(text('DELETE FROM change WHERE seq = 2'))
+    if lost == 'too_many':
+        monkeypatch.setattr(stream_rules, 'REPLAY_MAX', 1)
 
     reader = await world.open(headers, after=after)
-    assert resets(await reader.rest()) == ['expired']
+    assert resets(await reader.rest()) == [reason]
 
 
 async def test_a_full_replay_is_not_backlog(world: World) -> None:
