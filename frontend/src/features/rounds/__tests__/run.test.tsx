@@ -475,56 +475,29 @@ test('TC를 고른 채 회차가 확정되면 초점을 목록 제목에 둔다'
 })
 
 const busyRound: RoundView = { ...round, cases: [{ ...first, attempts: [attempt()] }, second] }
-const selectAll = () => screen.getByRole('checkbox', { name: '실행할 수 있는 TC 모두 선택' })
+const selectAll = () => screen.getByRole('checkbox', { name: 'TC 모두 선택' })
 
-test('전체 선택은 실행 중인 TC를 건너뛰고, 더 고를 것이 없으면 고른 것을 전부 푼다', async () => {
+test('전체 선택은 실행 중인 TC까지 고르고 풀며, 실행 요청에서는 그 TC를 뺀다', async () => {
   serve({ row: busyRound })
+  const sent = receive()
   const page = await openRound()
   const busy = screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' })
   const ready = screen.getByRole('checkbox', { name: 'QA-002 로그아웃' })
+  await page.input.click(ready)
+  expect(selectAll()).toBePartiallyChecked()
   await page.input.click(selectAll())
   expect(selectAll()).toBeChecked()
+  expect(busy).toBeChecked()
   expect(ready).toBeChecked()
-  expect(busy).not.toBeChecked()
-  await page.input.click(selectAll())
-  expect(ready).not.toBeChecked()
-  expect(screen.queryByText(/개 선택$/)).toBeNull()
-
-  await page.input.click(busy)
-  expect(selectAll()).toBePartiallyChecked()
-  await page.input.click(selectAll())
-  expect(screen.getByText('2개 선택')).toBeVisible()
-  expect(selectAll()).toBeChecked()
-  await page.input.click(selectAll())
-  expect(busy).not.toBeChecked()
-  expect(ready).not.toBeChecked()
-})
-
-test('실행할 수 있는 TC가 없으면 고른 것이 있을 때만 전체 선택을 눌러 푼다', async () => {
-  serve({ row: { ...round, cases: [{ ...first, attempts: [attempt()] }] } })
-  const page = await openRound()
-  expect(selectAll()).toBeDisabled()
-  await page.input.click(screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' }))
-  expect(selectAll()).toBeEnabled()
-  expect(selectAll()).toBePartiallyChecked()
   await page.input.click(selectAll())
   expect(screen.queryByText(/개 선택$/)).toBeNull()
-  expect(selectAll()).toBeDisabled()
-  expect(screen.getByRole('heading', { name: 'TC 목록' })).toHaveFocus()
-})
 
-test.each([
-  ['전체 선택에 둔 초점은 목록 제목으로 옮긴다', true],
-  ['다른 곳에 둔 초점은 그대로 둔다', false],
-])('실시간 갱신으로 실행할 수 있는 TC가 없어지면 %s', async (_, onSelectAll) => {
-  const state = serve({ row: { ...round, cases: [first] } })
-  await openRound()
-  const held = onSelectAll ? selectAll() : screen.getByRole('button', { name: '표 보기' })
-  act(() => held.focus())
-  state.row = { ...round, cases: [{ ...first, attempts: [attempt()] }] }
-  roundChanged(project.id, round.roundId)
-  await waitFor(() => expect(selectAll()).toBeDisabled())
-  expect(onSelectAll ? screen.getByRole('heading', { name: 'TC 목록' }) : held).toHaveFocus()
+  await page.input.click(selectAll())
+  const dialog = await openRunDialog(page)
+  expect(within(dialog).getByText('제외 · 대기 또는 실행 중')).toBeVisible()
+  await page.input.click(within(dialog).getByRole('button', { name: '1개 실행' }))
+  await waitFor(() => expect(sent).toHaveLength(1))
+  expect(sent[0]!.body.items.map((item) => item.tcId)).toEqual([second.tcId])
 })
 
 test.each([
