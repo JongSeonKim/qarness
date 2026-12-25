@@ -149,7 +149,9 @@ def configure_app_state(
     """Bind application services and state to the current configuration."""
     from backend.database.db import async_db_session
 
-    check_storage = partial(storage.check_evidence_storage, evidence_client, settings.S3_BUCKET, settings.INSTANCE_ID)
+    check_storage = storage.EvidenceStorageCheck(evidence_client, settings.S3_BUCKET, settings.INSTANCE_ID)
+    # Readiness and system checks read the bucket every time. The entry gate reuses a recent success.
+    check_storage_now = partial(check_storage, fresh=True)
     app.state.resolve_sut_secret = partial(
         sut_secrets.resolve, settings.SUT_SECRET_DIRECTORY, settings.SUT_SECRET_VERSIONS, settings.INSTANCE_ID
     )
@@ -166,6 +168,7 @@ def configure_app_state(
     store.reset()
     app.state.evidence_uploads = store
     app.state.read_entry_state = partial(entry_gate.read_entry_state, check_storage=check_storage)
+    app.state.read_readiness = partial(entry_gate.read_entry_state, check_storage=check_storage_now)
     checks = system_checks.SystemChecks()
     signing_key = settings.JWT_SIGNING_KEY
     app.state.audit_cursor_settings = AuditCursorSettings(
@@ -180,7 +183,7 @@ def configure_app_state(
     app.state.run_system_checks = partial(
         system_checks.run_checks,
         checks,
-        check_storage=check_storage,
+        check_storage=check_storage_now,
         check_database=partial(system_checks.check_database, async_db_session),
         now=partial(datetime.now, UTC),
     )
