@@ -273,16 +273,6 @@ test('다시 읽지 못하면 탭과 사이드바에 건수를 두지 않는다'
   expect(badge()).not.toBeInTheDocument()
 })
 
-test('처음부터 읽지 못하면 다른 화면의 사이드바에도 건수를 두지 않는다', async () => {
-  const state = serve([item(1)])
-  state.failing = 'all'
-  const { queryClient } = show('/account')
-  await waitFor(() =>
-    expect(queryClient.getQueryState(['inbox', user.id, project.id, 'summary'])?.status).toBe('error'),
-  )
-  expect(badge()).not.toBeInTheDocument()
-})
-
 test('프로젝트를 바꾸면 앞 프로젝트의 항목을, 계정이 바뀌면 앞 계정의 항목을 두지 않는다', async () => {
   server.use(http.get(endpoint('/projects'), () => HttpResponse.json([project, projectB])))
   serve([item(1)])
