@@ -52,15 +52,7 @@ _WRITE_DEPENDENCIES = {
     'backend.app.console.api.authorized_writes.StopRunWrite',
     'backend.app.console.api.authorized_writes.CleanUpRunWrite',
     'backend.app.console.api.authorized_writes.RoundWrite',
-    'backend.app.console.api.authorized_writes.PairingApproveWrite',
-    'backend.app.console.api.authorized_writes.PairingCancelWrite',
-    'backend.app.console.api.authorized_writes.DeviceCodeWrite',
-    'backend.app.console.api.authorized_writes.CreateProfileWrite',
-    'backend.app.console.api.authorized_writes.UpdateProfileWrite',
-    'backend.app.console.api.authorized_writes.ArchiveProfileWrite',
-    'backend.app.console.api.authorized_writes.ProviderChangeWrite',
     'backend.app.console.api.authorized_writes.ChooseProfileWrite',
-    'backend.app.console.api.authorized_writes.RevokeDeviceWrite',
 }
 _CONSOLE_IMPORTS = (
     'backend.app.console.service.',
