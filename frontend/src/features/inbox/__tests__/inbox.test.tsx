@@ -2,7 +2,8 @@ import '@testing-library/jest-dom/vitest'
 
 import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { expect, test } from 'vitest'
+import { toast } from 'sonner'
+import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 
 import type { ExecutionView, InboxChange, InboxItem, InboxView } from '@/api/schema.gen'
 import { endpoint, project, projectB, setupCatalogServer, show, user } from '@/test/catalog-page'
@@ -11,6 +12,9 @@ import { emptyInbox } from '@/test/inbox'
 import { runAttempt, runDetail, runRound } from '@/test/runs'
 
 const server = setupCatalogServer()
+
+// 닫히지 않은 안내는 다음 시험의 화면에 다시 그려진다.
+afterEach(() => void toast.dismiss())
 
 const roundId = 'eeeeeeee-0000-4000-8000-000000000012'
 
@@ -321,4 +325,134 @@ test('받은 일에서 연 실행 상세는 닫으면 원래 탭과 항목으로
     await waitFor(async () => expect(await detailTitle('실행이 중단됐습니다')).toHaveFocus())
     expect(router.state.location.search).toEqual(address)
   }
+})
+
+/** 연 항목을 미루고, 목록에서 빠질 때까지 기다린다. */
+async function snooze(input: ReturnType<typeof show>['input'], name: string) {
+  await input.click(await row(name))
+  await input.click(await screen.findByRole('button', { name: '미루기' }))
+  await waitFor(() => expect(screen.queryByRole('link', { name: new RegExp(name) })).not.toBeInTheDocument())
+}
+const undoButtons = () => screen.queryAllByRole('button', { name: '되돌리기' })
+
+test.each(['resolved', 404] as const)(
+  '되돌리기 안내는 마지막 것 하나이고, 실패하면 남으며 답이 %s면 닫는다',
+  async (answer) => {
+    const state = serve([item(1), item(2), item(3)])
+    const { input } = show('/inbox')
+    await snooze(input, '검사 1')
+    await snooze(input, '검사 2')
+    await waitFor(() => expect(undoButtons()).toHaveLength(1))
+
+    state.answer = 500
+    await input.click(undoButtons()[0]!)
+    expect(await screen.findByText('요청하지 못했습니다. 다시 시도하세요.')).toBeVisible()
+    await waitFor(() => expect(undoButtons()).toHaveLength(1))
+
+    state.answer = answer
+    await input.click(undoButtons()[0]!)
+    await waitFor(() => expect(undoButtons()).toHaveLength(0))
+    expect(state.changes.at(-1)).toEqual([item(2).itemId, { snoozed: false }])
+  },
+)
+
+test('프로젝트를 바꾸면 앞 프로젝트의 되돌리기를 남기지 않는다', async () => {
+  server.use(http.get(endpoint('/projects'), () => HttpResponse.json([project, projectB])))
+  serve([item(1), item(2)])
+  serve([item(3)], projectB)
+  const { input } = show('/inbox')
+  await snooze(input, '검사 1')
+  await snooze(input, '검사 2')
+  await input.click(screen.getByRole('button', { name: `${project.name} · 프로젝트 선택` }))
+  await input.click(within(await screen.findByRole('menu')).getByRole('menuitemradio', { name: projectB.name }))
+  await row('검사 3')
+  await waitFor(() => expect(undoButtons()).toHaveLength(0))
+})
+
+test.each([
+  ['SCOPE_DENIED', 403, '접근 권한이 없습니다.'],
+  ['NOT_FOUND', 404, '프로젝트 또는 회차를 찾을 수 없습니다.'],
+] as const)('변경과 다시 읽기가 %s면 접근 차단만 보이고 항목과 건수를 지운다', async (code, status, title) => {
+  serve([item(1)])
+  const { input } = show('/inbox')
+  await input.click(await row('검사 1'))
+  const refuse = () => HttpResponse.json({ code }, { status })
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/inbox`), refuse),
+    http.patch(endpoint(`/projects/${project.id}/inbox/:itemId`), refuse),
+  )
+  await input.click(await screen.findByRole('button', { name: '미루기' }))
+  expect(await screen.findByText(title)).toBeVisible()
+  // 토스트는 조금 뒤에 그려진다.
+  await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
+  expect(screen.queryByText(/검사 1/)).not.toBeInTheDocument()
+  expect(badge()).not.toBeInTheDocument()
+  expect(screen.queryByText('요청하지 못했습니다. 다시 시도하세요.')).not.toBeInTheDocument()
+  expect(screen.queryByText('더 이상 볼 수 없는 항목입니다.')).not.toBeInTheDocument()
+})
+
+/** `/me`를 다시 읽은 횟수를 센다. */
+function countSessionReads(expired = false) {
+  const reads = { count: 0 }
+  server.use(
+    http.get(endpoint('/me'), () => {
+      reads.count += 1
+      return expired ? HttpResponse.json({ code: 'SESSION_EXPIRED' }, { status: 401 }) : HttpResponse.json(user)
+    }),
+  )
+  return reads
+}
+const loginLost = '이 계정으로 다시 로그인한 뒤 시도하세요.'
+
+test.each([
+  ['SESSION_EXPIRED', 401],
+  ['WRONG_OWNER', 403],
+  ['FORBIDDEN', 403],
+] as const)('변경이 %s로 거절되면 세션을 다시 읽는다', async (code, status) => {
+  serve([item(1)])
+  const { input } = show('/inbox')
+  await input.click(await row('검사 1'))
+  const reads = countSessionReads(code === 'SESSION_EXPIRED')
+  server.use(
+    http.patch(endpoint(`/projects/${project.id}/inbox/:itemId`), () => HttpResponse.json({ code }, { status })),
+  )
+  await input.click(await screen.findByRole('button', { name: '미루기' }))
+  // 세션이 끝났으면 안내를 둔 화면 대신 로그인 화면이 보인다.
+  if (code === 'SESSION_EXPIRED') expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  else expect(await screen.findByText(loginLost)).toBeVisible()
+  await waitFor(() => expect(reads.count).toBeGreaterThan(0))
+})
+
+test('탭의 계정이 바뀌었으면 변경을 보내지 않고 세션을 다시 읽는다', async () => {
+  const state = serve([item(1)])
+  const { input } = show('/inbox')
+  await input.click(await row('검사 1'))
+  const button = await screen.findByRole('button', { name: '미루기' })
+  const reads = countSessionReads()
+  sessionStorage.setItem('qarness-web:tab-user', projectB.id)
+  await input.click(button)
+  expect(await screen.findByText(loginLost)).toBeVisible()
+  await waitFor(() => expect(reads.count).toBe(1))
+  expect(state.changes).toEqual([])
+})
+
+test('탭의 계정이 바뀌었으면 읽음 표시를 보내지 않는다', async () => {
+  const state = serve([item(1, { unread: true })])
+  const { input } = show('/inbox')
+  const first = await row('검사 1')
+  const reads = countSessionReads()
+  sessionStorage.setItem('qarness-web:tab-user', projectB.id)
+  await input.click(first)
+  await waitFor(() => expect(reads.count).toBe(1))
+  expect(state.items[0]!.unread).toBe(true)
+})
+
+test('덮인 목록의 행이 초점을 받지 못하면 「더 보기」 뒤의 초점은 상세 제목이다', async () => {
+  serve(Array.from({ length: 51 }, (_, n) => item(n + 1)))
+  // jsdom은 배치를 하지 않아, 상세에 덮인 행이 초점을 받지 않는 것을 흉내 낸다.
+  const covered = vi.spyOn(HTMLAnchorElement.prototype, 'focus').mockReturnValue()
+  onTestFinished(() => covered.mockRestore())
+  const { input } = show(`/inbox?item=${item(51).itemId}`)
+  await input.click(await screen.findByRole('button', { name: '더 보기' }))
+  await waitFor(async () => expect(await detailTitle('실행이 중단됐습니다')).toHaveFocus())
 })

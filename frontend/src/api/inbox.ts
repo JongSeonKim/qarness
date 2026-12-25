@@ -103,7 +103,9 @@ export async function showMoreInbox(client: QueryClient, user: string, project: 
   const known = new Set(before.items.map((item) => item.itemId))
   const last = before.items.at(-1)
   // 그사이 앞에 온 새 항목은 「더 보기」로 나온 것이 아니다.
-  return list.items.find((item) => !known.has(item.itemId) && (!last || item.updatedAt <= last.updatedAt))?.itemId
+  // 소수초가 없는 시각도 있어 문자열이 아니라 시각으로 비교한다.
+  const bound = last ? Date.parse(last.updatedAt) : Infinity
+  return list.items.find((item) => !known.has(item.itemId) && Date.parse(item.updatedAt) <= bound)?.itemId
 }
 
 /** 본인 상태 하나를 바꾼다. 그사이 해결된 항목이면 바꾸지 않고 `resolved`를 담아 답한다. */
