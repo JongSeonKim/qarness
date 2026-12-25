@@ -477,6 +477,52 @@ test.each([
   expect(screen.queryByText(message)).not.toBeInTheDocument()
 })
 
+test.each([
+  ['권한이 회수되면', 403, 'SCOPE_DENIED', '접근 권한이 없습니다.'],
+  ['할당이 빠지면', 404, 'NOT_FOUND', '프로젝트 또는 회차를 찾을 수 없습니다.'],
+] as const)('연결이 끊긴 사이 %s 읽어 둔 회차 목록을 다시 보이지 않는다', async (_, status, code, message) => {
+  let denied = false
+  let held: ReturnType<typeof holdRequest> | null = null
+  server.use(
+    http.get(path + '/execution-view', async ({ request }): Promise<Response> => {
+      const screen = new URL(request.url).searchParams.get('screen') === 'S6' ? 'S6' : 'S4'
+      await held?.waitForRelease()
+      if (denied) return refusal(code, status)
+      return HttpResponse.json<ExecutionView>({
+        cursor: 'cursor',
+        projectSeq: 0,
+        selfSeq: 0,
+        canWriteRounds: true,
+        screen,
+        rounds: [{ ...row, cases: [detailCase] }],
+      })
+    }),
+  )
+  const { input, router } = show('/rounds')
+  await input.click(await screen.findByRole('link', { name: '12회차 · 배포' }))
+  expect(await screen.findByText(tc.name)).toBeVisible()
+  denied = true
+  returnToTab()
+  expect(await screen.findByText(message)).toBeVisible()
+
+  // 목록의 답이 오기 전에도 읽어 둔 행을 보이지 않는다.
+  held = holdRequest()
+  act(() => router.history.back())
+  await held.started
+  expect(screen.queryByRole('link', { name: '12회차 · 배포' })).not.toBeInTheDocument()
+  held.release()
+  expect(await screen.findByText(message)).toBeVisible()
+})
+
+test('없는 회차 번호를 열어도 읽어 둔 회차 목록은 남는다', async () => {
+  server.use(views())
+  const { queryClient, router } = show('/rounds')
+  await screen.findByRole('link', { name: '12회차 · 배포' })
+  act(() => router.history.push('/rounds/99?project=QA'))
+  expect(await screen.findByText('프로젝트 또는 회차를 찾을 수 없습니다.')).toBeVisible()
+  expect(queryClient.getQueryData(['rounds', user.id, project.id, 'list', ''])).toBeDefined()
+})
+
 const colleague = { userId: projectB.id, email: 'other@example.org' }
 const changedDefaults = { ...data, defaultsRevision: 2, sutUrls: { web: 'https://changed.example.org' } }
 const retryButton = () => screen.findByRole('button', { name: '다시 시도' })

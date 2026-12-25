@@ -3,6 +3,7 @@
 import { onlineManager, type Query, type QueryClient } from '@tanstack/react-query'
 
 import { isUnreachable } from '@/api/accounts'
+import { discardRounds } from '@/api/rounds'
 import { openStream, type ResetReason, type StreamChange } from '@/api/stream'
 
 const silenceLimit = 10_000
@@ -41,13 +42,15 @@ export interface Followed {
 interface Received {
   change: StreamChange
   cursor: string
+  /** 받을 때 읽는 중이던 조회다. */
+  reading: Set<string>
 }
 
 type Phase = 'connecting' | 'live' | 'lost' | 'resyncing'
 type Need = Partial<Record<StreamChange['scope'], number>>
 
-/** 이 신호로 다시 읽어야 하는 조회인지다. */
-function matches(query: Query, user: string, change: StreamChange) {
+/** 이 신호로 다시 읽어야 하는 조회인지다. `batch`는 함께 적용하는 신호다. */
+function matches(query: Query, user: string, { change, reading }: Received, batch: Received[]) {
   const [kind, owner, third, part, round, run] = query.queryKey as (string | undefined)[]
   if (owner !== user) return false
   if (change.scope === 'self') {
@@ -64,8 +67,14 @@ function matches(query: Query, user: string, change: StreamChange) {
   // 아직 읽는 중이면 어느 회차인지 모른다. 읽은 순번으로 다시 가린다.
   if (!data) return true
   if (ofRound) return data.roundId === entityId
+  if (data.cases?.some((item) => item.attempts.some((attempt) => attempt.runId === entityId))) return true
   // 목록에 없는 Run은 건너뛴다. 새 Run을 만들면 그 회차의 신호가 함께 온다.
-  return !!data.cases?.some((item) => item.attempts.some((attempt) => attempt.runId === entityId))
+  // 다만 읽던 답이나 함께 온 회차 신호로 읽는 값은 이 Run을 담고도 이 순번보다 앞설 수 있다.
+  return (
+    reading.has(query.queryHash) ||
+    query.state.fetchStatus !== 'idle' ||
+    batch.some((other) => other.change.type === 'round.changed' && other.change.entityId === data.roundId)
+  )
 }
 
 /** 읽어 둔 값이 이 순번까지 반영했는지다. 순번이 없는 조회는 알 수 없어 다시 읽는다. */
@@ -138,6 +147,10 @@ export function createLiveConnection(client: QueryClient, user: string) {
     close?.()
     close = null
     pending = []
+    // 앞 연결의 읽기는 새 연결의 적용을 막지 않고, 그 값은 강조하지 않는다.
+    pumping = false
+    applying = false
+    paintingUntil = 0
     clearTimeout(silence)
     clearTimeout(reopening)
     clearTimeout(gathering)
@@ -173,7 +186,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
           phase = 'live'
           publish({ ready: true, reconnecting: false })
           // 지금부터 받으면 먼저 읽은 값 뒤의 변경을 모른다. 이어받아도 개인 신호는 다른 조회의 위치에서 시작한다.
-          if (after && follow?.seq !== undefined) void catchUp(follow.project, follow.seq)
+          if (after && follow?.seq !== undefined) catchUp(follow.project, follow.seq)
           void client.invalidateQueries({
             predicate: (query) =>
               (query.state.data !== undefined || query.state.fetchStatus !== 'idle') &&
@@ -184,7 +197,8 @@ export function createLiveConnection(client: QueryClient, user: string) {
         }),
         change: mine((change: StreamChange, cursor: string) => {
           heard()
-          pending.push({ change, cursor })
+          const fetching = client.getQueryCache().findAll({ predicate: isLive, fetchStatus: 'fetching' })
+          pending.push({ change, cursor, reading: new Set(fetching.map((query) => query.queryHash)) })
           clearTimeout(gathering)
           gathering = setTimeout(pump, gatherTime)
         }),
@@ -195,9 +209,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
           applied = null
           fromHead = true
           drop({ now: !again })
-          if (reason === 'scope_changed' && project) {
-            client.removeQueries({ queryKey: ['rounds', user, project], type: 'inactive' })
-          }
+          if (reason === 'scope_changed' && project) discardRounds(client, user, project)
           probe()
         }),
         error: mine(() => {
@@ -229,11 +241,21 @@ export function createLiveConnection(client: QueryClient, user: string) {
     return !failedToReach(query)
   }
 
+  /** 다시 읽기를 모두 마쳤는지다. 서버에 닿지 않았거나 너무 늦으면 false다. */
+  async function reachedAll(work: Promise<boolean>[]) {
+    const results = await within(readLimit, Promise.all(work)).catch(() => [false])
+    return results.every(Boolean)
+  }
+
   /** 함께 연 다른 조회가 이어받는 위치보다 앞서 읽었으면 그 사이의 신호는 오지 않는다. */
   function catchUp(followed: string, seq: number) {
+    const current = generation
+    const need = { project: seq }
     const behind = client.getQueryCache().findAll({ type: 'active', queryKey: ['rounds', user, followed] })
-    return Promise.all(
-      behind.filter((query) => !covers(query, { project: seq })).map((q) => reread(q, { project: seq })),
+    void reachedAll(behind.filter((query) => !covers(query, need)).map((query) => reread(query, need))).then(
+      (reached) => {
+        if (!reached && current === generation) drop()
+      },
     )
   }
 
@@ -260,9 +282,6 @@ export function createLiveConnection(client: QueryClient, user: string) {
     const lostAsOf = already ? state.lostAsOf : lastApplied()
     if (!already) lostAt = Date.now()
     phase = 'lost'
-    // 다시 열어 읽은 값은 강조하지 않는다.
-    applying = false
-    paintingUntil = 0
     publish({ lostAsOf, ready: true, reconnecting: false })
     schedule(now)
   }
@@ -311,8 +330,9 @@ export function createLiveConnection(client: QueryClient, user: string) {
       .findAll({ predicate: isLive })
       .map(async (query) => {
         const need: Need = {}
-        for (const { change } of batch) {
-          if (matches(query, user, change)) need[change.scope] = Math.max(need[change.scope] ?? 0, change.seq)
+        for (const received of batch) {
+          const { scope, seq } = received.change
+          if (matches(query, user, received, batch)) need[scope] = Math.max(need[scope] ?? 0, seq)
         }
         if (need.project === undefined && need.self === undefined) return true
         if (!query.isActive()) {
@@ -323,8 +343,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
         applying = true
         return reread(query, need)
       })
-    const results = await within(readLimit, Promise.all(work)).catch(() => [false])
-    return results.every(Boolean)
+    return reachedAll(work)
   }
 
   function pump() {
@@ -333,14 +352,13 @@ export function createLiveConnection(client: QueryClient, user: string) {
     const current = generation
     const batch = pending.splice(0)
     void apply(batch).then((reached) => {
+      if (current !== generation) return
       pumping = false
-      if (current === generation) {
-        if (applying) paintingUntil = Date.now() + paintTime
-        applying = false
-        if (!reached) return drop()
-        applied = batch.at(-1)!.cursor
-        failures = 0
-      }
+      if (applying) paintingUntil = Date.now() + paintTime
+      applying = false
+      if (!reached) return drop()
+      applied = batch.at(-1)!.cursor
+      failures = 0
       pump()
     })
   }

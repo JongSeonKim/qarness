@@ -190,23 +190,23 @@ export function RoundRuns({
     return () => document.removeEventListener('keydown', escape)
   }, [panelOpen])
 
-  /** 선택과 상관없이 실행 버튼이 막힌 사유다. `held`는 사유 없이 잠시 막는다. */
+  /** 선택과 상관없이 실행 버튼이 막힌 사유다. `held`는 사유 없이 막는다. 서버 연결이 끊긴 것은 사유로 두지 않는다. */
   type Gate = RunBlock | { text: string; link: null; code?: string; profile: false }
   const note = (text: string): Gate => ({ text, link: null, profile: false })
   let gate: Gate | null = null
   let held = false
   if (!row.canWriteRounds) gate = note(noChange)
-  else if (disconnected || run.pending) held = true
+  else if (run.pending) held = true
   else if (saving) gate = note('프로필을 저장하는 중입니다.')
   else if (!view) {
-    if (loading) held = true
+    // 끊긴 동안 읽지 못한 값은 알 수 없는 것이지 사유가 아니다.
+    if (loading || disconnected) held = true
     else gate = note(unknownValue)
   } else gate = runBlock(view, choice, row.accountTargets ?? [])
+  if (disconnected) held = true
   const noneReady = !cases.some((tc) => selected.includes(tc.tcId) && !inFlight(tc))
   const reason =
-    row.canWriteRounds && !disconnected && !run.pending && noneReady
-      ? note('선택한 TC가 모두 대기 중이거나 실행 중입니다.')
-      : gate
+    row.canWriteRounds && !run.pending && noneReady ? note('선택한 TC가 모두 대기 중이거나 실행 중입니다.') : gate
   const others = !!view && hasOtherProfile(view, choice)
   // 다른 사유 없이 서버 연결이 끊겨 막힌 실행 버튼이다.
   const offlineOnly = disconnected && !run.pending
@@ -487,10 +487,13 @@ function Toolbar({
   clear: () => void
 }) {
   const id = useId()
+  // 연결만 끊긴 버튼은 누를 수 없어도 초점은 받는다.
+  const offlineBlocked = offlineOnly && !reason
+  const off = disabled && !offlineBlocked
   // 확인 창은 닫히며 「실행」에 초점을 돌려주는데, 접수 결과는 그 뒤에 도착할 수 있다.
   useLayoutEffect(() => {
-    if (disabled && document.activeElement === trigger.current) fallback.current?.focus()
-  }, [disabled, trigger, fallback])
+    if (off && document.activeElement === trigger.current) fallback.current?.focus()
+  }, [off, trigger, fallback])
   useLayoutEffect(() => {
     const button = trigger.current
     const target = fallback.current
@@ -506,10 +509,10 @@ function Toolbar({
           type="button"
           variant="outline"
           ref={trigger}
-          disabled={disabled && !(offlineOnly && !reason)}
+          disabled={off}
           aria-describedby={reason ? id : describedBy}
           onClick={execute}
-          {...(offlineOnly && !reason ? offlineButton('outline') : undefined)}
+          {...(offlineBlocked ? offlineButton('outline') : undefined)}
         >
           실행
         </Button>

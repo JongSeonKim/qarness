@@ -270,3 +270,102 @@ test('강조는 신호로 읽은 값에만 하고, 본인이 바꾼 대상과 5�
   await pass(1_100)
   expect(live.takeFlash('status', ['run-1'])).toBe(false)
 })
+
+/** 읽기의 답을 붙들어 둔다. */
+function holdReads(query: { hold: Promise<void> | null }) {
+  let release = () => undefined as void
+  query.hold = new Promise<void>((resolve) => (release = resolve))
+  return () => {
+    query.hold = null
+    release()
+  }
+}
+
+test('회차를 다시 읽는 사이에 온 새 Run의 신호는 그 답 뒤에 다시 읽는다', async () => {
+  const { detail } = await connect()
+  const release = holdReads(detail)
+  detail.value = { ...detail.value, projectSeq: 11 }
+  send('round.changed', round, 11)
+  await pass(100)
+
+  detail.value = { ...detail.value, projectSeq: 12 }
+  send('run.changed', 'run-new', 12)
+  await pass(100)
+  release()
+  await pass(100)
+  expect(detail.data()?.projectSeq).toBe(12)
+})
+
+test('회차 신호와 함께 온 새 Run의 신호는 먼저 보낸 읽기가 앞선 값이면 다시 읽는다', async () => {
+  const { client, detail } = await connect()
+  const release = holdReads(detail)
+  detail.value = { ...detail.value, projectSeq: 11 }
+  void client.refetchQueries({ queryKey: ['rounds', user, 'qa', 'detail'] })
+  await pass()
+
+  detail.value = { ...detail.value, projectSeq: 12 }
+  send('round.changed', round, 11)
+  send('run.changed', 'run-new', 12)
+  await pass(100)
+  release()
+  await pass(100)
+  expect(detail.data()?.projectSeq).toBe(12)
+})
+
+test('열면서 다시 읽은 조회가 서버에 닿지 않으면 끊긴 것으로 본다', async () => {
+  const { client, live, leave } = await connect(null)
+  leave()
+  const run = screenQuery(client, ['rounds', user, 'qa', 'run', round, 'run-1'], { projectSeq: 2 })
+  await pass()
+  run.failing = true
+
+  live.follow({ project: 'qa', cursor: 'from-3', seq: 3, settled: true })
+  await pass(10)
+  expect(live.state().lost).toBe(true)
+})
+
+test('앞 연결의 느린 읽기는 새 연결의 신호를 막지 않는다', async () => {
+  const { client, live, detail, leave } = await connect()
+  holdReads(detail)
+  send('run.changed', 'run-1', 1)
+  await pass(100)
+
+  leave()
+  const next = screenQuery(client, ['rounds', user, 'qb', 'list', ''], { projectSeq: 0 })
+  await pass()
+  live.follow({ project: 'qb', cursor: 'next', seq: 0, settled: true })
+  await pass(10)
+  next.reads = 0
+
+  send('run.changed', 'run-2', 1, 'qb')
+  await pass(100)
+  expect(next.reads).toBe(1)
+})
+
+test('멈췄다 다시 시작해도 연결은 하나다', async () => {
+  const { live, detail } = await connect()
+  live.stop()
+  live.start()
+  await pass(10)
+  expect(streams.all.filter((source) => !source.closed)).toHaveLength(1)
+  detail.reads = 0
+
+  send('run.changed', 'run-1', 1)
+  await pass(100)
+  expect(detail.reads).toBe(1)
+})
+
+test('새로 연 연결도 위치를 거절하면 간격을 두고 다시 연다', async () => {
+  await connect()
+  streams.autoOpen = false
+  streams.current()!.reset('invalid_cursor')
+  await pass(10)
+
+  for (const seconds of [1, 2, 4]) {
+    streams.current()!.reset('invalid_cursor')
+    await pass(seconds * 1_000 - 100)
+    expect(streams.current()).toBeUndefined()
+    await pass(200)
+    expect(streams.current()).toBeDefined()
+  }
+})

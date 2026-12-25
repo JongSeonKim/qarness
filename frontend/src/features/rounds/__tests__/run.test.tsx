@@ -1,6 +1,7 @@
 import '@testing-library/jest-dom/vitest'
 
-import { screen, waitFor, within } from '@testing-library/react'
+import { onlineManager } from '@tanstack/react-query'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { toast } from 'sonner'
 import { afterEach, expect, test } from 'vitest'
@@ -31,6 +32,7 @@ const myProfile = endpoint(`/rounds/${project.id}/my-profiles/tc`)
 
 afterEach(() => {
   toast.dismiss()
+  act(() => onlineManager.setOnline(true))
 })
 
 const custom: SavedProfile = {
@@ -420,4 +422,45 @@ test('TC를 고른 채 회차가 확정되면 초점을 목록 제목에 둔다'
   state.row = { ...round, phase: 'finalized' }
   roundChanged(project.id, round.roundId)
   await waitFor(() => expect(screen.getByRole('heading', { name: 'TC 목록' })).toHaveFocus())
+})
+
+const busyRound: RoundView = { ...round, cases: [{ ...first, attempts: [attempt()] }, second] }
+
+test.each([
+  ['고른 TC가 모두 대기 중', { row: busyRound }],
+  [
+    '프로필을 쓸 수 없음',
+    {
+      view: {
+        ...environment([{ ...builtin, tcExecution: { state: 'blocked' as const, reason: 'login_required' as const } }]),
+        tcExecution: { state: 'blocked' as const, reason: 'login_required' as const },
+      },
+    },
+  ],
+])('%s이면 서버 연결이 끊겨도 「실행」은 그 사유로 막혀 있다', async (_, state) => {
+  serve(state)
+  const page = await openRound()
+  await page.input.click(screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' }))
+  const button = screen.getByRole('button', { name: '실행' })
+  await waitFor(() => expect(button).toHaveAccessibleDescription(/.+/))
+  const reason = document.getElementById(button.getAttribute('aria-describedby')!)!.textContent
+
+  act(() => onlineManager.setOnline(false))
+  expect(await screen.findByText(/^서버 연결 끊김/)).toBeVisible()
+  expect(button).toBeDisabled()
+  expect(button).not.toHaveAttribute('aria-disabled')
+  expect(button).toHaveAccessibleDescription(reason)
+})
+
+test('「실행」에 초점을 둔 채 서버 연결이 끊기면 초점은 그 버튼에 남는다', async () => {
+  serve()
+  const page = await openRound()
+  await page.input.click(screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' }))
+  const button = screen.getByRole('button', { name: '실행' })
+  await waitFor(() => expect(button).toBeEnabled())
+  act(() => button.focus())
+
+  act(() => onlineManager.setOnline(false))
+  await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+  expect(button).toHaveFocus()
 })

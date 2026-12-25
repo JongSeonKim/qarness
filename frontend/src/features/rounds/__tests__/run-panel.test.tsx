@@ -1755,3 +1755,27 @@ test('접근을 잃었다는 신호를 받으면 그 프로젝트의 구독을 �
   expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
   await waitFor(() => expect(streams.current()?.url.searchParams.get('projectId')).toBeNull())
 })
+
+test('다른 사유로 막힌 「이 TC 실행」은 서버 연결이 끊겨도 그 사유로 막혀 있다', async () => {
+  serve([aborted('timeout')])
+  const blocked = { state: 'blocked', reason: 'login_required' } as const
+  server.use(
+    http.get('*/api/v1/console/me/daemon', () =>
+      HttpResponse.json({
+        ...connectedEnvironment,
+        tcExecution: blocked,
+        profiles: [{ ...builtin, tcExecution: blocked }],
+      }),
+    ),
+  )
+  show(address)
+  const button = await screen.findByRole('button', { name: '이 TC 실행' })
+  await waitFor(() => expect(button).toHaveAccessibleDescription(/.+/))
+  const reason = document.getElementById(button.getAttribute('aria-describedby')!)!.textContent
+
+  act(() => onlineManager.setOnline(false))
+  expect(await screen.findByText(/^서버 연결 끊김/)).toBeVisible()
+  expect(button).toBeDisabled()
+  expect(button).not.toHaveAttribute('aria-disabled')
+  expect(button).toHaveAccessibleDescription(reason)
+})
