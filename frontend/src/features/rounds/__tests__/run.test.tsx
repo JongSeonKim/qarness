@@ -452,6 +452,27 @@ test.each([
   expect(button).toHaveAccessibleDescription(reason)
 })
 
+test('접수 안내가 막힘 사유를 말하는 동안 서버 연결이 끊겨도 「실행」은 그 안내를 가리킨 채 막혀 있다', async () => {
+  const state = serve()
+  receive((body) => {
+    const [taken, left] = accept(body).items
+    state.view = { ...environment(), connection: 'offline', slots: null }
+    const error = { code: 'NOT_CONNECTED', reason: 'NOT_CONNECTED', retryable: false } as const
+    return json({ items: [taken!, { tcId: left!.tcId, itemKey: left!.itemKey, state: 'rejected', error }] })
+  })
+  const page = await openRound()
+  const dialog = await openRunDialog(page, 'QA-001 로그인 검사', 'QA-002 로그아웃')
+  await page.input.click(within(dialog).getByRole('button', { name: '2개 실행' }))
+  const button = screen.getByRole('button', { name: '실행' })
+  await waitFor(() => expect(button).toHaveAttribute('aria-describedby', 'run-notice'))
+
+  act(() => onlineManager.setOnline(false))
+  expect(await screen.findByText(/^서버 연결 끊김/)).toBeVisible()
+  expect(button).toBeDisabled()
+  expect(button).not.toHaveAttribute('aria-disabled')
+  expect(button).toHaveAttribute('aria-describedby', 'run-notice')
+})
+
 test('「실행」에 초점을 둔 채 서버 연결이 끊기면 초점은 그 버튼에 남는다', async () => {
   serve()
   const page = await openRound()

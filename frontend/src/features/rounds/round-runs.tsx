@@ -285,13 +285,13 @@ export function RoundRuns({
             reason={inNotice ? null : reason}
             suffix={reason?.profile && others ? otherProfileHint : ''}
             disabled={!!reason || held}
-            describedBy={disconnected ? connectionNoticeId : inNotice ? 'run-notice' : undefined}
+            describedBy={inNotice ? 'run-notice' : disconnected ? connectionNoticeId : undefined}
             trigger={trigger}
             fallback={heading}
             status={covering ? '' : status}
             recheck={covering ? undefined : recheck}
             offline={disconnected}
-            offlineOnly={offlineOnly}
+            offlineBlocked={offlineOnly && !reason}
             execute={() => setTargets({ ids: selected, invoker: 'toolbar' })}
             clear={() => {
               heading.current?.focus()
@@ -467,7 +467,7 @@ function Toolbar({
   status,
   recheck,
   offline,
-  offlineOnly,
+  offlineBlocked,
   execute,
   clear,
 }: {
@@ -482,13 +482,13 @@ function Toolbar({
   status: string
   recheck?: () => void
   offline: boolean
-  offlineOnly: boolean
+  /** 서버 연결이 끊긴 것만으로 막혔다. `reason`이 비어도 다른 곳에서 말하는 사유가 있으면 아니다. */
+  offlineBlocked: boolean
   execute: () => void
   clear: () => void
 }) {
   const id = useId()
   // 연결만 끊긴 버튼은 누를 수 없어도 초점은 받는다.
-  const offlineBlocked = offlineOnly && !reason
   const off = disabled && !offlineBlocked
   // 확인 창은 닫히며 「실행」에 초점을 돌려주는데, 접수 결과는 그 뒤에 도착할 수 있다.
   useLayoutEffect(() => {
