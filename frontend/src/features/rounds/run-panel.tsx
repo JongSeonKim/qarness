@@ -34,7 +34,7 @@ import { EvidenceViewer } from './evidence-viewer'
 import { CleanedBox, cleanupWhyId, ExitBox } from './run-exit'
 import { HaltDialog } from './run-halt'
 import { haltRefusal, type HaltRejection, type HaltTarget } from './run-halt-rules'
-import { Reason } from './run-parts'
+import { EndedBy, Reason } from './run-parts'
 import { type RunTab, runTabs } from './run-route'
 import { Refusal } from './screen'
 
@@ -667,14 +667,7 @@ function Notice({ detail, mine, cleanupButton }: { detail: RunDetail; mine: bool
   return (
     <Alert variant={notice.tone ?? 'danger'}>
       <AlertTitle>{notice.title}</AlertTitle>
-      {(notice.actor != null || notice.at != null) && (
-        <p>
-          {notice.actor}
-          {notice.actor != null && notice.at != null && ' · '}
-          {notice.at && <ClockTime value={notice.at} />}
-        </p>
-      )}
-      {notice.reason && <p>사유: {notice.reason}</p>}
+      <EndedBy actor={notice.actor} at={notice.at} reason={notice.reason} />
       {notice.what && <p>{notice.what}</p>}
       {notice.next && (
         <p>

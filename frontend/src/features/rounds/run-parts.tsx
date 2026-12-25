@@ -3,6 +3,7 @@ import type { EnvironmentView } from '@/api/schema.gen'
 import type { EnvironmentLink } from '@/domain/environment'
 import { EnvironmentLinkView } from '@/domain/environment-link'
 import { Button } from '@/ui/button'
+import { ClockTime } from '@/ui/clock-time'
 import { SelectItem } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
@@ -19,6 +20,22 @@ export function Reason({ text, link }: { text: string; link: EnvironmentLink | n
           <EnvironmentLinkView link={link} />
         </>
       )}
+    </>
+  )
+}
+
+/** 시도를 끝낸 사람과 시각, 적은 사유다. */
+export function EndedBy({ actor, at, reason }: { actor?: string | null; at?: string | null; reason?: string | null }) {
+  return (
+    <>
+      {(actor != null || at != null) && (
+        <p>
+          {actor}
+          {actor != null && at != null && ' · '}
+          {at && <ClockTime value={at} />}
+        </p>
+      )}
+      {reason?.trim() && <p>사유: {reason}</p>}
     </>
   )
 }

@@ -161,6 +161,8 @@ export interface EndNotice {
   tone?: 'danger' | 'neutral'
 }
 
+export const checkBeforeRerun = '이번 실행으로 바뀐 내용이 테스트 대상에 남아 있는지 확인한 뒤 다시 실행하세요.'
+
 /** 판정 없이 끝난 시도의 안내다. 다시 실행하면 누른 사람의 PC에서 돌므로 남에게는 실행자의 할 일을 적지 않는다. */
 export function endNotice(detail: RunDetail, mine: boolean): EndNotice {
   const code = detail.abortCause ?? detail.attempt.abortCause
@@ -180,7 +182,7 @@ export function endNotice(detail: RunDetail, mine: boolean): EndNotice {
       actor: detail.abortActor,
       at: detail.endedAt,
       reason: detail.abortReason?.trim() ? detail.abortReason : null,
-      next: 'TC의 일부가 실행됐을 수 있습니다. 이번 실행으로 바뀐 내용이 테스트 대상에 남아 있는지 확인한 뒤 다시 실행하세요.',
+      next: `TC의 일부가 실행됐을 수 있습니다. ${checkBeforeRerun}`,
       link: null,
       tone: 'danger',
     }
@@ -197,19 +199,18 @@ export function endNotice(detail: RunDetail, mine: boolean): EndNotice {
     what: cause?.what(profile) ?? null,
     link: mine ? (cause?.link?.(profile) ?? null) : null,
   }
-  const caveat = '이번 실행으로 바뀐 내용이 테스트 대상에 남아 있는지 확인한 뒤 다시 실행하세요.'
   let next: string
   if (code === 'device_replaced') {
     next = mine
-      ? `이전 PC에서 아직 실행 중일 수 있으니 이전 PC를 끄고, ${caveat}`
-      : `이전 PC에서 아직 실행 중일 수 있습니다. 실행자에게 실행이 끝났는지 물어보고, ${caveat}`
+      ? `이전 PC에서 아직 실행 중일 수 있으니 이전 PC를 끄고, ${checkBeforeRerun}`
+      : `이전 PC에서 아직 실행 중일 수 있습니다. 실행자에게 실행이 끝났는지 물어보고, ${checkBeforeRerun}`
   } else if (code === 'not_permitted') {
     next = mine ? '실행 권한이 있는지, 회차가 확정됐는지 확인하세요.' : 'TC는 시작되지 않았습니다.'
   } else if (cause?.neverStarted) {
     next = `TC는 시작되지 않았습니다. ${first && `${first} `}다시 실행하세요.`
   } else {
     const seen = cause?.noVerdict ? 'TC가 어디까지 실행됐는지 알 수 없습니다.' : 'TC의 일부가 실행됐을 수 있습니다.'
-    next = `${seen} ${first && `${first}, `}${caveat}`
+    next = `${seen} ${first && `${first}, `}${checkBeforeRerun}`
   }
   return { ...notice, next, tone: 'danger' }
 }

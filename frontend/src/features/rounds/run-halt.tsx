@@ -14,7 +14,7 @@ import { Textarea } from '@/ui/textarea'
 import { useMountedRef } from '@/ui/use-mounted-ref'
 
 import { haltRefusalCodes, type HaltRejection, type HaltTarget } from './run-halt-rules'
-import { deviceParticle } from './run-rules'
+import { restartToEnd } from './run-rules'
 
 const loginLostMessage = '이 계정으로 다시 로그인한 뒤 시도하세요.'
 const failedMessage = '요청하지 못했습니다. 다시 시도하세요.'
@@ -158,9 +158,8 @@ export function HaltDialog({
           {kind === 'cleanup' && (
             <Alert variant="warning" role={undefined}>
               <p>
-                <strong>프로그램이 PC에서 아직 돌고 있을 수 있습니다.</strong> 이 버튼은 프로그램을 끝내지 않습니다.
-                PC를 쓸 수 있으면 {pc}
-                {deviceParticle(pc)} 다시 시작해 끝내세요. 그 PC의 다른 실행도 멈춥니다.
+                <strong>프로그램이 PC에서 아직 돌고 있을 수 있습니다.</strong> 이 버튼은 프로그램을 끝내지 않습니다.{' '}
+                {restartToEnd(pc)}
               </p>
             </Alert>
           )}
