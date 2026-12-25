@@ -125,6 +125,36 @@ async def test_older_success_does_not_replace_a_newer_failure() -> None:
         await check()
 
 
+async def test_call_after_a_newer_failure_does_not_join_an_older_read() -> None:
+    """Read again for a later caller while the earlier caller keeps waiting for its own read."""
+    started, release = threading.Event(), threading.Event()
+
+    def slow_success(**_kw: object) -> dict[str, BytesIO]:
+        started.set()
+        assert release.wait(5)
+        return {'Body': BytesIO(_ID.encode())}
+
+    client = Mock()
+    client.get_object.side_effect = slow_success
+    check = storage.EvidenceStorageCheck(client, 'bucket', _ID)
+    earlier = asyncio.create_task(check())
+    try:
+        assert await asyncio.to_thread(started.wait, 5)
+        client.get_object.side_effect = OSError
+        with pytest.raises(OSError):
+            await check(fresh=True)
+        later = asyncio.create_task(check())
+        # A caller that joined the earlier read would still be waiting here.
+        await asyncio.wait({later}, timeout=1)
+    finally:
+        release.set()
+
+    await earlier
+    with pytest.raises(OSError):
+        await later
+    assert client.get_object.call_count == 3
+
+
 async def test_success_belongs_to_one_bucket_and_instance() -> None:
     """Check another bucket or instance ID by itself after one has passed."""
     client = _client()

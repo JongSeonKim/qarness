@@ -120,30 +120,38 @@ class EvidenceStorageCheck:
         self._clock = clock
         self._passed_at: float | None = None
         self._shared: asyncio.Task[None] | None = None
+        self._shared_order = 0
+        self._failed_order = 0
         self._started = 0
         self._recorded = 0
 
     async def __call__(self, *, fresh: bool = False) -> None:
         if fresh:
-            await self._read()
+            await self._read(self._next_order())
             return
         if self._passed_at is not None and self._clock() - self._passed_at < _REUSE_SECONDS:
             return
-        if self._shared is None or self._shared.done():
-            self._shared = asyncio.create_task(self._read())
+        # A shared read older than the latest failure is left to the callers already waiting for it.
+        if self._shared is None or self._shared.done() or self._shared_order < self._failed_order:
+            self._shared_order = self._next_order()
+            self._shared = asyncio.create_task(self._read(self._shared_order))
             # Every waiter may have left by the time the read fails.
             self._shared.add_done_callback(lambda task: task.cancelled() or task.exception())
         # A waiter that is cancelled or times out leaves the read running for the others.
         await asyncio.shield(self._shared)
 
-    async def _read(self) -> None:
+    def _next_order(self) -> int:
         self._started += 1
-        order = self._started
+        return self._started
+
+    async def _read(self, order: int) -> None:
         passed = False
         try:
             await check_evidence_storage(*self._target)
             passed = True
         finally:
+            if not passed:
+                self._failed_order = max(self._failed_order, order)
             # A read that started earlier must not replace the result of a later one.
             if order > self._recorded:
                 self._recorded = order
