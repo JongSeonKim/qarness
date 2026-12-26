@@ -1,7 +1,7 @@
 import { type QueryClient, type QueryFunction, type QueryKey, queryOptions, skipToken } from '@tanstack/react-query'
 
 import { blockQueries, withAccessBlocked } from './access-blocked'
-import { AccountError, consoleFile, consoleRequest } from './accounts'
+import { AccountError, consoleFile, consoleRequest, consoleWrite } from './accounts'
 import type {
   AddCases,
   Batch,
@@ -311,7 +311,7 @@ export function evidenceFile(runId: string, evidenceId: string, signal: AbortSig
 }
 
 export function createRound(project: string, body: RoundCreate, key: string) {
-  return consoleRequest<RoundCreated>(`/projects/${encodeURIComponent(project)}/rounds`, 'POST', body, undefined, key)
+  return consoleWrite<RoundCreated>(`/projects/${encodeURIComponent(project)}/rounds`, 'POST', body, undefined, key)
 }
 
 export function uncertain(error: unknown) {
@@ -324,8 +324,8 @@ export function refusedResend(error: unknown): error is AccountError {
 export function modifyRound(round: string, body: AddCases | ReplaceAssignees, key: string) {
   const path = '/rounds/' + encodeURIComponent(round)
   return 'tcIds' in body
-    ? consoleRequest<CasesAdded>(path + '/cases', 'POST', body, undefined, key)
-    : consoleRequest<RoundAssignees>(path + '/assignees', 'PUT', body, undefined, key)
+    ? consoleWrite<CasesAdded>(path + '/cases', 'POST', body, undefined, key)
+    : consoleWrite<RoundAssignees>(path + '/assignees', 'PUT', body, undefined, key)
 }
 
 /** 일괄 접수는 TC마다 따로 저장하므로 다른 저장보다 오래 기다린다. */
@@ -333,7 +333,7 @@ const runTimeout = 30_000
 const writeTimeout = 10_000
 
 export function requestRuns(round: string, body: Batch, key: string) {
-  return consoleRequest<BatchResult>(
+  return consoleWrite<BatchResult>(
     `/rounds/${encodeURIComponent(round)}/runs`,
     'POST',
     body,

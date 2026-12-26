@@ -12,7 +12,7 @@ import { owner as user } from '@/test/account'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment, workloadHandler } from '@/test/environment'
 import { environmentChanged } from '@/test/event-source'
-import { forbidWrite, sessions } from '@/test/forbidden-write'
+import { forbidWrite, sessions, sessionsWithExpiry } from '@/test/forbidden-write'
 import { inboxHandler } from '@/test/inbox'
 import { renderRoute as show } from '@/test/render-route'
 
@@ -639,7 +639,7 @@ test.each(sessions.filter((session) => session !== '다른 계정'))(
   },
 )
 
-test.each(sessions)('프로바이더 변경이 거절되면 세션을 확인한다 · %s', async (session) => {
+test.each(sessionsWithExpiry)('프로바이더 변경이 거절되면 세션을 확인한다 · %s', async (session) => {
   const { deny, check } = forbidWrite(server, user, session)
   server.use(http.put(endpoint('/me/daemon/providers/codex'), deny))
   const { input } = show('/environment/providers')
@@ -650,7 +650,7 @@ test.each(sessions)('프로바이더 변경이 거절되면 세션을 확인한�
   )
 })
 
-test.each(sessions)('프로필 삭제가 거절되면 세션을 확인한다 · %s', async (session) => {
+test.each(sessionsWithExpiry)('프로필 삭제가 거절되면 세션을 확인한다 · %s', async (session) => {
   const { deny, check } = forbidWrite(server, user, session)
   server.use(http.post(endpoint('/me/daemon/profiles/:id/archive'), deny))
   const { input } = show('/environment/profiles?profile=' + ids.custom)
@@ -662,6 +662,37 @@ test.each(sessions)('프로필 삭제가 거절되면 세션을 확인한다 · 
     '요청을 완료하지 못했습니다. 최신 상태를 확인한 뒤 다시 시도하세요.',
     '저장 결과를 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.',
   )
+})
+
+test('편집 중 프로필 삭제가 만료로 거절되면 다시 로그인한 뒤 삭제 확인 창과 입력을 유지한다', async () => {
+  let expired = false
+  let writes = 0
+  server.use(
+    http.get(endpoint('/me'), () => (expired ? refusal('SESSION_EXPIRED', 401) : HttpResponse.json(user))),
+    http.post(endpoint('/me/daemon/profiles/' + ids.custom + '/archive'), ({ request }) => {
+      expect(request.headers.get('X-QA-User')).toBe(user.id)
+      writes += 1
+      expired = true
+      return refusal('SESSION_EXPIRED', 401)
+    }),
+  )
+  const { input } = show('/environment/profiles?profile=' + ids.custom)
+  const panel = await sheet('결제 재현 편집')
+  const memo = panel.getByRole('textbox', { name: /사용 시점/ })
+  await input.type(memo, ' 추가')
+  await input.click(panel.getByRole('button', { name: '결제 재현 삭제' }))
+  const title = '결제 재현 프로필을 삭제할까요?'
+  const confirm = await sheet(title)
+  await input.click(confirm.getByRole('button', { name: '삭제' }))
+  await sheet('로그인 세션이 만료되었습니다')
+  expired = false
+  act(() => {
+    window.dispatchEvent(new StorageEvent('storage', { key: 'qarness-web:session-reviewed', newValue: 'true' }))
+  })
+  await waitFor(() => expect(screen.queryByText('로그인 세션이 만료되었습니다')).not.toBeInTheDocument())
+  expect(screen.getByRole('dialog', { name: title })).toBeVisible()
+  expect(memo).toHaveValue('결제 오류 추가')
+  expect(writes).toBe(1)
 })
 
 test('입력을 바꾸지 않고 프로필 저장 중 세션이 만료되면 로그인 화면을 연다', async () => {

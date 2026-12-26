@@ -20,7 +20,7 @@ import type {
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { environmentHandler, workloadHandler } from '@/test/environment'
-import { forbidWrite, sessions } from '@/test/forbidden-write'
+import { forbidWrite, sessionsWithExpiry } from '@/test/forbidden-write'
 import { holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 import { waitForProjects } from '@/test/wait-for-projects'
@@ -3073,7 +3073,7 @@ test('제안 결정 중 403 뒤 결정 성공과 같은 데이터 조회 성공�
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
 
-test.each(sessions.flatMap((session) => ['승인', '거절'].map((action) => ({ action, session }))))(
+test.each(sessionsWithExpiry.flatMap((session) => ['승인', '거절'].map((action) => ({ action, session }))))(
   '제안 $action 요청이 거절되면 세션을 확인한다 · $session',
   async ({ session, action }) => {
     const { deny, check } = forbidWrite(server, user, session)

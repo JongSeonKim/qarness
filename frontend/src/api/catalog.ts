@@ -1,7 +1,7 @@
 import { queryOptions } from '@tanstack/react-query'
 
 import { withAccessBlocked } from './access-blocked'
-import { AccountError, consoleRequest } from './accounts'
+import { AccountError, consoleRequest, consoleWrite } from './accounts'
 import type {
   CaseChange,
   CaseDetail,
@@ -46,10 +46,10 @@ export const projectDetail = (userId: string, id: string) =>
     queryKey: ['project-detail', userId, id],
     queryFn: withAccessBlocked(({ signal }) => consoleRequest<ProjectDetail>(path(id), 'GET', undefined, signal)),
   })
-export const createProject = (body: CreateProject) => consoleRequest<ProjectView>('/projects', 'POST', body)
-export const renameProject = (id: string, name: string) => consoleRequest<ProjectDetail>(path(id), 'POST', { name })
+export const createProject = (body: CreateProject) => consoleWrite<ProjectView>('/projects', 'POST', body)
+export const renameProject = (id: string, name: string) => consoleWrite<ProjectDetail>(path(id), 'POST', { name })
 export const saveTargets = (id: string, body: TargetListChange) =>
-  consoleRequest<TargetList>(`${path(id)}/sut-targets`, 'POST', body)
+  consoleWrite<TargetList>(`${path(id)}/sut-targets`, 'POST', body)
 export const accessList = (userId: string) =>
   queryOptions({
     queryKey: ['user-access', userId],
@@ -117,18 +117,17 @@ export const toolEditQuery = (userId: string, projectId: string, itemId: string)
     queryFn: withAccessBlocked(({ signal }) => toolDetail(projectId, itemId, signal)),
   })
 export const createCase = (id: string, input: CaseInput, key: string, signal: AbortSignal) =>
-  consoleRequest<CaseDetail>(`${path(id)}/test-cases`, 'POST', input, signal, key)
+  consoleWrite<CaseDetail>(`${path(id)}/test-cases`, 'POST', input, signal, key)
 export const editCase = (id: string, item: string, input: CaseChange) =>
-  consoleRequest<CaseDetail>(`${path(id)}/test-cases/${encodeURIComponent(item)}`, 'PUT', input)
+  consoleWrite<CaseDetail>(`${path(id)}/test-cases/${encodeURIComponent(item)}`, 'PUT', input)
 export const tools = (userId: string, id: string) =>
   queryOptions({
     queryKey: ['tools', userId, id],
     queryFn: ({ signal }) => consoleRequest<ToolListItem[]>(`${path(id)}/tools`, 'GET', undefined, signal),
   })
-export const createTool = (id: string, input: ToolInput) =>
-  consoleRequest<ToolDetail>(`${path(id)}/tools`, 'POST', input)
+export const createTool = (id: string, input: ToolInput) => consoleWrite<ToolDetail>(`${path(id)}/tools`, 'POST', input)
 export const editTool = (id: string, item: string, input: ToolChange) =>
-  consoleRequest<ToolDetail>(`${path(id)}/tools/${encodeURIComponent(item)}`, 'PUT', input)
+  consoleWrite<ToolDetail>(`${path(id)}/tools/${encodeURIComponent(item)}`, 'PUT', input)
 
 /** 다른 탭에서 관리자가 바꾼 분류를 화면에 돌아올 때 다시 읽는다. */
 export const tcCategories = (userId: string, id: string) =>
@@ -140,11 +139,11 @@ export const tcCategories = (userId: string, id: string) =>
     refetchOnWindowFocus: 'always',
   })
 export const createCategory = (id: string, body: CategoryCreate) =>
-  consoleRequest<CategoryItem>(`${path(id)}/tc-categories`, 'POST', body)
+  consoleWrite<CategoryItem>(`${path(id)}/tc-categories`, 'POST', body)
 export const renameCategory = (id: string, item: string, body: CategoryRename) =>
-  consoleRequest<CategoryItem>(`${path(id)}/tc-categories/${encodeURIComponent(item)}`, 'PUT', body)
+  consoleWrite<CategoryItem>(`${path(id)}/tc-categories/${encodeURIComponent(item)}`, 'PUT', body)
 export const deleteCategory = (id: string, item: string, body: CategoryDelete) =>
-  consoleRequest<CategoryDeleted>(`${path(id)}/tc-categories/${encodeURIComponent(item)}/delete`, 'POST', body)
+  consoleWrite<CategoryDeleted>(`${path(id)}/tc-categories/${encodeURIComponent(item)}/delete`, 'POST', body)
 
 export function catalogError(error: unknown) {
   if (error instanceof AccountError) {
