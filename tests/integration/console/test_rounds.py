@@ -144,6 +144,24 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
             'NOT_FOUND',
         )
         async with isolated_db.begin() as db:
+            mine = await db.get_one(Round, UUID(key))
+            columns = {column.key: getattr(mine, column.key) for column in Round.__table__.columns}
+            for no in (1, 2):
+                copy = Round(**columns | {'id': uuid4(), 'project_id': other.id, 'no': no})
+                db.add(copy)
+                await db.flush()
+                db.add(
+                    RoundAssignee(
+                        round_id=copy.id, user_id=user, assigned_at=copy.created_at, assigned_by=administrator
+                    )
+                )
+        numbered = await client.get(path + '/execution-view?screen=S6&roundNo=1', headers=headers)
+        assert numbered.json() == detail.json()
+        # The second number is missing here, though another project has it.
+        assert_contract_error(
+            await client.get(path + '/execution-view?screen=S6&roundNo=2', headers=headers), 404, 'NOT_FOUND'
+        )
+        async with isolated_db.begin() as db:
             assert (await db.get_one(Round, UUID(key))).account_snapshot_ref == {'web': str(ref)}
             db.add(AccountPermission(account_id=administrator, code='console.qa.write', effect='deny'))
         assert_contract_error(await client.get(lookup, headers=headers), 404, 'NOT_FOUND')
