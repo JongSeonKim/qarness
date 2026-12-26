@@ -260,7 +260,7 @@ test('주소로 열 때 번호로 한 번에 읽고 TC가 없는 상태와 현�
   )
   const { input } = show('/rounds/12')
   expect(await screen.findByText('회차에 추가된 TC가 없습니다.')).toBeVisible()
-  expect(new Set(calls)).toEqual(new Set(['?screen=S6&roundNo=12']))
+  expect(calls).toEqual(['?screen=S6&roundNo=12'])
   await input.click(screen.getByText('회차 정보 · SUT 주소'))
   expect(screen.getByText('owner@example.org')).toBeVisible()
   expect(screen.getByText(user.email)).toBeVisible()

@@ -21,7 +21,7 @@ import type {
   ToolListItem,
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
-import { caseRunHandlers } from '@/test/case-runs'
+import { caseRunHandlers, runHistoryBody } from '@/test/case-runs'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { holdRequest, holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
@@ -1525,3 +1525,55 @@ test.each([
     expect(await screen.findByText(notice)).toBeVisible()
   },
 )
+
+test('상세를 다시 시도하면 실패한 딸린 조회만 함께 다시 읽는다', async () => {
+  let down = true
+  const reads: string[] = []
+  const root = `/projects/${project.id}`
+  const answer =
+    (name: string, body: () => object) =>
+    ({ request }: { request: Request }) => {
+      // `rev`가 붙은 읽기는 버전 비교 카드의 것이다.
+      if (!new URL(request.url).searchParams.has('rev')) reads.push(name)
+      // Tool 목록은 처음부터 성공해 다시 읽지 않아야 한다.
+      if (down && name !== 'tools')
+        return HttpResponse.json<ContractError>(
+          { code: 'UNAVAILABLE', reason: 'Unavailable', retryable: true },
+          { status: 503 },
+        )
+      return HttpResponse.json(body())
+    }
+  server.use(
+    http.get(
+      endpoint(`${root}/test-cases/${caseId}`),
+      answer('detail', () => caseDetail()),
+    ),
+    http.get(
+      endpoint(`${root}/test-cases`),
+      answer('cases', () => [caseItem]),
+    ),
+    http.get(
+      endpoint(`${root}/tools`),
+      answer('tools', () => [toolItem]),
+    ),
+    http.get(
+      endpoint(`${root}/proposals`),
+      answer('proposals', () => ({ items: [{}] })),
+    ),
+    http.get(
+      endpoint(`${root}/test-cases/${caseId}/runs`),
+      answer('runs', () => runHistoryBody()),
+    ),
+  )
+  const { input, queryClient } = show(`/tcs/${caseId}?project=${project.key}`)
+  const retry = await screen.findByRole('button', { name: '다시 시도' })
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+
+  down = false
+  reads.length = 0
+  await input.click(retry)
+
+  expect(await screen.findByText('실행 이력이 없습니다.')).toBeVisible()
+  expect(await screen.findByText('대기 제안 1')).toBeVisible()
+  expect(reads.sort()).toEqual(['cases', 'detail', 'proposals', 'runs'])
+})

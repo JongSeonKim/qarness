@@ -102,6 +102,11 @@ function CaseDetailQuery({
       queryKey={options.queryKey}
       query={selected}
       item={selected.data}
+      onRetry={() => {
+        for (const read of [related.cases, related.toolList, related.proposals, related.history.query]) {
+          if (read.isError) void read.refetch({ cancelRefetch: false })
+        }
+      }}
       renderMissing={(error) =>
         isMissingCatalogItem(error, revision) ? (
           <CatalogMissingDetailNotice kind="tc" project={project.key} itemId={caseId} />

@@ -222,3 +222,21 @@ test('홈 조회는 회차 목록을 기다리지 않고 함께 나가며, 홈�
   expect(await card('내 처리할 일 0건')).toBeVisible()
   expect(reads).toBe(1)
 })
+
+test('체크리스트를 보인 뒤 다시 연 홈의 읽기가 실패하면 미리 읽은 빈 홈을 보이지 않는다', async () => {
+  let created: RoundView[] = []
+  ready(
+    () => (created.length ? refusal('UNAVAILABLE', 503) : {}),
+    () => created,
+  )
+  const { queryClient, input, router } = show('/')
+  await screen.findByRole('heading', { name: '시작 체크리스트' })
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+
+  await router.navigate({ to: '/rounds' })
+  created = [round(12)]
+  await input.click(await screen.findByRole('link', { name: '홈' }))
+
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(screen.queryByText('아직 회차가 없습니다.')).not.toBeInTheDocument()
+})
