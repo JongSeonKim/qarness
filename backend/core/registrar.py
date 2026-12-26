@@ -163,6 +163,8 @@ def configure_app_state(
             upload_client = None
     app.state.evidence_upload_client = upload_client
     app.state.evidence_bucket = settings.S3_BUCKET
+    # Keep a second verified original available even while one reader is slow.
+    app.state.evidence_download_slots = asyncio.Semaphore(2)
     store = uploads if uploads is not None else EvidenceUploads.for_settings(settings)
     store.reset()
     app.state.evidence_uploads = store

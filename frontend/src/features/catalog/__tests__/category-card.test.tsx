@@ -309,7 +309,7 @@ test('오프라인이 되어 목록을 읽을 수 없으면 기다리지 않고 
   await input.type(card.getByLabelText('새 분류 이름'), '배송{Enter}')
   expect(await card.findByRole('alert')).toHaveTextContent('저장하지 못했습니다. 다시 시도하세요.')
   expect(card.getByLabelText('새 분류 이름')).toHaveValue('배송')
-  expect(card.getByRole('button', { name: '저장' })).not.toHaveAttribute('aria-disabled')
+  expect(card.getByRole('button', { name: '저장' })).toHaveAttribute('aria-disabled', 'true')
 })
 
 test('이미 열린 추가 입력에서 분류 추가를 다시 누르면 입력을 남기고 그 입력으로 간다', async () => {

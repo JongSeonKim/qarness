@@ -1,7 +1,7 @@
 import { queryOptions } from '@tanstack/react-query'
 
 import { withAccessBlocked } from './access-blocked'
-import { AccountError, consoleRequest, isAccessDenied } from './accounts'
+import { AccountError, consoleRequest, consoleWrite, isAccessDenied } from './accounts'
 import type { ApproveProposal, DecisionResult, Proposal, ProposalList, RejectProposal } from './schema.gen'
 
 export type Decision = ApproveProposal | RejectProposal
@@ -41,4 +41,4 @@ export const proposalDetail = (user: string, id: string) =>
   })
 
 export const decideProposal = (id: string, body: Decision, key: string) =>
-  consoleRequest<DecisionResult>(`/proposals/${encodeURIComponent(id)}/decision`, 'POST', body, undefined, key)
+  consoleWrite<DecisionResult>(`/proposals/${encodeURIComponent(id)}/decision`, 'POST', body, undefined, key)

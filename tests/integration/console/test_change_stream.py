@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 
-from sqlalchemy import event, func, select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.pool import QueuePool
 
@@ -19,7 +19,6 @@ from backend.app.catalog.service import projects
 from backend.app.console.crud import changes as changes_crud
 from backend.app.console.domain import stream as stream_rules
 from backend.app.console.model.changes import Change as ChangeRecord
-from backend.app.console.model.changes import StreamHead
 from backend.app.console.schema.stream import Change, Ping
 from backend.app.console.service.stream import (
     CLOSE_GRACE_SECONDS,
@@ -687,26 +686,27 @@ async def test_a_client_that_stopped_reading_does_not_keep_its_slot(world: World
 
 
 async def test_old_changes_are_deleted_at_start_and_hourly(world: World) -> None:
-    """Changes older than a day go; the sequence numbers stay."""
+    """Keep changes for a day and continue numbering after deletion."""
 
-    async def kept() -> tuple[int | None, int | None]:
+    async def kept() -> list[int]:
         async with world.factory() as db:
-            count = await db.scalar(select(func.count()).select_from(ChangeRecord))
-            head = await db.scalar(select(StreamHead.seq).where(StreamHead.id == world.project))
-        return count, head
+            return list(await db.scalars(select(ChangeRecord.seq).order_by(ChangeRecord.seq)))
 
     await world.record()
-    world.clock.advance(timedelta(hours=23).total_seconds())
+    world.clock.advance(1)
     await world.record()
-    world.clock.advance(timedelta(hours=1, seconds=1).total_seconds())
+    world.clock.advance(timedelta(hours=24).total_seconds())
     purging = asyncio.create_task(world.hub.purge_periodically())
     try:
         # Each purge is over once the next one is being waited for.
         await world.clock.waiting(RETENTION_INTERVAL_SECONDS)
-        assert await kept() == (1, 2)
-        world.clock.advance(timedelta(hours=23).total_seconds())
+        assert await kept() == [2]
+
+        world.clock.advance(RETENTION_INTERVAL_SECONDS)
         await world.clock.waiting(RETENTION_INTERVAL_SECONDS)
-        assert await kept() == (0, 2)
+        assert await kept() == []
+        await world.record()
+        assert await kept() == [3]
     finally:
         purging.cancel()
         await asyncio.gather(purging, return_exceptions=True)

@@ -5,7 +5,9 @@ import { AccountError, isSessionExpired, tabUser } from '@/api/accounts'
 import { accessList, catalogError, projectList, saveAccess, saveRole } from '@/api/catalog'
 import type { ProjectView, UserAccess } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
-import { confirmSession, useEnvironment } from '@/domain/environment-context'
+import { ConnectionNotice } from '@/domain/connection-notice'
+import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
+import { offlineButton } from '@/domain/offline-button'
 import { roleLabel } from '@/domain/role-label'
 import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
@@ -64,6 +66,8 @@ function PermissionEditor({
   const queryClient = useQueryClient()
   const { reloadSession: confirmUserId } = useEnvironment()
   const checkboxPrefix = useId()
+  const noticeId = useId()
+  const { writeBlocked, blockWrite } = useServerConnection(noticeId)
   const [roleDraft, setRoleDraft] = useState<UserAccess['role'] | null>(null)
   const [projectChanges, setProjectChanges] = useState(() => new Map<string, boolean>())
   const [accessReadError, setAccessReadError] = useState('')
@@ -118,7 +122,7 @@ function PermissionEditor({
 
   async function submitRole() {
     const nextRole = roleDraft ?? member.role
-    if (savingRef.current || nextRole === member.role) return
+    if (blockWrite() || savingRef.current || nextRole === member.role) return
     savingRef.current = true
     setSavingType('role')
     setRoleError('')
@@ -144,7 +148,7 @@ function PermissionEditor({
   }
 
   async function submitAccess(retryRead = false) {
-    if (savingRef.current || (!retryRead && accessReadError)) return
+    if ((!retryRead && blockWrite()) || savingRef.current || (!retryRead && accessReadError)) return
     savingRef.current = true
     setSavingType('access')
     if (!retryRead) setAccessError('')
@@ -206,6 +210,7 @@ function PermissionEditor({
         <DialogTitle>권한 설정</DialogTitle>
         <DialogDescription className="break-all">{member.email}</DialogDescription>
       </DialogHeader>
+      <ConnectionNotice id={noticeId} />
       <DialogBody>
         <div className="flex flex-col gap-4">
           <SelectField>
@@ -227,6 +232,7 @@ function PermissionEditor({
               aria-disabled={saving || role === member.role}
               className={lockedButtonClass}
               onClick={() => void submitRole()}
+              {...(writeBlocked && !saving && role !== member.role ? offlineButton('outline', noticeId) : undefined)}
             >
               역할 저장
             </Button>
@@ -276,6 +282,7 @@ function PermissionEditor({
                 aria-disabled={saving || !!accessReadError}
                 className={lockedButtonClass}
                 onClick={() => void submitAccess()}
+                {...(writeBlocked && !saving && !accessReadError ? offlineButton('outline', noticeId) : undefined)}
               >
                 접근 범위 저장
               </Button>
@@ -310,6 +317,7 @@ export function Permissions({
   refreshSession: () => Promise<void>
   reloadSession: () => Promise<void>
 }) {
+  const { writeBlocked } = useServerConnection()
   const memberOptions = accessList(userId)
   const projectOptions = projectList(userId)
   const members = useQuery({ ...memberOptions, retry: false, enabled: isAdmin })
@@ -420,6 +428,7 @@ export function Permissions({
                             trigger.current = event.currentTarget
                             setEditingId(member.id)
                           }}
+                          {...(writeBlocked ? offlineButton('outline') : undefined)}
                         >
                           권한 설정
                         </Button>

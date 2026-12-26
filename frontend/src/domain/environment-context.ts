@@ -61,7 +61,21 @@ export async function confirmSession(
 }
 
 /** 서버 연결이 끊긴 동안 쓰기를 막을지 판단한다. */
-export function useServerConnection() {
-  const { disconnected } = useEnvironment()
-  return { writeBlocked: disconnected, describedBy: disconnected ? connectionNoticeId : undefined }
+export function useServerConnection(noticeId = connectionNoticeId) {
+  const { disconnected, reconnecting } = useEnvironment()
+  const describedBy = disconnected ? noticeId : undefined
+  return {
+    writeBlocked: disconnected,
+    reconnecting,
+    describedBy,
+    blockWrite: () => {
+      if (!disconnected) return false
+      focusConnectionNotice(noticeId)
+      return true
+    },
+  }
+}
+
+export function focusConnectionNotice(noticeId = connectionNoticeId) {
+  document.getElementById(noticeId)?.focus()
 }

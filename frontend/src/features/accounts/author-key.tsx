@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { type FocusEvent, type FormEvent, useCallback, useEffect, useRef, useState } from 'react'
+import { type FocusEvent, type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import {
@@ -11,7 +11,9 @@ import {
   tabUser,
 } from '@/api/accounts'
 import type { Issued } from '@/api/schema.gen'
-import { confirmSession, useEnvironment } from '@/domain/environment-context'
+import { ConnectionNotice } from '@/domain/connection-notice'
+import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
+import { offlineButton } from '@/domain/offline-button'
 import { AccountCard, cardTitleClass } from '@/features/accounts/account-card'
 import { Button } from '@/ui/button'
 import { formatShortDateTime } from '@/ui/date-time'
@@ -56,6 +58,8 @@ export function AuthorKey({
   const pendingRef = useRef(false)
   const mountedRef = useRef(false)
   const { reloadSession: confirmUserId } = useEnvironment()
+  const noticeId = useId()
+  const { writeBlocked, blockWrite: blockConfirm } = useServerConnection(noticeId)
   const sessionErrorRef = useRef<unknown>(null)
   const focusedWriteButton = useRef<HTMLButtonElement | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -212,7 +216,7 @@ export function AuthorKey({
 
   async function submitConfirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (intent?.type !== 'confirm') return
+    if (blockConfirm() || intent?.type !== 'confirm') return
     await run(intent.action, intent.keyId)
   }
 
@@ -261,6 +265,7 @@ export function AuthorKey({
                   trigger.current = event.currentTarget
                   open({ type: 'confirm', action: 'rotate', keyId: current.keyId })
                 }}
+                {...(writeBlocked && canWrite ? offlineButton('outline') : undefined)}
               >
                 교체
               </Button>
@@ -276,6 +281,7 @@ export function AuthorKey({
                   trigger.current = event.currentTarget
                   open({ type: 'confirm', action: 'revoke', keyId: current.keyId })
                 }}
+                {...(writeBlocked && canWrite ? offlineButton('outline') : undefined)}
               >
                 폐기
               </Button>
@@ -295,6 +301,7 @@ export function AuthorKey({
                 trigger.current = event.currentTarget
                 void run('issue')
               }}
+              {...(writeBlocked && canWrite ? offlineButton('default', undefined, 'self-start') : undefined)}
             >
               작성 키 발급
             </Button>
@@ -332,13 +339,19 @@ export function AuthorKey({
                     이 키로 연결한 작성 Agent는 키를 {confirmLabel}하면 사용할 수 없습니다.
                   </DialogDescription>
                 </DialogHeader>
+                <ConnectionNotice id={noticeId} />
                 <form onSubmit={submitConfirm}>
                   <DialogBody>
                     <p className="text-sm leading-5 break-words">
                       키 ID <code className="break-all">{intent.keyId}</code>
                     </p>
                   </DialogBody>
-                  <ConfirmFooter pending={pending} pendingRef={pendingRef} label={confirmLabel} />
+                  <ConfirmFooter
+                    pending={pending}
+                    pendingRef={pendingRef}
+                    label={confirmLabel}
+                    offlineNoticeId={writeBlocked ? noticeId : undefined}
+                  />
                 </form>
               </>
             )}

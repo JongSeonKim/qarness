@@ -11,7 +11,7 @@ import { endpoint, item, project, projectB, setupCatalogServer, show, user } fro
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { returnToTab, roundChanged, streamPosition, streams } from '@/test/event-source'
-import { forbidWrite, sessions } from '@/test/forbidden-write'
+import { forbidWrite, sessions, sessionsWithExpiry } from '@/test/forbidden-write'
 import { holdRequest } from '@/test/hold-response'
 import { chooseTableView, runRound, runTc } from '@/test/runs'
 
@@ -1283,7 +1283,7 @@ test.each(sessions)('회차 만들기가 거절되면 세션을 확인한다 · 
   }
 })
 
-test.each(sessions.flatMap((session) => ['TC 추가', '담당자 변경'].map((action) => ({ action, session }))))(
+test.each(sessionsWithExpiry.flatMap((session) => ['TC 추가', '담당자 변경'].map((action) => ({ action, session }))))(
   '$action 요청이 거절되면 세션을 확인한다 · $session',
   async ({ session, action }) => {
     const { deny, check } = forbidWrite(server, user, session)

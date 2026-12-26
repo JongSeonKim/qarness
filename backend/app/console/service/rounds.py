@@ -37,6 +37,7 @@ from backend.app.system.service import audit, replay
 from backend.app.user.service import accounts, sessions
 from backend.app.user.service import daemon as user_daemon
 from backend.common.exception.contract_failure import ContractFailureError
+from backend.core.conf import settings
 from backend.database.db import SessionFactory, request_transaction
 
 if TYPE_CHECKING:
@@ -199,28 +200,32 @@ async def _restore(
     await project_access.project_for(db, actor, project)
     if request and previous.request != request:
         raise ContractFailureError('REQUEST_CHANGED')
-    if previous.result.get('abortCause') == 'waiting_cancelled' and 'status' in previous.result:
-        return WaitingCancelled.model_validate(previous.result)
-    if 'phase' in previous.result and 'runId' in previous.result:
-        return StopView.model_validate(previous.result)
-    if 'recordedBy' in previous.result:
-        return Cleanup.model_validate(previous.result)
-    if 'generation' in previous.result:
-        return await run_requests.restore(db, previous.request)
-    if 'role' in previous.result:
-        return ChosenProfile.model_validate(previous.result)
-    if 'added' in previous.result:
-        return CasesAdded.model_validate(previous.result)
-    if 'version' in previous.result:
-        team = StoredTeam.model_validate(previous.result)
-        return RoundAssignees(
-            round_id=previous.round_id,
-            assignees=_team(await accounts.account_emails(db, team.assignee_ids), team.assignee_ids),
-            assignee_version=team.assignee_version,
-            version=team.version,
-        )
-    result = StoredCreation.model_validate(previous.result)
-    return _created(previous.round_id, result, await accounts.account_emails(db, result.assignee_ids))
+    method, _, path = previous.request.operation.partition(f' {settings.console_api_path}/')
+    match method, path.split('/'):
+        case 'POST', ['projects', _, 'rounds']:
+            result = StoredCreation.model_validate(previous.result)
+            return _created(previous.round_id, result, await accounts.account_emails(db, result.assignee_ids))
+        case 'POST', ['rounds', _, 'cases']:
+            return CasesAdded.model_validate(previous.result)
+        case 'PUT', ['rounds', _, 'assignees']:
+            team = StoredTeam.model_validate(previous.result)
+            return RoundAssignees(
+                round_id=previous.round_id,
+                assignees=_team(await accounts.account_emails(db, team.assignee_ids), team.assignee_ids),
+                assignee_version=team.assignee_version,
+                version=team.version,
+            )
+        case 'PUT', ['rounds', _, 'my-profiles', 'tc' | 'review']:
+            return ChosenProfile.model_validate(previous.result)
+        case 'POST', ['rounds', _, 'runs']:
+            return await run_requests.restore(db, previous.request)
+        case 'POST', ['runs', _, 'cancel']:
+            return WaitingCancelled.model_validate(previous.result)
+        case 'POST', ['runs', _, 'stop']:
+            return StopView.model_validate(previous.result)
+        case 'POST', ['runs', _, 'cleanup']:
+            return Cleanup.model_validate(previous.result)
+    raise RuntimeError('Unknown round replay operation')
 
 
 async def request_result(db: AsyncSession, actor: sessions.Principal, key: str) -> RequestResult:

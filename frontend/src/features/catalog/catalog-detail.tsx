@@ -10,6 +10,7 @@ import { proposalList } from '@/api/proposals'
 import type { CaseDetail, CatalogItem, ProjectView, StepView, ToolDetail, ToolListItem } from '@/api/schema.gen'
 import { CategoryBadges } from '@/domain/category-tags'
 import { DefinitionDiff } from '@/domain/definition-diff'
+import { WriteLink } from '@/domain/write-link'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
@@ -239,25 +240,23 @@ function DetailHeader({ kind, project, itemId }: { kind: CatalogKind; project: P
         )}
       </div>
       {kind === 'tc' ? (
-        <Button asChild>
-          <Link
-            to="/tcs/$caseId/edit"
-            params={{ caseId: itemId }}
-            search={(prev) => ({ ...revisionSearch(prev), project: project.key })}
-          >
-            편집
-          </Link>
-        </Button>
+        <WriteLink
+          button="default"
+          to="/tcs/$caseId/edit"
+          params={{ caseId: itemId }}
+          search={(prev) => ({ ...revisionSearch(prev), project: project.key })}
+        >
+          편집
+        </WriteLink>
       ) : (
-        <Button asChild>
-          <Link
-            to="/tools/$toolId/edit"
-            params={{ toolId: itemId }}
-            search={(prev) => ({ ...toolListSearch(prev), project: project.key })}
-          >
-            편집
-          </Link>
-        </Button>
+        <WriteLink
+          button="default"
+          to="/tools/$toolId/edit"
+          params={{ toolId: itemId }}
+          search={(prev) => ({ ...toolListSearch(prev), project: project.key })}
+        >
+          편집
+        </WriteLink>
       )}
     </div>
   )

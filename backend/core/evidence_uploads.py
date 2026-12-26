@@ -1,5 +1,6 @@
 """Temporary files of artifact uploads, kept outside PostgreSQL."""
 
+import asyncio
 import hashlib
 import os
 import tempfile
@@ -53,6 +54,8 @@ class EvidenceUploads:
         self._max_total_bytes = max_total_bytes
         self._idle_seconds = idle_seconds
         self._max_file_bytes = max_file_bytes
+        # A finish reads the entire file and may also decode it for inspection.
+        self.finish_slot = asyncio.Semaphore(1)
         self._lock = threading.Lock()
         self._rounds: dict[ArtifactKey, _Round] = {}
 

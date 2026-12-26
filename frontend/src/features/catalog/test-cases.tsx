@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import {
   type MouseEvent,
   type ReactNode,
@@ -28,8 +28,10 @@ import {
 import type { CaseDetail, CaseInput, ProjectView } from '@/api/schema.gen'
 import { categoryKey, categoryLabel, DELETED_CATEGORY_MESSAGE, sortCategories } from '@/domain/category'
 import { DefinitionDiff } from '@/domain/definition-diff'
-import { confirmSession, useEnvironment } from '@/domain/environment-context'
+import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
+import { offlineButton } from '@/domain/offline-button'
 import { useTcCategories } from '@/domain/tc-categories'
+import { WriteLink } from '@/domain/write-link'
 import {
   CatalogEditLookup,
   CatalogProjectPage,
@@ -60,6 +62,7 @@ function mayHaveCreated(error: unknown) {
 }
 
 function CreateReplayNotice({ detail, onContinue }: { detail: CaseDetail | null; onContinue: () => void }) {
+  const { writeBlocked } = useServerConnection()
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true })
@@ -74,7 +77,12 @@ function CreateReplayNotice({ detail, onContinue }: { detail: CaseDetail | null;
           : '앞서 보낸 내용으로 이미 만들었습니다. 고친 내용은 저장하지 않았고, TC 목록으로 가면 사라집니다. 필요한 내용을 먼저 복사하세요.'}
       </p>
       <div>
-        <Button type="button" variant="outline" onClick={onContinue}>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onContinue}
+          {...(detail && writeBlocked ? offlineButton('outline') : undefined)}
+        >
           {detail ? `${detail.key} 편집에서 이어 쓰기` : 'TC 목록 보기'}
         </Button>
       </div>
@@ -134,7 +142,7 @@ function CategoryField({
         (isAdmin ? (
           <>
             {lead}
-            <Link
+            <WriteLink
               to="/admin/projects/$projectId"
               params={{ projectId: project.id }}
               hash="s-tc-categories"
@@ -144,7 +152,7 @@ function CategoryField({
               className="text-link underline underline-offset-4"
             >
               프로젝트 설정(새 탭)
-            </Link>
+            </WriteLink>
             에서 추가하세요.
           </>
         ) : (

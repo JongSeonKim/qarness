@@ -1,8 +1,12 @@
+import asyncio
+
+from contextlib import suppress
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.responses import StreamingResponse
 
 from backend.app.console.api.responses import CATALOG_ERRORS
 from backend.app.console.schema.rounds import (
@@ -38,6 +42,13 @@ from backend.common.http import IdempotencyKey, RequestId
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
 from backend.middleware.concurrency_limit_middleware import ExternalIoRoute
 
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
+    from starlette.types import Message, Send
+
+_CHUNK_SEND_TIMEOUT_SECONDS = 30
+
 router = APIRouter(dependencies=[Depends(require_human_credential)], responses=CATALOG_ERRORS)
 
 
@@ -63,9 +74,42 @@ async def execution_view(
     return await rounds.view(db, actor, project_id, query)
 
 
+async def _download_slot(request: Request) -> AsyncIterator[None]:
+    """Wait before authorization and hold the slot through the last ASGI send."""
+    async with request.app.state.evidence_download_slots:
+        yield
+
+
+async def _verified_chunks(content: bytes) -> AsyncIterator[bytes]:
+    # Give the transport a chance to apply backpressure before buffering the whole file.
+    view = memoryview(content)
+    chunk_size = 64 * 1024
+    for start in range(0, len(view), chunk_size):
+        # Copy each chunk so a stalled transport cannot keep the entire original alive after timeout.
+        yield bytes(view[start : start + chunk_size])
+        # ASGI send can return immediately. Let the loop process disconnects and drain writes.
+        await asyncio.sleep(0)
+
+
+class _EvidenceResponse(StreamingResponse):
+    """Allow a slow download to continue as long as each send makes progress."""
+
+    async def stream_response(self, send: Send) -> None:
+        async def send_chunk(message: Message) -> None:
+            if message['type'] == 'http.response.body':
+                async with asyncio.timeout(_CHUNK_SEND_TIMEOUT_SECONDS):
+                    await send(message)
+            else:
+                await send(message)
+
+        # Uvicorn requests a close on an incomplete response, but buffered writes can outlive it.
+        with suppress(TimeoutError):
+            await super().stream_response(send_chunk)
+
+
 @router.get(
     '/runs/{run_id}/evidence/{evidence_id}',
-    dependencies=[Depends(ExternalIoRoute())],
+    dependencies=[Depends(ExternalIoRoute()), Depends(_download_slot)],
     response_class=Response,
     responses={
         200: {
@@ -97,10 +141,11 @@ async def read_evidence(
         storage_client=request.app.state.evidence_upload_client,
         bucket=request.app.state.evidence_bucket,
     )
-    return Response(
-        content=file.content,
+    return _EvidenceResponse(
+        content=_verified_chunks(file.content),
         media_type=file.content_type,
         headers={
+            'Content-Length': str(len(file.content)),
             'Content-Disposition': f'attachment; filename="{file.name}"',
             'X-Content-Type-Options': 'nosniff',
             'Cache-Control': 'private, no-store',

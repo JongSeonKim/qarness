@@ -13,6 +13,7 @@ import { useEnvironment, useServerConnection } from '@/domain/environment-contex
 import { PreviousPcNotice } from '@/domain/previous-pc-notice'
 import { noProject } from '@/domain/project-messages'
 import { noWrite } from '@/domain/round-messages'
+import { WriteLink } from '@/domain/write-link'
 import { Button } from '@/ui/button'
 
 function ChecklistStatus({ complete }: { complete: boolean }) {
@@ -193,9 +194,9 @@ export function StartChecklist({
           description={first ? projects.map((project) => project.name).join(', ') : noProject(user.isAdmin)}
           action={
             !first && user.isAdmin ? (
-              <RowAction label="프로젝트 만들기" describedBy={noticeId}>
-                <Link to="/admin/projects/new">프로젝트 만들기</Link>
-              </RowAction>
+              <WriteLink button="outline" className="ml-auto" to="/admin/projects/new">
+                프로젝트 만들기
+              </WriteLink>
             ) : undefined
           }
         />
@@ -219,11 +220,14 @@ export function StartChecklist({
           }
           action={
             caseProject && !hasCase ? (
-              <RowAction label="TC 만들기" describedBy={noticeId}>
-                <Link to={rounds.canCreateCase ? '/tcs/new' : '/tcs'} search={{ project: caseProject.key }}>
-                  TC 만들기
-                </Link>
-              </RowAction>
+              <WriteLink
+                button="outline"
+                className="ml-auto"
+                to={rounds.canCreateCase ? '/tcs/new' : '/tcs'}
+                search={{ project: caseProject.key }}
+              >
+                TC 만들기
+              </WriteLink>
             ) : undefined
           }
         />
