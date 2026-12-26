@@ -159,7 +159,7 @@ export function RunGrid({
     }
     const link = header?.querySelector('a')
     if (link?.contains(target)) event.preventDefault()
-    if (!isRunCaseClick(target, link)) return
+    else if (!isRunCaseClick(target)) return
     const attempt = latestAttempt(tc)
     if (!attempt) return
     tip.hide()

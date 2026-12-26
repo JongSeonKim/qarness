@@ -170,6 +170,25 @@ test('TC 이름과 여백은 최신 시도를 열고, 상세를 닫으면 그 �
   await waitFor(() => expect(held()).toHaveFocus())
 })
 
+test('상세의 글자를 고른 뒤 다른 TC 이름을 누르면 그 TC의 상세를 연다', async () => {
+  serve()
+  const { input } = show(address)
+  const view = within(await grid())
+  await input.click(view.getByRole('link', { name: 'QA-001 로그인' }))
+  const panel = within(await screen.findByRole('region', { name: '실행 상세' }))
+  const range = document.createRange()
+  range.selectNodeContents(panel.getByRole('heading', { name: 'QA-001 로그인' }))
+  const selection = window.getSelection()!
+  selection.removeAllRanges()
+  selection.addRange(range)
+  onTestFinished(() => selection.removeAllRanges())
+  expect(selection.toString()).toBe('QA-001 로그인')
+
+  fireEvent.click(view.getByRole('link', { name: 'QA-003 검색' }))
+
+  expect(await panel.findByRole('heading', { name: 'QA-003 검색' })).toBeVisible()
+})
+
 test('미실행 TC와 시도 사이 빈 칸에서는 상세를 열지 않는다', async () => {
   serve()
   const { input, router } = show(address)
