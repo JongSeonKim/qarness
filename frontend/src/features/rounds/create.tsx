@@ -14,8 +14,10 @@ import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
+import { revealErrorInMain, revealInMain } from '@/ui/main-scroll'
 import { SectionCard } from '@/ui/section-card'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
+import { StickyFormHeader } from '@/ui/sticky-form-header'
 import { useMountedRef } from '@/ui/use-mounted-ref'
 
 import { CreateRunDialog } from './create-run-dialog'
@@ -71,6 +73,16 @@ function validAddress(value: string) {
   }
 }
 
+function focusFirstError(fields: HTMLFieldSetElement | null) {
+  const field = fields?.querySelector<HTMLElement>('[aria-invalid="true"], [data-focus-error]')
+  if (!field) return false
+  const errorId = field.getAttribute('aria-describedby')
+  field.focus({ preventScroll: true })
+  revealErrorInMain(field, errorId ? document.getElementById(errorId) : null)
+  revealInMain(field)
+  return true
+}
+
 function RoundForm({
   project,
   user,
@@ -79,7 +91,11 @@ function RoundForm({
   data,
   failed,
   refresh,
-}: Props & { data: RoundOptions; failed: boolean; refresh: () => Promise<unknown> }) {
+}: Props & {
+  data: RoundOptions
+  failed: boolean
+  refresh: () => Promise<{ data: RoundOptions | undefined; isError: boolean }>
+}) {
   const navigate = useNavigate()
   const client = useQueryClient()
   const active = useMountedRef()
@@ -111,7 +127,16 @@ function RoundForm({
   const [dirty, setDirty] = useState(false)
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState('')
-  const [attempted, setAttempted] = useState(false)
+  const [failureView, setFailureView] = useState<{ canWrite: boolean; failed: boolean } | null>(null)
+  const revealedFailure = useRef(failureView)
+  const failureNotice = useRef<HTMLDivElement>(null)
+  const [attempts, setAttempts] = useState(0)
+  const attempted = attempts > 0
+  const fields = useRef<HTMLFieldSetElement>(null)
+  const invalidConfirmation = useRef(false)
+  useLayoutEffect(() => {
+    if (attempts) focusFirstError(fields.current)
+  }, [attempts])
   const heading = useRef<HTMLHeadingElement>(null)
   const returnFocus = useRef<HTMLInputElement | null>(null)
   useLayoutEffect(() => {
@@ -119,13 +144,28 @@ function RoundForm({
     if (document.activeElement === document.body) returnFocus.current?.focus()
     returnFocus.current = null
   }, [pending])
+  useLayoutEffect(() => {
+    // 재조회 결과가 폼에 반영된 뒤 새로 표시한 안내를 한 번만 보인다.
+    if (!failureView || failureView === revealedFailure.current) return
+    if (failureView.canWrite !== canWrite || failureView.failed !== failed) return
+    revealedFailure.current = failureView
+    revealInMain(failureNotice.current)
+  }, [canWrite, failed, failureView])
   const submitting = useRef(false)
   const composing = useRef(false)
+  const seenKeys = new Set<string>()
+  const targetErrors = defaults
+    ? []
+    : targets.map(({ key, url }) => {
+        const name = !/^[a-z][a-z0-9_]*$/.test(key) || seenKeys.has(key)
+        seenKeys.add(key)
+        return { name, address: !validAddress(url) }
+      })
   const validTargets = defaults
     ? !!data.sutUrls
-    : targets.length > 0 &&
-      new Set(targets.map((t) => t.key)).size === targets.length &&
-      targets.every((t) => /^[a-z][a-z0-9_]*$/.test(t.key) && validAddress(t.url))
+    : targets.length > 0 && targetErrors.every(({ name, address }) => !name && !address)
+  const invalidVersion = attempted && !version.trim()
+  const invalidTargets = attempted && !validTargets
   function edit() {
     setRetryWrite(null)
     setRemoved([])
@@ -161,7 +201,7 @@ function RoundForm({
   }
   /** 입력이 모두 있으면 만들 회차다. 빠진 것이 있으면 안내를 켠다. */
   function newRound(): RoundCreate | null {
-    setAttempted(true)
+    setAttempts((count) => count + 1)
     if (!validTargets || !version.trim() || !users.length) return null
     return {
       ...(name.trim() ? { name: name.trim() } : {}),
@@ -224,9 +264,10 @@ function RoundForm({
       })
     } catch (error) {
       if (!active.current || tabUser() !== user) return
+      let refreshed: Awaited<ReturnType<typeof refresh>> | undefined
       if (retryWrite && refusedResend(error)) {
         setRetryWrite(request)
-        if (error.status === 403) await refresh()
+        if (error.status === 403) refreshed = await refresh()
       } else if (!(error instanceof AccountError) || uncertain(error)) {
         setRetryWrite(request)
       } else if (error.code === 'DEFAULTS_CHANGED' || error.code === 'NOT_FOUND') {
@@ -235,10 +276,10 @@ function RoundForm({
             ? '프로젝트, 담당자 또는 TC를 찾을 수 없습니다. 선택을 확인하세요.'
             : '프로젝트 기본 SUT가 변경되었습니다. 대상 이름과 주소를 다시 확인한 뒤 회차를 만들어 주세요.',
         )
-        await refresh()
+        refreshed = await refresh()
       } else if (error.status === 403) {
         setMessage('회차 만들기 요청이 거절되었습니다. 다시 시도하세요.')
-        await refresh()
+        refreshed = await refresh()
       } else if (error.code === 'PROFILE_UNAVAILABLE') {
         rereadEnvironment(client, user)
         setMessage('이 회차에서 고른 프로필이 삭제됐습니다. 「내 회차 프로필」에서 다른 프로필을 고르세요.')
@@ -247,6 +288,7 @@ function RoundForm({
       } else {
         setMessage('회차 만들기 요청이 거절되었습니다.')
       }
+      setFailureView({ canWrite: refreshed?.data?.canWriteRounds ?? canWrite, failed: refreshed?.isError ?? failed })
     } finally {
       submitting.current = false
       if (active.current) setPending(false)
@@ -303,79 +345,85 @@ function RoundForm({
       }}
     >
       <LeaveGuard dirty={dirty} />
-      <div className="flex flex-wrap items-center gap-2">
-        <h1 ref={heading} tabIndex={-1} className="mr-auto outline-none focus-visible:outline-none">
-          회차 만들기
-        </h1>
-        <Button asChild variant="outline">
-          <Link to="/rounds" search={{ project: project.key, q, filter }}>
-            취소
-          </Link>
-        </Button>
-        <Button
-          ref={createButton}
-          type="submit"
-          variant={needsAccount ? 'default' : 'outline'}
-          className={lockedButtonClass}
-          aria-disabled={pending || failed || !canWrite}
-          aria-describedby={!canWrite ? 'write-info' : undefined}
-        >
-          {pending ? '만드는 중' : '회차 만들기'}
-        </Button>
-        {!needsAccount && (
+      <StickyFormHeader className="grid gap-2 py-1.5">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 ref={heading} tabIndex={-1} className="mr-auto min-w-0 text-lg leading-7 font-semibold outline-none">
+            회차 만들기
+          </h1>
+          <Button asChild variant="ghost">
+            <Link to="/rounds" search={{ project: project.key, q, filter }}>
+              취소
+            </Link>
+          </Button>
           <Button
-            ref={runButton}
-            type="button"
+            ref={createButton}
+            type="submit"
+            variant={needsAccount ? 'default' : 'outline'}
             className={lockedButtonClass}
-            aria-disabled={runHeld || !cases.length}
-            aria-describedby={
-              disconnected
-                ? connectionNoticeId
-                : !canWrite
-                  ? 'write-info'
-                  : retryWrite && !failed
-                    ? 'create-unknown'
-                    : runReason
-                      ? 'run-info'
-                      : undefined
-            }
-            onClick={() => {
-              if (!runHeld && cases.length && writable() && newRound()) setConfirming(true)
-            }}
+            aria-disabled={pending || failed || !canWrite}
+            aria-describedby={!canWrite ? 'write-info' : undefined}
           >
-            만들고 실행 ({cases.length})
+            {pending ? '만드는 중' : '회차 만들기'}
           </Button>
-        )}
-      </div>
-      {needsAccount && (
-        <p className="muted text-right text-xs">
-          테스트 계정이 필요한 대상({data.accountTargets.join(', ')})에서는 아직 TC 실행을 지원하지 않습니다.
-        </p>
-      )}
-      {runReason && (
-        <p id="run-info" role="status" className="muted text-right text-xs">
-          {runReason}
-        </p>
-      )}
-      {!canWrite && (
-        <p role="alert" id="write-info">
-          {noWrite}
-        </p>
-      )}
-      {failed && <Failure area="options" retry={() => void refresh()} />}
-      {canWrite && message && <p role="alert">{message}</p>}
-      {retryWrite && canWrite && !failed && (
-        <>
-          <p role="alert" id="create-unknown">
-            회차 생성 결과를 확인하지 못했습니다. 다시 시도하세요.
+          {!needsAccount && (
+            <Button
+              ref={runButton}
+              type="button"
+              className={lockedButtonClass}
+              aria-disabled={runHeld || !cases.length}
+              aria-describedby={
+                disconnected
+                  ? connectionNoticeId
+                  : !canWrite
+                    ? 'write-info'
+                    : retryWrite && !failed
+                      ? 'create-unknown'
+                      : runReason
+                        ? 'run-info'
+                        : undefined
+              }
+              onClick={() => {
+                if (!runHeld && cases.length && writable() && newRound()) setConfirming(true)
+              }}
+            >
+              만들고 실행 ({cases.length})
+            </Button>
+          )}
+        </div>
+        {needsAccount && (
+          <p className="muted text-right text-xs leading-4 [overflow-wrap:anywhere]">
+            테스트 계정이 필요한 대상({data.accountTargets.join(', ')})에서는 아직 TC 실행을 지원하지 않습니다.
           </p>
-          <Button onClick={() => heading.current?.focus()} className="self-start" variant="outline" type="submit">
-            다시 시도
-          </Button>
-        </>
+        )}
+        {runReason && (
+          <p id="run-info" role="status" className="muted text-right text-xs leading-4 [overflow-wrap:anywhere]">
+            {runReason}
+          </p>
+        )}
+      </StickyFormHeader>
+      {(!canWrite || failed || message || retryWrite) && (
+        <div ref={failureNotice} className="stack">
+          {!canWrite && (
+            <p role="alert" id="write-info">
+              {noWrite}
+            </p>
+          )}
+          {failed && <Failure area="options" retry={() => void refresh()} />}
+          {canWrite && message && <p role="alert">{message}</p>}
+          {canWrite && retryWrite && !failed && (
+            <>
+              <p role="alert" id="create-unknown">
+                회차 생성 결과를 확인하지 못했습니다. 다시 시도하세요.
+              </p>
+              <Button onClick={() => heading.current?.focus()} className="self-start" variant="outline" type="submit">
+                다시 시도
+              </Button>
+            </>
+          )}
+        </div>
       )}
       {removed.length > 0 && <p role="alert">더 이상 선택할 수 없어 제외했습니다. {removed.join(', ')}</p>}
-      <fieldset disabled={pending || !canWrite} className="stack min-w-0">
+      <fieldset ref={fields} disabled={pending || !canWrite} className="stack min-w-0">
         <SectionCard>
           <h2 className="text-sm leading-5 font-semibold">회차 정보</h2>
           <div className="grid gap-4 sm:grid-cols-3">
@@ -394,20 +442,27 @@ function RoundForm({
                 }}
               />
             </label>
-            <label>
-              SUT 버전
-              <Input
-                required
-                value={version}
-                onChange={(e) => {
-                  edit()
-                  setVersion(e.target.value)
-                }}
-                aria-invalid={attempted && !version.trim()}
-              />
-            </label>
+            <div className="grid content-start gap-2">
+              <label>
+                SUT 버전
+                <Input
+                  required
+                  value={version}
+                  onChange={(e) => {
+                    edit()
+                    setVersion(e.target.value)
+                  }}
+                  aria-invalid={invalidVersion}
+                  aria-describedby={invalidVersion ? 'sut-version-error' : undefined}
+                />
+              </label>
+              {invalidVersion && (
+                <p role="alert" id="sut-version-error">
+                  버전을 입력하세요.
+                </p>
+              )}
+            </div>
           </div>
-          {attempted && !version.trim() && <p role="alert">버전을 입력하세요.</p>}
           <SelectField className="grid gap-1">
             SUT 주소
             <Select
@@ -419,7 +474,12 @@ function RoundForm({
                 setDefaults(value === 'defaults')
               }}
             >
-              <SelectTrigger aria-label="SUT 주소" className="w-full">
+              <SelectTrigger
+                aria-label="SUT 주소"
+                className="w-full"
+                aria-invalid={invalidTargets && defaults}
+                aria-describedby={invalidTargets && defaults ? 'sut-target-error' : undefined}
+              >
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -450,6 +510,8 @@ function RoundForm({
                         if (node) names.current.set(t.id, node)
                         else names.current.delete(t.id)
                       }}
+                      aria-invalid={invalidTargets && targetErrors[i]?.name}
+                      aria-describedby={invalidTargets && targetErrors[i]?.name ? 'sut-target-error' : undefined}
                       value={t.key}
                       onChange={(e) => updateTarget(t.id, 'key', e.target.value)}
                     />
@@ -458,6 +520,8 @@ function RoundForm({
                     SUT 주소
                     <Input
                       placeholder="https://"
+                      aria-invalid={invalidTargets && targetErrors[i]?.address}
+                      aria-describedby={invalidTargets && targetErrors[i]?.address ? 'sut-target-error' : undefined}
                       value={t.url}
                       onChange={(e) => updateTarget(t.id, 'url', e.target.value)}
                     />
@@ -482,6 +546,8 @@ function RoundForm({
                 variant="outline"
                 type="button"
                 ref={addTarget}
+                data-focus-error={invalidTargets && !targets.length ? '' : undefined}
+                aria-describedby={invalidTargets && !targets.length ? 'sut-target-error' : undefined}
                 className="justify-self-start"
                 onClick={() => {
                   edit()
@@ -492,8 +558,8 @@ function RoundForm({
               </Button>
             </>
           )}
-          {attempted && !validTargets && (
-            <p role="alert">
+          {invalidTargets && (
+            <p role="alert" id="sut-target-error">
               {!targets.length
                 ? '테스트 대상을 한 개 이상 지정하세요.'
                 : 'SUT 이름은 영문 소문자로 시작하고 소문자, 숫자, 밑줄만 사용하세요. 중복되지 않는 이름과 HTTP(S) 주소를 입력하세요.'}
@@ -503,12 +569,23 @@ function RoundForm({
         </SectionCard>
         <SectionCard>
           <h2 className="text-sm leading-5 font-semibold">회차 담당자</h2>
-          {!users.length && <p role="alert">회차 담당자를 한 명 이상 선택하세요.</p>}
+          {!users.length && (
+            <p
+              role="alert"
+              id="assignees-error"
+              tabIndex={data.assigneeCandidates.length ? undefined : -1}
+              data-focus-error={data.assigneeCandidates.length ? undefined : ''}
+            >
+              회차 담당자를 한 명 이상 선택하세요.
+            </p>
+          )}
           <div className="flex flex-wrap gap-4">
             {data.assigneeCandidates.map((person) => (
               <label className="flex min-w-0 items-center gap-2 text-sm" key={person.userId}>
                 <Checkbox
                   checked={users.includes(person.userId)}
+                  aria-invalid={attempted && !users.length}
+                  aria-describedby={!users.length ? 'assignees-error' : undefined}
                   disabled={pending || !canWrite || (users.length === 1 && users[0] === person.userId)}
                   onCheckedChange={() => {
                     edit()
@@ -568,10 +645,15 @@ function RoundForm({
           choice={choice}
           cases={data.cases.filter((tc) => cases.includes(tc.tcId))}
           close={() => setConfirming(false)}
-          restore={() => (runButton.current ?? heading.current)?.focus()}
+          restore={() => {
+            const focused = invalidConfirmation.current && focusFirstError(fields.current)
+            invalidConfirmation.current = false
+            if (!focused) (runButton.current ?? heading.current)?.focus({ preventScroll: true })
+          }}
           confirm={(run) => {
             setConfirming(false)
             const body = newRound()
+            invalidConfirmation.current = !body
             if (body && writable()) void send({ body, id: crypto.randomUUID(), run })
           }}
         />
