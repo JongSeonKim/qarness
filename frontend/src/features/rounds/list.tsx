@@ -358,10 +358,7 @@ export function RoundDetail({ user, project, no, id, run }: Scope & { no: string
               >
                 {row.name ?? `${row.roundNo}회차`}
               </h1>
-              <div className="flex min-w-0 flex-wrap items-center gap-x-1 gap-y-1" {...lockFocus}>
-                <p className="min-w-0 text-xs leading-4">
-                  <strong>담당자</strong> {row.assignees.map((a) => a.email).join(', ')}
-                </p>
+              <div className="min-w-0" {...lockFocus}>
                 <RoundAction
                   key={row.roundId + 'team'}
                   row={row}

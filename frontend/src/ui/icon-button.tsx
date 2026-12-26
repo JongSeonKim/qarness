@@ -47,7 +47,7 @@ export function IconButton({
   )
 
   return (
-    <Tooltip open={tooltipOpen} onOpenChange={onTooltipOpenChange}>
+    <Tooltip disableHoverableContent open={tooltipOpen} onOpenChange={onTooltipOpenChange}>
       <TooltipTrigger asChild>{button}</TooltipTrigger>
       {tooltip !== false && <TooltipContent side="bottom">{tooltip}</TooltipContent>}
     </Tooltip>

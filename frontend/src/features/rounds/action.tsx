@@ -67,38 +67,60 @@ export function RoundAction(props: Props) {
     heading.current = event.currentTarget.closest('header')?.querySelector('h1,h2') ?? null
     setOpen(true)
   }
+  const lastEmail = row.assignees.at(-1)?.email ?? ''
+  const lastCharacter = Array.from(lastEmail).at(-1) ?? ''
+  const lockNotice = lock && (
+    <span id={id} className="muted">
+      {lock}
+    </span>
+  )
+
   return (
-    <div className={`flex min-w-0 flex-wrap items-center gap-2 ${kind === 'cases' ? 'ml-auto justify-end' : ''}`}>
+    <>
       {kind === 'cases' ? (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          ref={trigger}
-          disabled={!!lock}
-          aria-describedby={lock ? id : undefined}
-          onClick={openEditor}
-          {...(!lock ? offlineButton('outline') : undefined)}
-        >
-          TC 추가
-        </Button>
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            ref={trigger}
+            disabled={!!lock}
+            aria-describedby={lock ? id : undefined}
+            onClick={openEditor}
+            {...(!lock ? offlineButton('outline') : undefined)}
+          >
+            TC 추가
+          </Button>
+          {lockNotice}
+        </div>
       ) : (
-        <IconButton
-          label="담당자 변경"
-          tooltip={disconnected && !lock ? false : undefined}
-          ref={trigger}
-          blocked={!!lock}
-          aria-describedby={lock ? id : undefined}
-          onClick={openEditor}
-          {...(!lock ? offlineButton('ghost') : undefined)}
-        >
-          <Pencil aria-hidden="true" />
-        </IconButton>
-      )}
-      {lock && (
-        <span id={id} className="muted">
-          {lock}
-        </span>
+        <p className="text-xs leading-4 [overflow-wrap:anywhere]">
+          <strong>담당자</strong>{' '}
+          {row.assignees.length > 1 &&
+            `${row.assignees
+              .slice(0, -1)
+              .map((a) => a.email)
+              .join(', ')}, `}
+          <span className="inline-block max-w-full align-middle">
+            {lastEmail.slice(0, lastEmail.length - lastCharacter.length)}
+            {/* 한 이메일이 줄보다 길어도 마지막 글자와 버튼은 같은 줄에 둔다. */}
+            <span className="inline-flex items-center gap-1 align-middle whitespace-nowrap">
+              {lastCharacter}
+              <IconButton
+                label="담당자 변경"
+                tooltip={disconnected && !lock ? false : undefined}
+                ref={trigger}
+                blocked={!!lock}
+                aria-describedby={lock ? id : undefined}
+                onClick={openEditor}
+                {...(!lock ? offlineButton('ghost') : undefined)}
+              >
+                <Pencil aria-hidden="true" />
+              </IconButton>
+            </span>
+          </span>
+          {lock && <> {lockNotice}</>}
+        </p>
       )}
       {open && (
         <Editor
@@ -114,7 +136,7 @@ export function RoundAction(props: Props) {
           }}
         />
       )}
-    </div>
+    </>
   )
 }
 function Editor({

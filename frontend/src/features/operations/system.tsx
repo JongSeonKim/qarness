@@ -217,18 +217,13 @@ export function System({ userId }: { userId: string }) {
             variant="outline"
             size="icon"
             blocked={query.isFetching}
-            aria-describedby={query.isFetching ? 'system-refresh-status' : undefined}
             onClick={() => void query.refetch()}
           >
             <RefreshCw aria-hidden="true" />
           </IconButton>
         )}
       </PageHeader>
-      {query.isFetching && (
-        <p id="system-refresh-status" role="status" className={query.isPending ? undefined : 'sr-only'}>
-          시스템 정보를 불러오는 중
-        </p>
-      )}
+      {query.isPending && <p role="status">시스템 정보를 불러오는 중</p>}
       {query.isError ? (
         <div className="stack items-start rounded-[10px] border border-zinc-200 bg-white p-4">
           <p role="alert">{errorMessage(query.error)}</p>

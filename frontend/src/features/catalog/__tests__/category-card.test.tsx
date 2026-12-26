@@ -116,6 +116,18 @@ async function openCard(categories: () => CategoryItem[]) {
   return opened
 }
 
+test('분류 이름 변경 버튼에서 포인터를 떼면 말풍선이 닫혀 다음 분류를 편집할 수 있다', async () => {
+  const { card, input } = await openCard(() => [order, payment])
+  const first = card.getByRole('button', { name: '결제 이름 변경' })
+  await input.hover(first)
+  expect(await screen.findByRole('tooltip', { name: '결제 이름 변경' })).toBeVisible()
+  await input.unhover(first)
+  expect(screen.queryByRole('tooltip', { name: '결제 이름 변경' })).not.toBeInTheDocument()
+
+  await input.click(card.getByRole('button', { name: '주문 이름 변경' }))
+  expect(card.getByRole('textbox', { name: '주문의 새 이름' })).toHaveFocus()
+})
+
 test.each(['이름 변경', '삭제'])('분류 %s 창 대신 떠나기를 묻고 머무르면 입력과 연 자리를 복원한다', async (action) => {
   const { card, input, router } = await openCard(() => [order])
   await input.click(card.getByRole('button', { name: '분류 추가' }))
