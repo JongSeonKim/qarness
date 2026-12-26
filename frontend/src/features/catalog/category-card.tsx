@@ -149,6 +149,7 @@ export function CategoryCard({
   const [refusal, setRefusal] = useState<unknown>(null)
   const locked = saving || deleting
   const listRefused = isCatalogAccessDenied(list.error)
+  const showRefusal = listRefused || !!refusal
   const busy = useRef(false)
   const removalCheck = useRef<{ dismissed: boolean } | null>(null)
   const card = useRef<HTMLElement>(null)
@@ -569,12 +570,12 @@ export function CategoryCard({
           <div className="flex flex-wrap gap-2">{actions}</div>
         </div>
       )}
-      {(listRefused || !!refusal) && (
+      {showRefusal && (
         <div ref={refusalArea} tabIndex={-1} className="outline-none">
           <CatalogRefusalNotice error={listRefused ? list.error : refusal} />
         </div>
       )}
-      {!listRefused && list.isError && !list.isFetching && !(loaded && writeBlocked) && (
+      {!showRefusal && list.isError && !list.isFetching && !(loaded && writeBlocked) && (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="text-sm leading-5">
             분류를 불러오지 못했습니다.
