@@ -148,9 +148,13 @@ const attemptRow = (no: number) =>
 test('프로바이더 확인 대기에는 그 시도에 고정한 프로바이더를 적는다', async () => {
   // 지금 고른 프로필은 Claude Code다.
   serve([attempt({ waitReason: 'not_ready', waitProvider: 'codex' })])
-  show('/rounds/12?project=QA')
+  const page = show('/rounds/12?project=QA')
   expect(await screen.findByRole('cell', { name: /Codex CLI 확인 대기/ })).toBeVisible()
   expect(screen.getByRole('cell', { name: '없음' })).toBeVisible()
+
+  await page.input.click(name())
+  const detail = await panel()
+  expect(within(detail.querySelector('header')!).getByText('Codex CLI 확인 대기')).toBeVisible()
 })
 
 test('열어 둔 시도의 run.changed 신호만 받아도 상세를 다시 읽는다', async () => {
@@ -613,8 +617,8 @@ test('판정과 이유, 끝난 실행의 단계 결과별 건수와 펼친 관�
   expect(within(region).getByText('앞 단계가 실패해 실행하지 않았습니다.')).toBeVisible()
 })
 
-test('증거를 올리는 동안에도 실행 중으로 보이고 받은 단계 결과를 보인다', async () => {
-  serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })], {
+test('증거를 올리는 동안 받은 단계 결과를 보이고 연결 상태를 미확인하면 남은 파일을 알린다', async () => {
+  const state = serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })], {
     pendingEvidence: 2,
     steps: [
       step(1, '주문 조회', { outcome: 'passed', observation: '조회했다' }),
@@ -630,6 +634,13 @@ test('증거를 올리는 동안에도 실행 중으로 보이고 받은 단계 
   expect(within(region).getByText('통과')).toBeVisible()
   expect(within(region).getByText('실패')).toBeVisible()
   expect(within(region).getByRole('button', { name: /응답 확인/ })).toHaveAttribute('aria-expanded', 'false')
+
+  state.details = { ...state.details, daemonConnection: 'unconfirmed', deviceName: 'QA-Desktop', lastSeenAt: startedAt }
+  changed()
+  const notice = await within(region).findByText(/실행은 끝났지만 증거 파일 2개를 아직 받지 못했습니다/)
+  expect(notice).toHaveTextContent(
+    '이후로 QA-Desktop의 상태를 확인하지 못했습니다. 실행은 끝났지만 증거 파일 2개를 아직 받지 못했습니다. PC를 켜고 연결하세요. 다시 연결되면 남은 파일을 자동으로 받습니다.',
+  )
 })
 
 test('시작 뒤 중단된 실행은 기록된 단계 결과를 보이고 나머지에만 기록 없음을 보인다', async () => {
@@ -1909,11 +1920,12 @@ test('실행 상세가 거절되면 회차를 다시 읽지 못하는 동안 회
 })
 
 /** 강조를 건 칸의 글이다. */
-function highlights() {
+function highlights(targets?: Element[]) {
   const shown: string[] = []
   // jsdom에는 animate가 없다.
   Element.prototype.animate = function animate() {
     shown.push(this.textContent)
+    targets?.push(this)
     return {} as Animation
   }
   onTestFinished(() => void Reflect.deleteProperty(Element.prototype, 'animate'))
@@ -1921,9 +1933,10 @@ function highlights() {
 }
 
 test('다른 곳에서 바뀐 실행 상태와 판정 칸, 열어 둔 상세의 상태만 강조한다', async () => {
-  const shown = highlights()
+  const targets: Element[] = []
+  const shown = highlights(targets)
   const state = serve([startedRun()])
-  show(address)
+  const page = show(address)
   await within(await panel()).findAllByText('실행 중')
   expect(shown).toEqual([])
 
@@ -1931,6 +1944,20 @@ test('다른 곳에서 바뀐 실행 상태와 판정 칸, 열어 둔 상세의 
   changed()
   await waitFor(() => expect(shown).toHaveLength(3))
   expect(shown.filter((text) => text.includes('PASS'))).not.toHaveLength(0)
+
+  state.attempts = [...state.attempts, second({ status: 'running', startedAt })]
+  changed()
+  const trigger = await screen.findByRole('button', { name: /^시도 #1 PASS/ })
+  await page.input.click(trigger)
+  await page.input.click(attemptRow(2))
+  const selected = attemptTrigger(2)
+  expect(selected).toHaveAccessibleName(/^시도 #2 실행 중/)
+  targets.length = 0
+
+  state.attempts = [state.attempts[0]!, second({ status: 'recorded', verdict: 'FAIL', startedAt })]
+  changed()
+  await waitFor(() => expect(targets.some((node) => selected.contains(node) && node.textContent === 'FAIL')).toBe(true))
+  expect(selected).toHaveAccessibleName(/^시도 #2 FAIL/)
 })
 
 test('움직임을 줄인 설정과 다시 연결해 읽은 값은 강조하지 않는다', async () => {

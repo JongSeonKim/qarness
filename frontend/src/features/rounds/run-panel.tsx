@@ -35,10 +35,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/ui/tabs'
 
 import { OutcomeMark } from './attempt-marks'
 import {
+  connectionLostText,
   elapsedLabel,
   endNotice,
   exitNotice,
   neverStarted,
+  runEvidenceUpload,
   shortWait,
   stepCounts,
   stepMark,
@@ -249,7 +251,11 @@ export function RunPanel({
           {multiAttempt ? (
             <span className="sr-only">{attemptLabel(attempt)}</span>
           ) : (
-            <Highlight className="inline-flex" cell={`head:${attempt.runId}`} ids={[tc.tcId, attempt.runId]}>
+            <Highlight
+              className="-mx-1 -my-0.5 inline-flex rounded-sm px-1 py-0.5"
+              cell={`head:${attempt.runId}`}
+              ids={[tc.tcId, attempt.runId]}
+            >
               {attempt.verdict ? <VerdictMark verdict={attempt.verdict} /> : <StatusMark attempt={attempt} />}
             </Highlight>
           )}
@@ -776,18 +782,12 @@ function Notice({ detail, mine, cleanupButton }: { detail: RunDetail; mine: bool
       return <ExitBox notice={exit} deniedReason={denied} action={cleanupButton} />
     }
     if (detail.daemonConnection !== 'connected' || stop?.phase === 'delivery_pending') {
-      // PC에서 실행이 끝난 뒤에는 전달할 중단 요청이 없다.
-      const undelivered = stop && stop.phase !== 'evidence_pending'
-      const reconnect = mine ? 'PC를 켜고 연결하세요.' : '실행자에게 PC를 켜고 연결해 달라고 하세요.'
-      const next = undelivered
-        ? '연결되면 중단 요청을 전달합니다.'
-        : '다시 연결된 뒤 실행이 끝나면 결과를 확인할 수 있습니다.'
       return (
         <Alert variant="warning">
           <AlertTitle>PC와 연결이 끊겼습니다</AlertTitle>
           <p>
             <PcLastContact since={detail.lastSeenAt} pc={detail.deviceName ?? 'PC'} />
-            <Reason text={`실행은 PC에서 계속되고 있을 수 있습니다. ${reconnect} ${next}`} link={helpLink('offline')} />
+            <Reason text={connectionLostText(detail, mine)} link={helpLink('offline')} />
           </p>
         </Alert>
       )
@@ -796,8 +796,9 @@ function Notice({ detail, mine, cleanupButton }: { detail: RunDetail; mine: bool
     if (stop?.phase === 'terminating') {
       return <p>PC가 중단 요청을 받았습니다. 실행 프로그램이 끝났는지 확인하고 있습니다.</p>
     }
+    const files = runEvidenceUpload(detail)
     if (stop?.phase === 'evidence_pending') {
-      const count = stop.pendingEvidence ?? detail.pendingEvidence ?? 0
+      const count = files ?? 0
       return (
         <p>
           PC에서 실행이 끝났습니다. 증거 파일 {count}개를 올리고 있습니다. 모두 올리면 실행 상태가 「중단」으로
@@ -805,11 +806,8 @@ function Notice({ detail, mine, cleanupButton }: { detail: RunDetail; mine: bool
         </p>
       )
     }
-    if (detail.pendingEvidence && detail.pendingEvidence > 0) {
-      return <p>실행이 끝나 증거 파일 {detail.pendingEvidence}개를 올리고 있습니다.</p>
-    }
-    if (detail.pendingEvidence === null && detail.steps.some((step) => step.outcome)) {
-      return <p>실행이 끝나 증거 파일을 올리고 있습니다.</p>
+    if (files !== undefined) {
+      return <p>실행이 끝나 증거 파일{files === null ? '을' : ` ${files}개를`} 올리고 있습니다.</p>
     }
     return (
       <p>
