@@ -24,13 +24,11 @@ def id_in(
 def within(
     column: InstrumentedAttribute[int] | InstrumentedAttribute[int | None], ids: tuple[int, ...] | None
 ) -> ColumnElement[bool]:
-    """Keep every row when ``ids`` is None, as for an actor that reaches every project, else the rows in ``ids``."""
+    # None grants access to all projects. An empty collection must match none.
     return true() if ids is None else id_in(column, ids)
 
 
 def for_no_key_update[*Ts](stmt: Select[*Ts], *, of: _ForUpdateOfArgument | None = None) -> Select[*Ts]:
-    """Serialize writers while allowing FK checks, refreshing any ORM rows already in the session.
-
-    ``of`` limits the lock to the given tables when the statement joins rows it must not lock.
-    """
+    # FOR NO KEY UPDATE permits foreign-key checks. Refresh cached rows after waiting for the lock
+    # and use OF to avoid locking unrelated tables in joins.
     return stmt.with_for_update(key_share=True, of=of).execution_options(populate_existing=True)

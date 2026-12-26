@@ -13,7 +13,6 @@ async def latest_guide(db: AsyncSession, role: str) -> tuple[int, str] | None:
 
 
 async def evidence_rule(db: AsyncSession) -> tuple[int, str]:
-    """The revision and body of the evidence criteria in force: the highest revision."""
     rule = await guides_crud.latest_evidence_rule(db)
     if rule is None:
         raise ContractFailureError('UNAVAILABLE')

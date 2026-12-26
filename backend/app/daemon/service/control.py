@@ -1,5 +1,3 @@
-"""PC control message processing shared by HTTPS and WSS."""
-
 import base64
 import operator
 
@@ -98,7 +96,7 @@ _RETRYABLE = {
     'unavailable': True,
     'rate_limited': True,
 }
-# What names an offer the server acts on for the PC, and so must be serialized with everything done for the person.
+# Operations on offers must serialize with web actions for the same owner.
 _LOCKED_OPERATIONS = frozenset({
     'tasks.claim',
     'tasks.start',
@@ -111,14 +109,12 @@ _LOCKED_OPERATIONS = frozenset({
     'artifacts.status',
     'artifacts.fail',
 })
-# Nothing of these is received yet, so no offer they name is open to them.
+# These operations cannot act on offers, so they need no owner lock.
 _UNSERVED_OPERATIONS = frozenset({'tasks.cancel', 'artifacts.read'})
 
 
 @dataclass(frozen=True, slots=True)
 class _Server:
-    """What the running server was assembled with."""
-
     review_dispatch_enabled: bool
     person_tc_limit: int
     uploads: EvidenceUploads
@@ -128,7 +124,7 @@ class _Server:
 
 
 class _FinishReadyError(Exception):
-    """A finish left its precheck transaction to do its external work without one."""
+    # Unwind the precheck transaction before waiting for a finish slot or calling S3.
 
     def __init__(self, plan: task_artifacts.FinishPlan, envelope: RawControlEnvelope, session_id: str) -> None:
         super().__init__()
@@ -207,7 +203,7 @@ def _validated_request(envelope: RawControlEnvelope) -> ParsedControlRequest | N
 async def authenticate_websocket(
     factory: SessionFactory, *, token: object
 ) -> daemon_control.ControlCredential | ControlPlainError:
-    """Reject a control WebSocket upgrade before accepting the connection."""
+    # Refuse before the upgrade so the server can send an HTTP denial when ASGI supports it.
     now = daemon_control.now_utc()
     async with request_transaction(factory) as db:
         credential = await daemon_control.resolve_control_credential(db, token)
@@ -219,7 +215,7 @@ async def authenticate_websocket(
 
 
 async def accept_cancel_ack(factory: SessionFactory, *, token: object, notice: CancelNotice) -> None:
-    """Apply one tasks.cancel response frame; the connection is gone on failure, so only log the type."""
+    # An acknowledgement is one-way, so a failure here has no reply channel.
     try:
         await run_actions.acknowledge_cancel(factory, token=token, notice=notice)
     except Exception as exc:
@@ -340,7 +336,6 @@ async def handle_message(
     bucket: str,
     wake: task_wake.Wake,
 ) -> ControlOutcome:
-    """Apply the control processing order to one request frame or POST body."""
     handle = _handle_http_message if transport == 'http' else _handle_ws_message
     server = _Server(review_dispatch_enabled, person_tc_limit, uploads, upload_client, bucket, wake)
 
@@ -352,11 +347,11 @@ async def handle_message(
         except _FinishReadyError as deferred:
             return deferred
 
-    # A request is remembered only with what was committed for it.
+    # Publishing a request hash before commit would let a rollback cause a false replay conflict.
     admitted = AdmittedRequests(memory)
     outcome = await prepare(admitted)
     if isinstance(outcome, _FinishReadyError):
-        # The precheck transaction has ended. A queued replay can become settled while it waits.
+        # A previous finish can settle this replay while it waits for the slot. Repeat the precheck after waiting.
         queued = uploads.finish_slot.locked()
         async with uploads.finish_slot:
             if queued:
@@ -387,8 +382,7 @@ async def _finish_after_precheck(
 async def close_session(
     factory: SessionFactory, *, token: object, session_id: str, review_dispatch_enabled: bool
 ) -> None:
-    """Apply a normally closed WebSocket to the session it served."""
-    # The connection is already gone, so nobody is left to answer: a failure only leaves the signal to go stale.
+    # The socket is already closed. If recording the close fails, the heartbeat will eventually go stale.
     try:
         async with request_transaction(factory) as db:
             owner_id = await daemon_control.close_control_session(db, token=token, session_id=session_id)
@@ -474,9 +468,8 @@ async def _admit(
     epoch: int,
     memory: RecentRequests,
 ) -> daemon_control.SessionSnapshot | ControlReply:
-    """The current session when a request may be acted on, and otherwise the refusal to answer with."""
     session = await daemon_control.read_control_session(db, owner_id, epoch)
-    # A closed WebSocket does not end the session: the daemon may carry on over HTTPS until it negotiates again.
+    # Closing the WebSocket leaves the session usable over HTTPS until the next negotiation.
     if session is None or request.session_id is None or session.session_id != request.session_id:
         return _error_reply(envelope, 'stale_session', session_id=request.session_id)
     if request.op.startswith('artifacts.') and 'artifacts' not in session.capabilities:
@@ -540,8 +533,7 @@ async def _handle_task(
     memory: RecentRequests,
     server: _Server,
 ) -> ControlOutcome:
-    # What is done with offers is serialized with everything else done for the person, so the locks come before any
-    # check.
+    # Lock before admission because a concurrent web action can replace this PC.
     locked = await daemon_control.lock_control_credential(
         db, token=token, device_id=envelope.device_id, device_epoch=envelope.device_epoch
     )
@@ -639,13 +631,13 @@ async def _handle_claim(
     person_tc_limit: int,
 ) -> ControlOutcome:
     offer = None
-    # A session that negotiated no execution is kept only to compare what the PC holds.
+    # A PC without execution capability may still need to reconcile existing work.
     if 'exec' in session.capabilities:
         offer = await task_claims.claim(
             db,
             locked.owner_id,
             locked.epoch,
-            # Nothing new is given before the PC has compared what it holds.
+            # Reconcile held tasks before offering new ones to avoid overcommitting the PC.
             limit=claim.limit if session.reconciled else 0,
             held=claim.held_task_ids,
             person_limit=person_tc_limit,
@@ -790,7 +782,7 @@ async def _handle_progress(
 
 
 def _exec_output(output: dict[str, object]) -> execution_results.Output | None:
-    """The output as an execution result, if it is one. What is wrong with it is not logged: it may hold secrets."""
+    # Validation errors can include secrets from the submitted output.
     try:
         parsed = ExecOutput.model_validate(output)
     except ValidationError:

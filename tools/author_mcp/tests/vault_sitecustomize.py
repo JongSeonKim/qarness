@@ -1,5 +1,3 @@
-"""Supply a memory-backed credential store to the installed CLI during the isolated test."""
-
 import json
 import os
 import re
@@ -15,7 +13,7 @@ from qarness_author_mcp import settings
 
 
 class MemoryStore:
-    """Bridge to a test-owned store without putting credentials in the child's environment."""
+    # Use a parent-owned store so child processes never need credentials in their environment.
 
     def _exchange(self, request: dict) -> str | None:
         with socket.create_connection(
@@ -27,11 +25,9 @@ class MemoryStore:
                 return json.loads(stream.readline())
 
     def get_password(self, service: str, account: str) -> str | None:
-        """Get a credential from the parent test process."""
         return self._exchange({'service': service, 'account': account})
 
     def set_password(self, service: str, account: str, password: str) -> None:
-        """Store a credential in the parent test process's memory."""
         self._exchange({'service': service, 'account': account, 'password': password})
 
 

@@ -95,7 +95,7 @@ async def read_project(db: AsyncSession, project_id: UUID, scope: list[UUID] | N
 
 
 async def insert_project(db: AsyncSession, project: Project) -> None:
-    # Creation and future deletion use this lock when checking the prefix reservation.
+    # Prefix reservations span two tables, so a unique index on projects alone cannot protect this check.
     await db.execute(select(func.pg_advisory_xact_lock(0x7161726E657373)))
     if await db.scalar(select(ProjectDeletion.project_id).where(ProjectDeletion.project_key == project.project_key)):
         raise ProjectKeyTakenError

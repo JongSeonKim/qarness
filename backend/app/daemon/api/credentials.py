@@ -1,5 +1,4 @@
 def bearer_token(value: str | None) -> str | None:
-    """Read the device credential of an Authorization header, or None when it does not carry one."""
     if not value:
         return None
     scheme, separator, token = value.partition(' ')

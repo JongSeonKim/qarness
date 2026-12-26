@@ -80,7 +80,7 @@ def _repeats_an_id(body: dict) -> bool:
 
 
 def _sort_category_ids(body: dict) -> dict:
-    """Send a validated category selection in UUID order. An omitted selection stays omitted."""
+    # An omitted selection inherits the base categories. Sending an empty list would clear them.
     replacement = body['replacement']
     if body['entity'] != 'tc' or 'categoryIds' not in replacement:
         return body

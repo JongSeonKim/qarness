@@ -111,7 +111,6 @@ async def _resolve_resume_reference(
     known_account_ref: str | None,
     known_device_epoch: int | None,
 ) -> DaemonRegistration | None:
-    """Find the registration a resume asks for, ended or not."""
     if previous_request_id is not None:
         parsed = _parse_uuid(previous_request_id)
         if parsed is None:
@@ -136,7 +135,7 @@ async def _resolve_resume_reference(
 
 
 def _proves_device(target: DaemonRegistration, credential: str | None) -> bool:
-    """Whether prepare carried the credential of this live registration; an expired one still proves the PC."""
+    # An expired credential can still prove device identity for renewal of a live registration.
     digest = _credential_digest(credential)
     return target.retired_at is None and digest is not None and compare_digest(digest, target.credential_hash)
 
@@ -351,8 +350,8 @@ async def _replacement_details(
     previous = await daemon_crud.read_registration(db, owner_id, pairing.approved_epoch)
     if previous is None:
         return None, None
-    # Only the exchange of a later approval replaces a registration, and ending one any other way after this approval
-    # closes the request. So the reason tells whether it had already ended, whatever the clock read at each step.
+    # A later replacement can leave this approval visible, but other retirements close it.
+    # Use the retirement reason to determine the order even when timestamps coincide.
     retired_before = previous.retired_at is not None and previous.retire_reason != 'replaced'
     replaces = daemon_domain.replaces_for(
         previous_retired_before_approval=retired_before, same_device=previous.device_id == pairing.device_id
@@ -365,7 +364,6 @@ def _generation(latest: DaemonRegistration | None) -> int:
 
 
 def _holds_other_device(pairing: DaemonPairing, registration: DaemonRegistration | None) -> bool:
-    """Whether a plain registration would collide with another PC that is still registered."""
     return (
         pairing.intent == 'register'
         and registration is not None
@@ -500,7 +498,7 @@ async def read_pairing(
 async def _lock_open_pairing(
     db: AsyncSession, *, actor_id: UUID, pairing_id: str
 ) -> DaemonPairing | daemon_domain.Refusal:
-    """Lock a request the person can still decide; its deadline is judged by the caller after its own locks."""
+    # Check expiry after acquiring all required locks because the request may expire while waiting.
     accessible = await _accessible_pairing(db, pairing_id, actor_id)
     if isinstance(accessible, daemon_domain.Refusal):
         return accessible
@@ -534,7 +532,7 @@ async def approve(
         target = await _resume_target(db, pairing, lock=True)
         if target is None or target.retired_at is not None:
             return daemon_domain.Refusal('registration_conflict')
-    # What the screen was told may no longer hold, so an approval nobody confirmed is judged again under the locks.
+    # Recheck automatic approval under lock because the registration may have changed since the prompt.
     if automatic and not _auto_approvable(pairing, target):
         return daemon_domain.Refusal('registration_conflict')
     if expected_generation != current_generation:
@@ -954,7 +952,7 @@ def _retire(registration: DaemonRegistration, reason: str, now: datetime) -> Non
 async def _close_requests(
     db: AsyncSession, owner_id: UUID, *, states: tuple[str, ...], intents: tuple[str, ...], now: datetime
 ) -> None:
-    """Fail the owner's requests that could still be exchanged; one past its deadline already reads as ended."""
+    # Leave expired requests alone so a later account change cannot mask their expiry.
     for pairing in await daemon_crud.lock_owner_pairings(db, owner_id, states=states, intents=intents, now=now):
         if pairing.state == 'approved':
             assert pairing.approved_at is not None
@@ -969,10 +967,7 @@ async def _close_requests(
 async def revoke(
     db: AsyncSession, owner_id: UUID, *, device_id: str, expected_generation: int
 ) -> daemon_domain.RetiredDevice | daemon_domain.Refusal | None:
-    """Disconnect the owner's current PC, or return None when that generation is already disconnected.
-
-    The caller holds the account lock.
-    """
+    # The caller must lock the account before this function locks the daemon owner.
     await lock_view(db, owner_id)
     latest = await daemon_crud.read_latest_registration(db, owner_id, lock=True)
     if latest is None or (latest.epoch, latest.device_id) != (expected_generation, device_id):
@@ -988,10 +983,7 @@ async def revoke(
 
 
 async def retire_for_disabled_account(db: AsyncSession, owner_id: UUID) -> daemon_domain.RetiredDevice | None:
-    """Close a disabled account's open requests and end its registration, if it has one.
-
-    The caller holds the account lock.
-    """
+    # The caller must lock the account before this function locks the daemon owner.
     await lock_view(db, owner_id)
     active = await daemon_crud.read_active_registration(db, owner_id, lock=True)
     now = daemon_control.now_utc()
@@ -1007,5 +999,5 @@ async def retire_for_disabled_account(db: AsyncSession, owner_id: UUID) -> daemo
 
 
 async def lock_registration(db: AsyncSession, owner_id: UUID) -> None:
-    """Lock the owner's current registration, if any, after its daemon owner."""
+    # Lock the daemon owner first so registration changes cannot race this lookup.
     await daemon_crud.read_latest_registration(db, owner_id, lock=True)

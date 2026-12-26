@@ -1,5 +1,3 @@
-"""Command line entry point for the standalone mock daemon."""
-
 import argparse
 import signal
 import sys
@@ -56,7 +54,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _stop_on_signals() -> threading.Event:
-    """Stop the run loop on Ctrl-C or SIGTERM so that it closes its connection normally."""
+    # Let the run loop close the connection normally so the controller can distinguish shutdown from a lost link.
     stop_event = threading.Event()
     for number in (signal.SIGINT, signal.SIGTERM):
         signal.signal(number, lambda _number, _frame: stop_event.set())

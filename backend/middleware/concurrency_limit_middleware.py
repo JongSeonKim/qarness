@@ -1,19 +1,5 @@
-"""ASGI middleware capping the HTTP requests one worker runs at once.
-
-granian's ``--backpressure`` caps connections, not requests: behind nginx keepalive
-idle pooled connections hold its permits, and connections past it wait in the
-kernel accept queue with no time limit. This middleware counts requests instead.
-Past the cap a request waits, first come first served, for a slot; when the wait
-queue is full or the wait outlasts its limit, the request is refused with 503
-before the application sees it, so a refused request never ran and is safe to
-send again.
-
-Routes that hold their slot while waiting on an external service (object storage)
-declare ``ExternalIoRoute`` and get a class of their own, so a slow
-dependency fills only that class. WebSocket connections have a separate cap of
-their own for the life of the connection, so they never take HTTP request slots.
-Lifespan, the health probes, and routes declaring ``UncappedRoute`` are never counted.
-"""
+# Idle keep-alive connections can exhaust a connection cap. Count active requests so each worker
+# can bound queue time and isolate long-lived WebSockets from HTTP traffic.
 
 from __future__ import annotations
 
@@ -41,15 +27,11 @@ if TYPE_CHECKING:
     from starlette.types import ASGIApp, Receive, Scope, Send
 
 _RETRY_AFTER_SECONDS = 1
-# Seconds between the warnings a busy class logs; quiet intervals log nothing.
 _REPORT_INTERVAL_SECONDS = 10.0
 
 
 class ExternalIoRoute:
-    """Route dependency marker placing the endpoint in the external I/O concurrency class.
-
-    Inspected at startup by ``collect_external_io_paths``. No-op during request execution.
-    """
+    # Isolate slow storage calls so they cannot exhaust the slots for ordinary requests.
 
     async def __call__(self) -> None:
         # A coroutine so FastAPI does not hop to the threadpool for a no-op.
@@ -57,12 +39,7 @@ class ExternalIoRoute:
 
 
 class UncappedRoute:
-    """Route dependency marker leaving the endpoint outside every concurrency class.
-
-    For a page the browser opens itself, where a 503 JSON body would be the page, and for a stream that stays open
-    and is admitted against a limit of its own.
-    Inspected at startup by ``collect_uncapped_paths``. No-op during request execution.
-    """
+    # Long-lived event streams have their own admission limit and would tie up ordinary request slots.
 
     async def __call__(self) -> None:
         # A coroutine so FastAPI does not hop to the threadpool for a no-op.
@@ -81,18 +58,14 @@ def _collect_marked_paths(router: APIRouter, marker: type) -> frozenset[str]:
 
 
 def collect_external_io_paths(router: APIRouter) -> frozenset[str]:
-    """Extract the route paths that declare ``ExternalIoRoute`` from an APIRouter."""
     return _collect_marked_paths(router, ExternalIoRoute)
 
 
 def collect_uncapped_paths(router: APIRouter) -> frozenset[str]:
-    """Extract the route paths that declare ``UncappedRoute`` from an APIRouter."""
     return _collect_marked_paths(router, UncappedRoute)
 
 
 class _PathSet:
-    """Concrete paths and route templates matched against a request path."""
-
     def __init__(self, paths: Collection[str]) -> None:
         self._exact = frozenset(path for path in paths if '{' not in path)
         self._patterns = tuple(compile_path(path)[0] for path in paths if '{' in path)
@@ -102,8 +75,6 @@ class _PathSet:
 
 
 class _ConcurrencyClass:
-    """Slots and wait queue of one request class, with counters since the last report."""
-
     def __init__(self, name: str, *, limit: int, queue_limit: int, queue_timeout: float) -> None:
         self.name = name
         self.limit = limit
@@ -123,7 +94,6 @@ class _ConcurrencyClass:
         self.held_seconds = 0.0
 
     async def enter(self) -> bool:
-        """Take a slot, waiting in arrival order when none is free; ``False`` means refuse."""
         # asyncio.Semaphore is FIFO and reports locked while others wait, so a newcomer never jumps the queue.
         if self._slots.locked():
             if self._waiting >= self._queue_limit:
@@ -154,7 +124,6 @@ class _ConcurrencyClass:
         self._slots.release()
 
     def report(self, elapsed: float) -> None:
-        """Warn when requests waited or were refused since the last report, then start over."""
         if self.waited or self.refused:
             log.warning(
                 'Request concurrency [{}] busy over {:.0f}s: limit={} mean_in_flight={:.1f} peak_in_flight={} '
@@ -184,10 +153,7 @@ def _busy_body(*, v1: bool) -> bytes:
 
 
 class RequestConcurrencyLimitMiddleware:
-    """Cap the HTTP requests a worker runs at once, per request class.
-
-    ``limit`` 0 passes every request straight through.
-    """
+    # WebSockets must still be capped independently when limit=0 disables both HTTP classes.
 
     def __init__(
         self,
@@ -202,7 +168,6 @@ class RequestConcurrencyLimitMiddleware:
         websocket_limit: int = 64,
     ) -> None:
         self.app = app
-        # (default, external I/O); None when the HTTP cap is off.
         self._classes: tuple[_ConcurrencyClass, _ConcurrencyClass] | None = None
         if limit > 0:
             self._classes = (
@@ -277,11 +242,7 @@ class RequestConcurrencyLimitMiddleware:
 
     @staticmethod
     async def _refuse(send: Send, *, v1: bool = False) -> None:
-        """Send the 503 refusal of a request that never reached the application.
-
-        Executes before context initialization and locale negotiation, using default
-        locale formatting and omitting trace context.
-        """
+        # Refuse before calling the app so even a write can be retried without duplicating its effects.
         body = _busy_body(v1=v1)
         await send({
             'type': 'http.response.start',
@@ -297,7 +258,6 @@ class RequestConcurrencyLimitMiddleware:
 
     @staticmethod
     async def _refuse_websocket(send: Send, scope: Scope, *, v1: bool = False) -> None:
-        """Refuse a WebSocket upgrade when the request class has no free slot."""
         body = _busy_body(v1=v1)
         if 'websocket.http.response' in scope.get('extensions', {}):
             await send({

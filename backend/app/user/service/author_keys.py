@@ -28,7 +28,7 @@ async def read_status(db: AsyncSession, owner_id: UUID) -> KeyStatus | None:
 
 
 async def _personal_account_for_write(db: AsyncSession, owner_id: UUID, *, create: bool = False) -> user_model.Account:
-    # The caller holds the human account lock before reading or creating the personal account.
+    # Lock the human account first because a missing personal account has no row to lock.
     account = await author_keys_crud.personal_account(db, owner_id, lock=True)
     if account is None and create:
         return await author_keys_crud.create_personal_account(db, owner_id)

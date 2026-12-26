@@ -1,5 +1,3 @@
-"""Loopback callback listener implementing the PC control callback rules."""
-
 import threading
 import time
 
@@ -189,8 +187,6 @@ class _CallbackHandler(BaseHTTPRequestHandler):
 
 
 class CallbackListener:
-    """Run one local callback listener until success, expiry or close."""
-
     def __init__(
         self,
         *,
@@ -219,7 +215,6 @@ class CallbackListener:
         return self
 
     def wait(self, timeout: float, stop_event: threading.Event | None = None) -> CallbackOutcome | None:
-        """Return the callback, or ``None`` when the time is up or ``stop_event`` is set first."""
         deadline = time.monotonic() + timeout
         while True:
             remaining = max(0.0, deadline - time.monotonic())

@@ -49,7 +49,7 @@ def record_account_event(
         db,
         system_model.Audit(
             id=uuid4(),
-            # Left out, the database stamps the row itself.
+            # Omit an unspecified timestamp so the database default applies.
             **({} if at is None else {'at': at}),
             event=event,
             source=source,
@@ -163,7 +163,7 @@ def record_category_event(
     request_id: UUID,
     private: Mapping[str, object],
 ) -> None:
-    """Record a category change. ``private`` is kept with the event and never returned by the audit view."""
+    # The audit view must omit private category details even though they share the metadata column.
     audit_crud.insert_event(
         db,
         system_model.Audit(
@@ -256,7 +256,7 @@ def record_daemon_connection(
 def record_defaults_saved(
     db: AsyncSession, *, actor_id: UUID, actor_role: ActorRole, request_id: UUID, at: datetime
 ) -> None:
-    """Record that a person saved their own profile or provider setting, without what was saved."""
+    # Keep personal settings out of the audit log.
     audit_crud.insert_event(
         db,
         system_model.Audit(

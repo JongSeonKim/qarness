@@ -1,5 +1,3 @@
-"""Check repository boundaries that the Python import graph does not cover."""
-
 import ast
 import os
 import re
@@ -37,7 +35,6 @@ THIS_REPO = re.compile(r'jongseonkim/qarness|\$\{\{\s*github\.repository\s*\}\}'
 
 
 def absolute_imports(tree: ast.AST) -> Iterator[tuple[str, int]]:
-    """Yield absolute import names and source line numbers."""
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -74,7 +71,6 @@ def python_violations(path: str, source: bytes) -> Iterator[str]:
 
 
 def _dynamic_violations(path: str, tree: ast.AST) -> Iterator[str]:
-    # Track import statements and their aliases. Arbitrary variable assignments are outside this check.
     module_aliases = {'importlib': 'importlib', 'builtins': 'builtins'}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -165,7 +161,6 @@ def _verification_policy(workflow: dict[str, Any], relative: Path) -> Iterator[s
 
 
 def _shell_commands(script: str) -> Iterator[list[str]]:
-    # Parse literal shell words across line continuations and command separators.
     script = re.sub(r'\$\{\{\s*github\.workspace\s*\}\}|\$\{GITHUB_WORKSPACE\}|\$GITHUB_WORKSPACE\b', '.', script)
     script = re.sub(r'\$\{\{.*?\}\}', 'ACTION_EXPRESSION', script, flags=re.DOTALL).replace('\\\n', ' ')
     for line in script.splitlines():
@@ -232,7 +227,6 @@ def _external_git(args: list[str]) -> bool:
     return False
 
 
-# Value-taking Docker build options. Only the context and explicit source options are checked.
 _BUILD_VALUE_OPTIONS = frozenset(
     """
     -f -m -o -t --add-host --allow --annotation --attest --build-arg --build-context --builder
@@ -345,7 +339,6 @@ def _text_violations(relative: str, content: bytes) -> Iterator[str]:
 
 
 def check(root: Path) -> Iterator[str]:
-    """Check tracked sources, workflow settings, and dependency paths."""
     index = subprocess.run(['git', 'ls-files', '--stage', '-z'], cwd=root, check=True, capture_output=True)
     workflows = root / '.github/workflows'
     for path in sorted([*workflows.glob('*.yml'), *workflows.glob('*.yaml')]):

@@ -1,5 +1,3 @@
-"""Contract constants defined once for the standalone mock daemon."""
-
 CLI_VERSION = 'mock'
 REQUEST_TTL_SECONDS = 300
 RESPONSE_TIMEOUT_SECONDS = 10
@@ -61,7 +59,6 @@ LOGIN_EXPIRED_PROVIDER = 'claude_code'
 LATE_SAMPLE_SECONDS = 60
 SILENCE_SECONDS = 100
 DEVICE_NAME_PREFIX = '모의 · '
-# How long a task stays running, long enough to be seen on the screens.
 EXECUTE_SECONDS = 3
 SLOW_SECONDS = 180
 STOP_RESULT_SECONDS = 2

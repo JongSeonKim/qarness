@@ -31,7 +31,6 @@ def parse_case_replacement(payload: dict[str, object], *, new: bool) -> tuple[Ca
 
 
 def keeps_categories(payload: dict[str, object]) -> bool:
-    """A replacement without ``categoryIds`` keeps the categories of its base revision."""
     return 'categoryIds' not in payload
 
 
@@ -43,7 +42,6 @@ def category_fields(refs: tuple[CategoryRef, ...]) -> dict[str, object]:
 
 
 def parse_stored_case_replacement(payload: dict[str, object], *, new: bool) -> CaseContent:
-    """Read a saved proposal back as input, leaving out the names recorded at submission."""
     return parse_case_replacement({key: value for key, value in payload.items() if key != 'categories'}, new=new)[0]
 
 

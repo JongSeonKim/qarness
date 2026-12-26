@@ -21,8 +21,6 @@ def display_address(host: str, port: int | None) -> str:
 
 
 class Settings(BaseSettings):
-    """Deployment settings read from the environment and `backend/.env`."""
-
     model_config = SettingsConfigDict(
         hide_input_in_errors=True,
         env_file=None if os.getenv('TEST_ENV') == 'true' else ENV_FILE_PATH,
@@ -32,21 +30,14 @@ class Settings(BaseSettings):
 
     @classmethod
     def from_environment(cls) -> Settings:
-        # BaseSettings supplies required fields from the configured settings sources.
         return cls()
 
-    ##################################################
-    # HTTP
-    ##################################################
-
-    # FastAPI
     FASTAPI_TITLE: str = 'qarness-web'
     FASTAPI_DESCRIPTION: str = 'qarness-web QA 하네스 컨트롤러'
     FASTAPI_API_V1_PATH: str = '/api/v1'
     FASTAPI_DOCS_URL: str = '/docs'
     FASTAPI_REDOC_URL: str = '/redoc'
     FASTAPI_OPENAPI_URL: str | None = '/openapi'
-    # CORS
     MIDDLEWARE_CORS: bool = True
     CORS_ALLOWED_ORIGINS: list[str] = [
         'http://127.0.0.1:59010',
@@ -54,38 +45,24 @@ class Settings(BaseSettings):
     ]
     CORS_EXPOSE_HEADERS: list[str] = ['X-Request-ID', 'Retry-After']
 
-    # Per-worker request caps, including separate classes for external I/O and WebSockets.
+    # These limits apply per worker, so adding workers also increases total capacity.
     REQUEST_CONCURRENCY_LIMIT: int = Field(default=64, ge=0)
     REQUEST_CONCURRENCY_IO_LIMIT: int = Field(default=32, gt=0)
     REQUEST_CONCURRENCY_WEBSOCKET_LIMIT: int = Field(default=64, ge=0)
     REQUEST_CONCURRENCY_QUEUE_LIMIT: int = Field(default=400, ge=0)
     REQUEST_CONCURRENCY_QUEUE_TIMEOUT_SECONDS: PositiveFloat = 1.0
 
-    # Where the built web screen is; a path relative to the repository root.
     FRONTEND_DIST_DIR: Path | None = None
     PUBLIC_ORIGIN: str = ''
     WEB_HOST: str = '127.0.0.1'
-    # The header in which the proxy in front of this deployment writes the visitor's address. Set it only when
-    # every request passes that proxy and it replaces a value the visitor sent. Empty ignores such headers.
+    # Only trust a header if every request crosses a proxy that overwrites any client-supplied value.
     CLIENT_IP_HEADER: str = Field(default='', pattern=r'^[A-Za-z0-9-]*$')
 
-    ##################################################
-    # Agent execution
-    ##################################################
-
-    # While off, automatic review is held: it is judged as review_held and never dispatched.
     REVIEW_DISPATCH_ENABLED: bool = False
-    # How many TC runs one person may hold at once across all projects. Lowering it leaves what is held in place.
+    # Lowering the limit must not interrupt runs already held across projects.
     PERSON_TC_LIMIT: int = Field(default=4, ge=1)
 
-    ##################################################
-    # Instance
-    ##################################################
-
-    # Names this deployment in /status.
     INSTANCE_ID: str = Field(min_length=1)
-    # The source revision the running code was built from, reported by /status. The image bakes in the value
-    # its build was given; a process run from a checkout sets it in its environment.
     BUILD_COMMIT: str = Field(min_length=1)
     INSTALL_GUIDE_URL: str | None = Field(default=None, validation_alias='QARNESS_INSTALL_GUIDE_URL', repr=False)
     INSTALL_GUIDE_AUDIT_FILE: Path | None = Field(default=None, validation_alias='QARNESS_INSTALL_GUIDE_AUDIT_FILE')
@@ -97,20 +74,12 @@ class Settings(BaseSettings):
     SUT_SECRET_VERSIONS: dict[str, UUID] = Field(default_factory=dict)
     DEPLOYMENT_CHANNEL: Literal['test', 'production'] = 'test'
 
-    ##################################################
-    # Evidence storage
-    ##################################################
-
     EVIDENCE_MAX_BYTES: int = Field(default=50 * 1024 * 1024, gt=0)
     S3_ENDPOINT_URL: str = 'http://127.0.0.1:59012'
     S3_REGION: str = 'us-east-1'
     S3_BUCKET: str = 'qarness-web-evidence'
     S3_ACCESS_KEY_ID: SecretStr | None = Field(default=None, repr=False)
     S3_SECRET_ACCESS_KEY: SecretStr | None = Field(default=None, repr=False)
-
-    ##################################################
-    # Authentication
-    ##################################################
 
     JWT_SIGNING_KEY: SecretStr | None = Field(default=None, repr=False)
     JWT_PREVIOUS_SIGNING_KEY: SecretStr | None = Field(default=None, repr=False)
@@ -149,7 +118,6 @@ class Settings(BaseSettings):
     @field_validator('WEB_HOST')
     @classmethod
     def local_web_host(cls, value: str, info: ValidationInfo) -> str:
-        """Accept a localhost DNS name or a loopback IP as the SPA redirect destination."""
         if info.data.get('PUBLIC_ORIGIN'):
             return ''
         if len(value) > 253:
@@ -180,10 +148,6 @@ class Settings(BaseSettings):
         if self.JWT_PREVIOUS_SIGNING_KEY == self.JWT_SIGNING_KEY:
             raise ValueError('JWT signing keys must differ')
 
-    ##################################################
-    # Database (PostgreSQL)
-    ##################################################
-
     DATABASE_HOST: str
     DATABASE_PORT: int
     DATABASE_USER: str
@@ -198,10 +162,6 @@ class Settings(BaseSettings):
     DATABASE_POOL_TIMEOUT: int = 30
     DATABASE_POOL_RECYCLE: int = 3600
 
-    ##################################################
-    # Logging and observability
-    ##################################################
-
     LOG_FORMAT: str = (
         '<green>{time:YYYY-MM-DD HH:mm:ss.SSS}</> | <lvl>{level: <8}</> | <cyan>{request_id}</> | <lvl>{message}</>'
     )
@@ -215,7 +175,6 @@ class Settings(BaseSettings):
     TRACE_ID_LOG_LENGTH: int = 32
     TRACE_ID_LOG_DEFAULT_VALUE: str = '-'
 
-    # Time
     DATETIME_TIMEZONE: str = 'Asia/Seoul'
 
 

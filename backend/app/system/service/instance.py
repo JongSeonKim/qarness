@@ -12,5 +12,4 @@ async def read_instance_id(db: AsyncSession, *, lock: bool = False) -> str | Non
 
 
 async def read_instance_with_check(db: AsyncSession, check: Predicate) -> tuple[str | None, bool]:
-    """Evaluate a caller's condition in the same statement as the instance read."""
     return await instance_crud.read_instance_with_check(db, check)

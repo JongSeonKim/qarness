@@ -22,11 +22,11 @@ _REUSE_SECONDS = 30
 
 
 class EvidenceBucketOwnerMismatchError(Exception):
-    """The bucket has a marker for another instance."""
+    pass
 
 
 class InvalidEvidenceBucketMarkerError(ValueError):
-    """The bucket marker is empty or exceeds the size limit."""
+    pass
 
 
 def evidence_failure_reason(
@@ -109,11 +109,6 @@ async def check_evidence_storage(storage: S3Client | None, bucket: str, instance
 
 
 class EvidenceStorageCheck:
-    """Check the marker for one client, bucket and instance ID, reusing a success for a short time.
-
-    Overlapping calls share one read. A fresh call always reads by itself. Failures are not remembered.
-    """
-
     def __init__(
         self, storage: S3Client | None, bucket: str, instance_id: str, *, clock: Callable[[], float] = monotonic
     ) -> None:

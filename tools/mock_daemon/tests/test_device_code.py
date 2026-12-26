@@ -188,7 +188,6 @@ class DeviceCodeConnectTest(unittest.TestCase):
                     self._connect(controller, error, device_code=True)
                 self.assertIn('run connect --new', str(raised.exception))
 
-        # The screen that finds no registration can only be closed, which reads as a cancellation.
         for profile, state, hinted in (('closed', stored, True), ('closed-register', {}, False)):
             with self.subTest(profile=profile), FakeController() as controller:
                 write_state(profile_paths(profile, home=self.home), {'server_origin': controller.origin, **state})

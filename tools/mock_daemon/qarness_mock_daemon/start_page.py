@@ -1,5 +1,3 @@
-"""Local browser start page that posts the authorize form to the controller."""
-
 import html
 import threading
 
@@ -99,8 +97,6 @@ def render_start_page(
 
 
 class StartPageServer:
-    """Serve the local start form until the mock daemon finishes the flow."""
-
     def __init__(self, *, page: str, port: int = 0) -> None:
         self._server = _StartServer(('127.0.0.1', port), page=page)
         self.port = cast('int', self._server.server_address[1])

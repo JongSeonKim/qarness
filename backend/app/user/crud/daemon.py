@@ -70,7 +70,7 @@ async def lock_owner_pairings(
             DaemonPairing.owner_id == owner_id,
             DaemonPairing.state.in_(states),
             DaemonPairing.intent.in_(intents),
-            # A purge only locks rows past their deadline, so this never waits for one.
+            # Skip expired rows to avoid contending with the pairing purge.
             DaemonPairing.expires_at > now,
         )
         .order_by(DaemonPairing.id)
@@ -163,7 +163,6 @@ async def list_registrations(db: AsyncSession, owner_id: UUID) -> list[DaemonReg
 async def read_environment_snapshot(
     db: AsyncSession, owner_id: UUID
 ) -> tuple[DaemonOwner, list[DaemonRegistration], DaemonSession | None, DaemonObservation | None] | None:
-    """Keep the full registration history but load live state only for the latest generation."""
     query = (
         select(DaemonOwner, DaemonRegistration, DaemonSession, DaemonObservation)
         .select_from(DaemonOwner)
@@ -196,10 +195,6 @@ async def read_environment_snapshot(
 
 
 async def list_wake_sessions(db: AsyncSession, owner_ids: Collection[UUID]) -> Sequence[Row[UUID, int, str]]:
-    """The owner, generation and session of each owner's current PC whose session negotiated wake notices.
-
-    Current is the latest registration, unless it has been retired.
-    """
     latest = (
         select(DaemonRegistration.owner_id, DaemonRegistration.epoch, DaemonRegistration.retired_at)
         .where(DaemonRegistration.owner_id.in_(owner_ids))
@@ -221,7 +216,6 @@ async def list_wake_sessions(db: AsyncSession, owner_ids: Collection[UUID]) -> S
 
 
 async def list_links(db: AsyncSession, owner_ids: Collection[UUID]) -> Sequence[Row]:
-    """What each owner's current registration says about its connection, one row for each owner who has one."""
     return (
         await db.execute(
             select(

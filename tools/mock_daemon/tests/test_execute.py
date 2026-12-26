@@ -29,10 +29,7 @@ def _files(scene: str) -> dict[str, bytes]:
 
 
 class ExecuteTest(unittest.TestCase):
-    """Exercise the mock's generated evidence files."""
-
     def test_png_has_its_declared_header_and_inflated_length(self) -> None:
-        """Encode a 1280 by 800 RGB PNG whose inflated scanlines cover every pixel."""
         data = _files('normal')['s1-1']
 
         self.assertTrue(data.startswith(bytes.fromhex('89504e470d0a1a0a')))
@@ -51,7 +48,6 @@ class ExecuteTest(unittest.TestCase):
         self.assertLessEqual(len(data), 200 * 1024)
 
     def test_the_same_artifact_id_always_makes_the_same_bytes(self) -> None:
-        """Derive the pattern only from the artifact id, so repeated runs match."""
         first = _files('normal')
         second = _files('normal')
 
@@ -59,7 +55,6 @@ class ExecuteTest(unittest.TestCase):
         self.assertNotEqual(first['s1-1'], first['s2-1'])
 
     def test_file_secret_changes_only_the_first_text_file(self) -> None:
-        """Keep the normal result while adding a secret-like line to one text file."""
         normal = execute(_JOB_SPEC, 'normal')
         secret = execute(_JOB_SPEC, 'file-secret')
         changed = [
@@ -75,7 +70,6 @@ class ExecuteTest(unittest.TestCase):
         self.assertEqual(normal.output, secret.output)
 
     def test_stopped_confirmed_reports_only_the_first_step_and_its_files(self) -> None:
-        """Keep the first step's evidence and mark the rest not run when a stop is confirmed."""
         outcome = stopped(_JOB_SPEC, confirmed=True)
         steps = outcome.output['steps']
 

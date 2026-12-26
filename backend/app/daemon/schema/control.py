@@ -1,5 +1,3 @@
-"""PC control request envelopes and operation bodies."""
-
 import base64
 import binascii
 import json
@@ -81,7 +79,7 @@ class ControlMessage(BaseModel):
 
 
 class EnvelopeParseError(Exception):
-    """A control frame does not contain a readable request envelope."""
+    pass
 
 
 @dataclass(frozen=True, slots=True)
@@ -375,11 +373,10 @@ class ExecStep(ControlMessage):
 
 
 class ExecOutput(ControlMessage):
-    """The ``output`` of an execution result. A result is received even when its output is not this."""
+    # Validate output separately so malformed output does not prevent receipt of the task result.
 
     format: Literal['qarness.exec-result/1']
     verdict: Literal['PASS', 'FAIL', 'BLOCKED', 'INCONCLUSIVE']
-    # Shown as the reason of the verdict, so it has to say something.
     summary: NonBlank
     steps: Annotated[list[ExecStep], Field(min_length=1)]
     evidence_issues: list[Annotated[str, StringConstraints(min_length=1)]] | None = None
@@ -508,7 +505,7 @@ def is_token(value: object) -> bool:
 
 
 def protocol_version_supported(value: object) -> bool:
-    """Accept JSON number 1 (including 1.0), but never booleans or other values."""
+    # Python treats True as 1, but the protocol requires a JSON number.
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value == _PROTOCOL_VERSION
 
 

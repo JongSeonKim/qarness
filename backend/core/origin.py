@@ -1,5 +1,3 @@
-"""Canonical HTTP origins used at the controller request boundary."""
-
 import re
 
 from pydantic import AnyHttpUrl, ValidationError
@@ -11,7 +9,7 @@ _ORIGIN = re.compile(
 
 
 def normalized_origin(value: str) -> str | None:
-    """Validate origin-only syntax before applying browser URL canonicalization."""
+    # Check the raw origin first because URL normalization can hide a path or other forbidden input.
     match = _ORIGIN.fullmatch(value)
     if not match or len(match[1]) > 253:
         return None

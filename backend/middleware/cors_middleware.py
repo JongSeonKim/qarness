@@ -1,5 +1,3 @@
-"""Credentialed CORS options shared by middleware and exception handlers."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -18,8 +16,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class CorsPolicy:
-    """Starlette CORS options for the application."""
-
     allow_origins: tuple[str, ...]
     allow_credentials: bool
     allow_methods: tuple[str, ...]
@@ -28,7 +24,6 @@ class CorsPolicy:
 
 
 def select_cors_policy(*, settings_obj: Settings = settings) -> CorsPolicy:
-    """Select the CORS policy shared by middleware and exception responses."""
     return CorsPolicy(
         allow_origins=tuple(settings_obj.CORS_ALLOWED_ORIGINS),
         allow_credentials=True,
@@ -39,7 +34,6 @@ def select_cors_policy(*, settings_obj: Settings = settings) -> CorsPolicy:
 
 
 def cors_options(policy: CorsPolicy) -> dict[str, Any]:
-    """Convert a selected policy to Starlette CORSMiddleware options."""
     return {
         'allow_origins': list(policy.allow_origins),
         'allow_credentials': policy.allow_credentials,
@@ -50,7 +44,7 @@ def cors_options(policy: CorsPolicy) -> dict[str, Any]:
 
 
 class EntryAwareCORSMiddleware(CORSMiddleware):
-    """Apply the entry gate before answering CORS preflights."""
+    # Starlette normally answers preflights directly, which would bypass the entry gate.
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope['type'] == 'http' and scope['method'] == 'OPTIONS':

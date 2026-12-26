@@ -1,5 +1,3 @@
-"""Browser and device-code login connect flows for the mock daemon."""
-
 import base64
 import platform
 import re
@@ -47,7 +45,6 @@ _USER_CODE_PATTERN = re.compile(r'^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVW
 _VERIFICATION_URI_PATTERN = re.compile(r'^https?://[^?#]+$')
 _OS_NAMES = {'darwin': 'macos', 'linux': 'linux', 'windows': 'windows'}
 _ARCH_NAMES = {'aarch64': 'arm64', 'amd64': 'x64', 'arm64': 'arm64', 'x86_64': 'x64'}
-# A resume the server cannot honour: the PC has to register anew.
 _UNREGISTERED_ERRORS = ('not_registered', 'revoked')
 _CANCELLED_RESUME_HINT = 'if the web said this PC is not registered, run connect --new'
 
@@ -60,8 +57,6 @@ class ConnectResult:
 
 @dataclass(frozen=True, slots=True)
 class _Attempt:
-    """One prepared login request and the profile that keeps its result."""
-
     paths: ProfilePaths
     state: dict[str, Any]
     controller_origin: str
@@ -294,7 +289,6 @@ def _token_failure(attempt: _Attempt, response: httpx.Response) -> MockDaemonErr
 
 
 def _has_login_to_resume(state: dict[str, Any]) -> bool:
-    """Whether this server already has a registration of the profile, or a request that did not finish."""
     previous_request_id = state.get('previous_request_id')
     if isinstance(previous_request_id, str) and previous_request_id:
         return True
@@ -302,7 +296,6 @@ def _has_login_to_resume(state: dict[str, Any]) -> bool:
 
 
 def _credential_headers(state: dict[str, Any]) -> dict[str, str]:
-    """Show the stored device credential, which proves to the server which PC is signing in again."""
     registration = state.get('registration')
     token = registration.get('access_token') if isinstance(registration, dict) else None
     if not isinstance(token, str) or not token:
@@ -475,11 +468,8 @@ def connect(
     held: bool = False,
     stop_event: threading.Event | None = None,
 ) -> ConnectResult:
-    """Register or re-authenticate this PC.
-
-    ``held`` says the caller already holds the profile lock. Setting ``stop_event`` keeps the browser closed and
-    ends the wait for its approval; an approval that has arrived is still exchanged and saved.
-    """
+    # Only callers holding the profile lock may skip acquiring it here. Finish an approval received before
+    # shutdown so the new credential is saved.
     if sum((new, replace, resume)) > 1:
         raise MockDaemonError('only one of new, replace and resume can be given')
     paths = profile_paths(profile, home=home)
@@ -540,7 +530,6 @@ def connect(
                 result = _exchange_authorization_code(
                     attempt, client=client, expires_at=expires_at, open_browser=open_browser, stop_event=stop_event
                 )
-            # Closing the screen that found no registration reads like any other cancellation.
             if resume and result.outcome == 'cancelled':
                 return ConnectResult(outcome='cancelled', hint=_CANCELLED_RESUME_HINT)
             return result

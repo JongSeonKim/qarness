@@ -62,8 +62,6 @@ class DefinitionTool:
 
 @dataclass(frozen=True, slots=True)
 class Definition:
-    """A TC at one revision with the Tool revisions it pins."""
-
     key: str
     revision: int
     name: str

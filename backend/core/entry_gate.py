@@ -18,8 +18,7 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
 
 
-# Each worker checks immutable baseline data once for its configured database.
-# A different bind or instance ID must pass its own checks.
+# Baseline data is immutable, but a different database or instance must pass its own checks.
 _verified_baseline: tuple[object, str] | None = None
 
 
@@ -75,8 +74,8 @@ async def _read_database_state(db: AsyncSession) -> EntryState:
             return EntryState.UNAVAILABLE
         if active:
             return EntryState.READY
-        # Release the autocommit connection. Judge setup from a fresh, consistent snapshot
-        # including the instance and admin, even if another request just finished setup.
+        # Release the autocommit connection so a concurrent setup cannot split the instance and admin reads
+        # across different snapshots.
         await db.rollback()
     await begin_read_snapshot(db)
     return await database_state(db)

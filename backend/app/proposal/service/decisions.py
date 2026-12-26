@@ -29,10 +29,6 @@ async def decide(
     request_id: UUID,
     now: datetime,
 ) -> tuple[DecisionReceipt, RenamedCase | None]:
-    """Store the decision, and name the TC whose name it changed.
-
-    A rejection, a repeated request and an approval that keeps the name name none.
-    """
     proposal = await proposals_crud.find_proposal(db, proposal_id, scope, lock=True)
     project = await projects.read_project(db, proposal.project_id, scope, lock=False) if proposal is not None else None
     if proposal is None or project is None:
@@ -62,7 +58,7 @@ async def decide(
         project = await projects.read_project(db, proposal.project_id, scope, lock=True)
         if project is None:
             raise ContractFailureError('NOT_FOUND')
-        # The project lock keeps every other edit of the TC out, so both names are those this approval sees.
+        # The project lock prevents concurrent edits from being mistaken for a rename by this approval.
         target = proposal.target_id if proposal.entity == 'tc' else None
         named = await test_cases.case_names(db, {target}) if target else {}
         applied = await _apply(db, proposal, actor_id)

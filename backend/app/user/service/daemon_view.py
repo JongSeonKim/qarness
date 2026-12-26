@@ -115,7 +115,6 @@ def _stored_report(row: DaemonObservation) -> HeartbeatReport:
 async def read_environment_facts(
     db: AsyncSession, owner_id: UUID, *, now: datetime, read_snapshot: bool = False
 ) -> daemon_domain.EnvironmentFacts:
-    """Collect what the owner's environment screens are judged from, with the connection computed at ``now``."""
     if read_snapshot:
         snapshot = await daemon_crud.read_environment_snapshot(db, owner_id)
         if snapshot is None:
@@ -203,10 +202,7 @@ async def _current_device(
 
 
 async def read_links(db: AsyncSession, owner_ids: Collection[UUID], *, now: datetime) -> dict[UUID, daemon_domain.Link]:
-    """How each owner's PC is connected at ``now`` and when it was last heard; one never registered is left out.
-
-    A PC that signs in again keeps its registration, so what was heard before is still there.
-    """
+    # Signing in again preserves the registration and its last heartbeat.
     links: dict[UUID, daemon_domain.Link] = {}
     for row in await daemon_crud.list_links(db, owner_ids):
         heard_at = daemon_domain.last_heard(row.started_at, row.last_seen_at)
@@ -236,13 +232,8 @@ async def save_view(
     announced_session_id: str | None,
     setup_completed_at: datetime | None = None,
 ) -> tuple[int, int] | None:
-    """Store what the view was judged to be and return the generation and version to signal, if it reads differently.
-
-    The caller holds the daemon owner lock. No version is counted while the view reads the same or no PC was ever
-    registered. Everything is written with one update and ``setup_completed_at`` never replaces an earlier one:
-    updating this row twice in one transaction would make PostgreSQL lock the account, which a heartbeat must
-    not wait for.
-    """
+    # Flush the owner changes together. A second update in the same transaction can make PostgreSQL
+    # lock the account and block a heartbeat behind a web request.
     owner = await daemon_crud.read_owner(db, owner_id, lock=True)
     if owner is None:
         return None
@@ -260,13 +251,12 @@ async def save_view(
 
 
 async def lock_view(db: AsyncSession, owner_id: UUID) -> None:
-    """Take the daemon owner lock, after the account's and before any provider or profile."""
+    # To avoid deadlocks, lock the daemon owner after the account and before providers or profiles.
     if await daemon_crud.read_owner(db, owner_id, lock=True) is None:
         raise ContractFailureError('UNAVAILABLE')
 
 
 async def lock_provider_setting(db: AsyncSession, owner_id: UUID, provider: str) -> daemon_domain.ProviderSetting:
-    """Lock the owner's switch for one provider."""
     row = await daemon_crud.read_provider_policy(db, owner_id, provider, lock=True)
     if row is None:
         return daemon_domain.ProviderSetting.unsaved(provider)
@@ -284,7 +274,6 @@ async def save_provider_setting(db: AsyncSession, owner_id: UUID, setting: daemo
 
 
 async def mark_registered_views_due(db: AsyncSession, now: datetime) -> None:
-    """Have the next check look at every owner with a live registration."""
     await daemon_crud.mark_registered_views_due(db, now)
 
 
@@ -293,5 +282,4 @@ async def list_due_owners(db: AsyncSession, now: datetime) -> list[UUID]:
 
 
 async def lock_view_if_free(db: AsyncSession, owner_id: UUID) -> bool:
-    """Take the daemon owner lock without waiting for whoever holds it."""
     return await daemon_crud.lock_owner_if_free(db, owner_id)

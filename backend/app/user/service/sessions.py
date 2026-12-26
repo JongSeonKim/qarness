@@ -44,8 +44,6 @@ class IssuedSession:
 
 @dataclass(frozen=True, slots=True)
 class LiveSession:
-    """A session that may still be served, and the projects it may read."""
-
     account_id: UUID
     reads_qa: bool
     projects: frozenset[UUID] | None
@@ -179,7 +177,7 @@ async def require_permission(
     if not permissions.issuperset(codes):
         raise ContractFailureError('FORBIDDEN')
     if read_snapshot:
-        # Only the read dependency shares its check with the screen it authorized.
+        # Only reads in the same transaction can safely reuse the authorization snapshot.
         db.info[_READ_PERMISSIONS] = (db.get_transaction(), actor, permissions)
 
 
@@ -231,7 +229,6 @@ async def authorized_project_scope(db: AsyncSession, actor: Principal, project_i
 
 
 async def live_sessions(db: AsyncSession, session_ids: list[UUID]) -> dict[UUID, LiveSession]:
-    """Check many sessions with one query. A session that is absent from the result has ended."""
     rows = await sessions_crud.read_live_sessions(db, session_ids, permission='console.qa.read', now=now_utc())
     found: dict[UUID, LiveSession] = {}
     for session_id, account_id, role, reads_qa, projects in rows:

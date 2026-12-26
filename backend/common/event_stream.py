@@ -1,5 +1,3 @@
-"""Stream server-sent events until the source ends or the client leaves."""
-
 import asyncio
 
 from typing import TYPE_CHECKING
@@ -20,11 +18,7 @@ async def _wait_for_disconnect(receive: Receive) -> None:
 
 
 class EventStreamResponse(Response):
-    """An open ``text/event-stream`` response over already encoded events.
-
-    ``overdue`` returns when an ending source has waited long enough for a client that stopped reading. ``release``
-    is called once, as soon as nothing more will be sent.
-    """
+    # A client that stops reading can block send even after the event source ends.
 
     media_type = 'text/event-stream'
 

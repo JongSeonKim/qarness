@@ -9,7 +9,6 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
 
 
-# The E05 baseline remains the only revision until the first production deploy.
 EXPECTED_SCHEMA_REVISION = '0001'
 
 

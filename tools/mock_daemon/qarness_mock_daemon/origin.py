@@ -1,5 +1,3 @@
-"""Validate and normalize the controller origin used by the mock daemon."""
-
 import ipaddress
 
 from urllib.parse import urlsplit

@@ -68,7 +68,6 @@ BUILTIN_ROLES = frozenset({'admin', 'user', 'agent'})
 
 
 def profile_name_key(name: str) -> str:
-    """Compare added profile names without surrounding space or letter case."""
     return unicodedata.normalize('NFC', unicodedata.normalize('NFC', name.strip()).casefold())
 
 

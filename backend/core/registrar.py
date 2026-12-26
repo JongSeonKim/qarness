@@ -57,7 +57,6 @@ if TYPE_CHECKING:
 @lifespan_manager.register
 @asynccontextmanager
 async def register_init(app: FastAPI) -> AsyncGenerator[None]:
-    """Run controller probes during the application lifespan and close the database pool at shutdown."""
     from backend.database.db import async_db_session, async_engine
 
     app.state.evidence_uploads.reset()
@@ -109,7 +108,6 @@ def register_app(
     upload_client: S3Client | None = None,
     uploads: EvidenceUploads | None = None,
 ) -> FastAPI:
-    """Register FastAPI application"""
     app = FastAPI(
         title=settings.FASTAPI_TITLE,
         version=__version__,
@@ -121,7 +119,7 @@ def register_app(
         lifespan=lifespan_manager.build(),  # ty: ignore[invalid-argument-type]
     )
 
-    # Register routes before middleware collects their request body limits.
+    # Register routes before middleware collects their size and concurrency limits.
     register_logger()
     if evidence_client is None:
         try:
@@ -145,11 +143,10 @@ def configure_app_state(
     upload_client: S3Client | None = None,
     uploads: EvidenceUploads | None = None,
 ) -> None:
-    """Bind application services and state to the current configuration."""
     from backend.database.db import async_db_session
 
     check_storage = storage.EvidenceStorageCheck(evidence_client, settings.S3_BUCKET, settings.INSTANCE_ID)
-    # Readiness and system checks read the bucket every time. The entry gate reuses a recent success.
+    # Readiness and system checks must observe outages even while the entry gate caches a success.
     check_storage_now = partial(check_storage, fresh=True)
     app.state.resolve_sut_secret = partial(
         sut_secrets.resolve, settings.SUT_SECRET_DIRECTORY, settings.SUT_SECRET_VERSIONS, settings.INSTANCE_ID
@@ -194,19 +191,13 @@ def configure_app_state(
 
 
 def register_logger() -> None:
-    """Register logger"""
     setup_logging()
     set_custom_logfile()
 
 
 def register_middleware(app: FastAPI) -> None:
-    """
-    Register middleware (execution order from bottom to top)
-
-    :param app: FastAPI application instance
-    :return:
-    """
-    # Install inside the entry gate so setup errors precede request-size checks.
+    # Starlette runs the last middleware added first on the request path.
+    # Keep the size limit inside the entry gate so setup errors take precedence.
     app.add_middleware(ContractCacheMiddleware, prefixes=app.state.contract_prefixes)
     app.add_middleware(
         RequestBodyLimitMiddleware,
@@ -214,7 +205,7 @@ def register_middleware(app: FastAPI) -> None:
         contract_prefixes=app.state.contract_prefixes,
     )
 
-    # Resolve the current service from app state instead of retaining its initial binding.
+    # Look up the service per request so replacing app state also updates the gate.
     async def read_entry_state() -> str:
         return await app.state.read_entry_state()
 
@@ -242,28 +233,20 @@ def register_middleware(app: FastAPI) -> None:
     app.add_middleware(AccessMiddleware, external_io_paths=external_io_paths)
     app.add_middleware(RawContextMiddleware, plugins=[RequestIdPlugin(force_new_uuid=True)])
 
-    # Drain unread bodies on gate, concurrency, and application refusals.
+    # Drain outside the gates because they can refuse a request before reading its body.
     app.add_middleware(RequestBodyDrainMiddleware)
     if settings.MIDDLEWARE_CORS:
         app.add_middleware(EntryAwareCORSMiddleware, **cors_options(select_cors_policy()))
 
 
 def register_router(app: FastAPI) -> None:
-    """
-    Register routes
-
-    :param app: FastAPI application instance
-    :return:
-    """
     app.include_router(health_router)
 
-    # API
     include_routers(app)
 
     register_static(app)
     register_console_navigation(app)
 
-    # Extra
     ensure_unique_route_names(app)
     simplify_operation_ids(app)
 
@@ -278,7 +261,6 @@ def read_page(dist: Path, name: str) -> str | None:
 
 
 def register_static(app: FastAPI) -> None:
-    """Register the console build's public assets and favicons."""
     dist = console_dist()
     if (assets := dist / 'assets').is_dir() and assets.resolve().is_relative_to(dist):
         app.mount('/assets', ConsoleAssets(directory=assets), name='assets')
@@ -325,10 +307,4 @@ def register_console_navigation(app: FastAPI) -> None:
 
 
 def register_page(app: FastAPI) -> None:
-    """
-    Register pagination query function
-
-    :param app: FastAPI application instance
-    :return:
-    """
     add_pagination(app)

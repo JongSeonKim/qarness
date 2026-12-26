@@ -28,7 +28,7 @@ async def page_categories(db: AsyncSession, project_id: UUID, after: UUID | None
 
 
 async def require_active(db: AsyncSession, project_id: UUID, ids: tuple[UUID, ...]) -> tuple[CategoryRef, ...]:
-    """Name the categories a TC selects, checking every ID's project before any deletion."""
+    # Check project membership first so a foreign ID cannot reveal whether a category was deleted.
     if not ids:
         return ()
     found = await categories_crud.find(db, project_id, ids)
@@ -49,7 +49,7 @@ async def _require_current(db: AsyncSession, project_id: UUID, category_id: UUID
 
 
 async def create_category(db: AsyncSession, project_id: UUID, name: str) -> CategoryCount:
-    """Register a cleaned name while the caller holds the project lock."""
+    # Hold the project lock across the name check and insert to prevent competing claims on the name.
     key = category_name_key(name)
     if await categories_crud.active_name_owner(db, project_id, key) is not None:
         raise CategoryNameTakenError
@@ -61,7 +61,7 @@ async def create_category(db: AsyncSession, project_id: UUID, name: str) -> Cate
 async def rename_category(
     db: AsyncSession, project_id: UUID, category_id: UUID, *, name: str, expected_name: str
 ) -> tuple[CategoryCount, str | None]:
-    """Rename under the project lock, returning the previous name when the displayed name changed."""
+    # The caller holds the project lock so the name and usage count cannot change during the rename.
     current = await _require_current(db, project_id, category_id)
     if current.name != expected_name:
         raise revisions.StaleRevisionError
@@ -85,10 +85,7 @@ async def delete_category(
     expected_tc_count: int,
     actor_id: UUID,
 ) -> int:
-    """Save one new revision without this category for every TC that uses it, then retire it.
-
-    The caller holds the project lock, which every TC and category write takes.
-    """
+    # The project lock must exclude TC writes until every affected head advances and the category is retired.
     current = await _require_current(db, project_id, category_id)
     if current.name != expected_name:
         raise revisions.StaleRevisionError
