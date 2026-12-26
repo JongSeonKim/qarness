@@ -189,9 +189,13 @@ test('권한 목록은 본인 표시, 프로젝트 목록 순서의 접근 프�
   expect(dialog.getByRole('button', { name: '닫기' })).toBeVisible()
 })
 
-test('사용자 대상 창은 프로젝트가 없으면 안내 문구를 보이고 저장 동작을 노출한다', async () => {
+test('사용자 대상 창은 변경이 없으면 접근 범위를 저장하지 않는다', async () => {
+  const writeAccess = vi.fn(() => new HttpResponse(null, { status: 204 }))
   server.use(
-    http.get(endpoint('/permissions'), () => HttpResponse.json<UserAccess[]>([selfAccess, secondAccess])),
+    http.put(endpoint(`/users/${secondId}/projects`), writeAccess),
+    http.get(endpoint('/permissions'), () =>
+      HttpResponse.json<UserAccess[]>([selfAccess, { ...secondAccess, projectIds: [] }]),
+    ),
     http.get(endpoint('/projects'), () => HttpResponse.json<ProjectView[]>([])),
   )
   const { input } = show()
@@ -200,7 +204,11 @@ test('사용자 대상 창은 프로젝트가 없으면 안내 문구를 보이�
   expect(dialog.getByRole('combobox', { name: '역할' })).toHaveTextContent('사용자')
   expect(dialog.getByRole('group', { name: '접근할 프로젝트' })).toBeVisible()
   expect(dialog.getByText('프로젝트가 아직 없습니다.')).toBeVisible()
-  expect(dialog.getByRole('button', { name: '접근 범위 저장' })).toHaveAttribute('aria-disabled', 'false')
+  const save = dialog.getByRole('button', { name: '접근 범위 저장' })
+  save.focus()
+  await input.keyboard('{Enter}')
+  expect(save).toHaveAttribute('aria-disabled', 'true')
+  expect(writeAccess).not.toHaveBeenCalled()
 })
 
 test('두 번째 행에서 역할과 접근 범위를 따로 저장하면 그 계정 ID로만 한 번씩 요청한다', async () => {
@@ -255,6 +263,86 @@ test('두 번째 행에서 역할과 접근 범위를 따로 저장하면 그 �
     },
   ])
   expect(writes.filter((write) => write.path.includes(adminId))).toHaveLength(0)
+})
+
+test('역할 저장과 후속 조회에 답이 없어도 실패를 알리고 창을 닫을 수 있다', async ({ onTestFinished }) => {
+  const writeStarted = holdResponse()
+  const write = holdResponse()
+  const readStarted = holdResponse()
+  const read = holdResponse()
+  const deadline = new AbortController()
+  let reread = false
+  server.use(
+    http.get(endpoint('/permissions'), async () => {
+      if (reread) {
+        readStarted.release()
+        await read.pending
+      }
+      return HttpResponse.json([selfAccess, secondAccess])
+    }),
+    http.put(endpoint(`/users/${secondId}/role`), async () => {
+      reread = true
+      writeStarted.release()
+      await write.pending
+      return contractError('UNAVAILABLE', 503)
+    }),
+  )
+  const { input } = show()
+  const dialog = await openMemberDialog(input, secondAccess.email)
+  await chooseRole(input, '관리자')
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+  onTestFinished(() => {
+    timeout.mockRestore()
+    write.release()
+    read.release()
+  })
+  await input.click(dialog.getByRole('button', { name: '역할 저장' }))
+  await writeStarted.pending
+  deadline.abort(new DOMException('', 'TimeoutError'))
+  await readStarted.pending
+
+  expect(await dialog.findByRole('alert')).toBeVisible()
+  expect(dialog.getByRole('button', { name: '닫기' })).toBeEnabled()
+  await input.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '권한 설정' })).not.toBeInTheDocument())
+})
+
+test('늦게 읽은 접근 범위가 보낸 값과 같으면 새 선택과 초점을 지키며 저장 성공으로 바꾼다', async () => {
+  const read = holdResponse()
+  let member = { ...secondAccess, projectIds: [projectBId] }
+  let reread = false
+  server.use(
+    http.get(endpoint('/permissions'), async () => {
+      if (reread) await read.pending
+      return HttpResponse.json([selfAccess, member])
+    }),
+    http.put(endpoint(`/users/${secondId}/projects`), async ({ request }) => {
+      const { projectIds } = (await request.json()) as ProjectAssignments
+      member = { ...member, projectIds: [...projectIds].reverse() }
+      reread = true
+      return contractError('UNAVAILABLE', 503)
+    }),
+  )
+  const { input } = show()
+  const dialog = await openMemberDialog(input, secondAccess.email)
+  const projectA = dialog.getByRole('checkbox', { name: '프로젝트 A' })
+  await input.click(projectA)
+  const save = dialog.getByRole('button', { name: '접근 범위 저장' })
+  try {
+    await input.click(save)
+    expect(await dialog.findByRole('alert')).toBeVisible()
+    expect(save).toHaveFocus()
+    // 처음 보낸 값과 달리 체크를 다시 뺀다. 목록을 읽기 전 화면의 기준과 같은 값이다.
+    await input.click(projectA)
+    expect(projectA).not.toBeChecked()
+  } finally {
+    read.release()
+  }
+  expect(await dialog.findByRole('status')).toHaveTextContent('프로젝트 접근 범위를 저장했습니다.')
+  expect(dialog.queryByRole('alert')).not.toBeInTheDocument()
+  expect(projectA).not.toBeChecked()
+  expect(projectA).toHaveFocus()
+  expect(save).toHaveAttribute('aria-disabled', 'false')
 })
 
 test('역할 저장이 성공한 뒤 목록 재조회가 실패해도 표와 창에 새 역할이 보이고 역할 선택이 풀려 있다', async () => {
@@ -434,7 +522,10 @@ test('역할 저장이 실패해도 고른 값과 창을 남기고 다시 저장
   expect(screen.getByRole('dialog', { name: '권한 설정' })).toBeVisible()
 })
 
-test('접근 범위 저장이 실패해도 고른 값과 창을 남기고 다시 저장할 수 있다', async () => {
+test.each([
+  { title: '저장 결과가 반영되지 않았을 때', latest: [projectAId], retry: [projectBId] },
+  { title: '다른 권한도 함께 생겼을 때', latest: [projectBId, projectCId], retry: [projectBId, projectCId] },
+])('접근 범위 저장이 실패한 뒤 $title 창을 남기고 다시 저장할 수 있다', async ({ latest, retry }) => {
   let member = secondAccess
   const bodies: unknown[] = []
   server.use(
@@ -443,7 +534,10 @@ test('접근 범위 저장이 실패해도 고른 값과 창을 남기고 다시
       const accountId = accountIdFrom(request.url)
       const body = (await request.json()) as ProjectAssignments
       bodies.push({ accountId, body })
-      if (bodies.length === 1) return contractError('UNAVAILABLE', 503)
+      if (bodies.length === 1) {
+        member = { ...member, projectIds: latest }
+        return contractError('UNAVAILABLE', 503)
+      }
       member = member.id === accountId ? { ...member, projectIds: body.projectIds } : member
       return new HttpResponse(null, { status: 204 })
     }),
@@ -463,7 +557,7 @@ test('접근 범위 저장이 실패해도 고른 값과 창을 남기고 다시
   expect(await dialog.findByText('프로젝트 접근 범위를 저장했습니다.')).toBeVisible()
   expect(bodies).toEqual([
     { accountId: secondId, body: { projectIds: [projectBId], expectedProjectIds: [projectAId] } },
-    { accountId: secondId, body: { projectIds: [projectBId], expectedProjectIds: [projectAId] } },
+    { accountId: secondId, body: { projectIds: retry, expectedProjectIds: latest } },
   ])
   expect(screen.getByRole('dialog', { name: '권한 설정' })).toBeVisible()
 })
@@ -775,6 +869,7 @@ test('저장이 FORBIDDEN이고 계정 목록도 거절되면 권한 안내로 �
   )
   const { input } = show()
   const dialog = await openMemberDialog(input, secondAccess.email)
+  await input.click(dialog.getByRole('checkbox', { name: '프로젝트 B' }))
   await input.click(dialog.getByRole('button', { name: '접근 범위 저장' }))
   expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '권한 설정' })).toBeNull())
@@ -846,7 +941,7 @@ test('저장 중과 저장 뒤에도 누른 저장 버튼에 초점이 남는다
   })
   expect(await dialog.findByText('프로젝트 접근 범위를 저장했습니다.')).toBeVisible()
   expect(save).toHaveFocus()
-  expect(save).toHaveAttribute('aria-disabled', 'false')
+  expect(save).toHaveAttribute('aria-disabled', 'true')
   expect(dialogElement).toContainElement(document.activeElement as HTMLElement)
 })
 
@@ -1139,6 +1234,12 @@ test.each([
     saved: [projectAId, projectBId, projectCId],
   },
   { change: '회수', initial: [projectAId, projectBId], latest: [projectAId], saved: [projectAId, projectCId] },
+  {
+    change: '동일하게 변경',
+    initial: [projectAId],
+    latest: [projectAId, projectCId],
+    saved: [projectAId, projectCId],
+  },
 ])(
   '다른 관리자의 접근 $change 뒤 409를 받으면 최신 목록에 내 변경을 얹고 다시 눌러야 저장한다',
   async ({ initial, latest, saved }) => {
@@ -1231,6 +1332,7 @@ test.each(['409', '권한 목록만 갱신'] as const)(
     }
 
     expect(await dialog.findByRole('checkbox', { name: newProject.name })).toBeChecked()
+    expect(dialog.getByRole('alert')).toBeVisible()
     expect(mine).toBeChecked()
     await waitFor(() => expect(save).toHaveAttribute('aria-disabled', 'false'))
     await input.click(save)

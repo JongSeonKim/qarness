@@ -780,6 +780,24 @@ test('덮은 뒤 만들기 요청이 거절되면 같은 계정으로 다시 로
   expect(writes).toEqual(['만들기 처음 계정'])
 })
 
+test('다시 로그인한 뒤 프로젝트가 만들어지면 테스트 대상 저장이 실패해도 생성 실패 안내를 닫는다', async () => {
+  const cookie = useSession()
+  const { input, finish } = await expireWhileCreatingProject(cookie, () => refusal('SESSION_EXPIRED', 401))
+  await cover()
+  await finish()
+  await signInAgain(input)
+  await waitFor(() => expect(queryCover()).not.toBeInTheDocument())
+  expect(await screen.findByText(createFailed)).toBeVisible()
+
+  server.use(
+    http.post(endpoint('/projects'), () => HttpResponse.json(project, { status: 201 })),
+    http.post(endpoint(`/projects/${project.id}/sut-targets`), () => refusal('UNAVAILABLE', 503)),
+  )
+  await input.click(screen.getByRole('button', { name: '만들기' }))
+  expect(await screen.findByRole('button', { name: '테스트 대상 저장' })).toBeEnabled()
+  await waitFor(() => expect(screen.queryByText(createFailed)).not.toBeInTheDocument())
+})
+
 test('이전 계정의 쓰기가 늦게 거절돼도 다른 계정의 세션을 다시 읽지 않는다', async () => {
   const cookie = useSession()
   const { input, queryClient, finish } = await expireWhileCreatingProject(cookie, () => refusal('FORBIDDEN', 403))

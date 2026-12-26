@@ -340,6 +340,8 @@ async function parseJson<T>(response: Response) {
   return (response.status === 204 ? undefined : await response.json()) as T
 }
 
+export const writeTimeout = 10_000
+
 /** 만료되면 조회처럼 바로 세션을 다시 확인한다. 만료를 직접 처리하는 화면은 consoleRequest를 쓴다. */
 export function consoleWrite<T>(
   path: string,
@@ -422,19 +424,34 @@ export function users(signal: AbortSignal) {
 }
 
 export function createUser(input: CreateUser) {
-  return consoleRequest<TemporaryPassword>('/users', 'POST', input)
+  return consoleRequest<TemporaryPassword>('/users', 'POST', input, AbortSignal.timeout(writeTimeout))
 }
 
 export function reissuePassword(userId: string, input: ReissuePassword) {
-  return consoleRequest<TemporaryPassword>(`/users/${encodeURIComponent(userId)}/temporary-password`, 'POST', input)
+  return consoleRequest<TemporaryPassword>(
+    `/users/${encodeURIComponent(userId)}/temporary-password`,
+    'POST',
+    input,
+    AbortSignal.timeout(writeTimeout),
+  )
 }
 
 export function disableUser(userId: string, input: ReissuePassword) {
-  return consoleRequest<void>(`/users/${encodeURIComponent(userId)}/disable`, 'POST', input)
+  return consoleRequest<void>(
+    `/users/${encodeURIComponent(userId)}/disable`,
+    'POST',
+    input,
+    AbortSignal.timeout(writeTimeout),
+  )
 }
 
 export function reactivateUser(userId: string, input: ReissuePassword) {
-  return consoleRequest<TemporaryPassword>(`/users/${encodeURIComponent(userId)}/reactivate`, 'POST', input)
+  return consoleRequest<TemporaryPassword>(
+    `/users/${encodeURIComponent(userId)}/reactivate`,
+    'POST',
+    input,
+    AbortSignal.timeout(writeTimeout),
+  )
 }
 
 export function authorKeyStatus(signal: AbortSignal) {

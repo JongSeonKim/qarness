@@ -243,9 +243,10 @@ function CaseForm({
   const [outlinePreview, setOutlinePreview] = useState(false)
   const [exclusive, setExclusive] = useState(draft?.input.exclusiveRun ?? initial?.exclusiveRun ?? false)
   const [toolIds, setToolIds] = useState(() => [...new Set(draft?.input.toolIds ?? initial?.toolIds ?? [])])
-  const showTools =
+  const hasToolControls =
     toolsFailed || retryingTools || !!available.data?.length || (available.data !== undefined && toolIds.length > 0)
-  const toolsWereShown = useRef(showTools)
+  const showTools = hasToolControls || available.data !== undefined
+  const hadToolControls = useRef(hasToolControls)
   const focusInTools = useRef(false)
   const [nameError, setNameError] = useState(false)
   useEffect(() => {
@@ -254,17 +255,18 @@ function CaseForm({
     revealErrorInMain(nameInput.current, document.getElementById('tc-name-error'))
   }, [nameFocusRequest])
   useEffect(() => {
-    const wasShown = toolsWereShown.current
-    toolsWereShown.current = showTools
-    if (!wasShown || showTools) return
+    const hadControls = hadToolControls.current
+    hadToolControls.current = hasToolControls
+    if (!hadControls || hasToolControls) return
     const shouldRestore = focusInTools.current
     focusInTools.current = false
     if (!shouldRestore || !nameInput.current) return
     const active = document.activeElement
-    if (active === document.body || active === document.documentElement) nameInput.current.focus()
-  }, [showTools])
+    if (active === document.body || active === document.documentElement || active === toolsArea.current)
+      nameInput.current.focus()
+  }, [hasToolControls])
   useEffect(() => {
-    if (!showTools) return
+    if (!hasToolControls) return
     const inside = (target: EventTarget | null) =>
       target instanceof Element && Boolean(toolsArea.current?.contains(target))
     focusInTools.current = inside(document.activeElement)
@@ -287,7 +289,7 @@ function CaseForm({
       document.removeEventListener('focusin', handleFocus)
       document.removeEventListener('focusout', handleBlur)
     }
-  }, [showTools])
+  }, [hasToolControls])
 
   function retryTools(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
@@ -567,6 +569,8 @@ function CaseForm({
                     )
                   ) : retryingTools ? (
                     <p role="status">불러오는 중</p>
+                  ) : !hasToolControls ? (
+                    <p>이 프로젝트에 Tool이 없습니다.</p>
                   ) : (
                     <TagPicker
                       label="참조 Tool"

@@ -654,6 +654,30 @@ function scrollPastCreateNotice(main: HTMLElement, notice: string) {
   main.scrollTop = 300
 }
 
+test('회차 만들기 응답을 기다리는 중에 옵션이 바뀌어도 현재 실패 안내를 보인다', async () => {
+  const request = holdRequest()
+  let canWriteRounds = true
+  server.use(
+    http.get(path + '/round-options', () => HttpResponse.json({ ...data, canWriteRounds })),
+    http.post(path + '/rounds', async () => {
+      await request.waitForRelease()
+      return refusal('INVALID_PAYLOAD', 422)
+    }),
+  )
+  const { input, queryClient } = show('/rounds/new')
+  await input.type(await screen.findByLabelText('SUT 버전'), 'v1')
+  await input.click(submit())
+  await request.started
+  const main = screen.getByRole('main')
+  scrollPastCreateNotice(main, '회차를 만들 권한이 없습니다.')
+  canWriteRounds = false
+  await act(() => queryClient.refetchQueries({ queryKey: ['round-options', user.id, project.id] }))
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(main.scrollTop).toBe(300)
+  request.release()
+  await waitFor(() => expect(main.scrollTop).toBeLessThan(300))
+})
+
 test('처음부터 회차를 만들 권한이 없으면 안내를 보이되 본문을 스크롤하지 않는다', async () => {
   const hold = holdRequest()
   server.use(

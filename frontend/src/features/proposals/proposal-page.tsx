@@ -24,6 +24,7 @@ import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
 import { EmptyNotice } from '@/ui/empty-notice'
 import { lockedButtonClass } from '@/ui/form'
 import { mainScrollSelector, revealInMain } from '@/ui/main-scroll'
+import { RetryError } from '@/ui/retry-error'
 import { SectionCard } from '@/ui/section-card'
 import { Textarea } from '@/ui/textarea'
 
@@ -823,7 +824,9 @@ export function ProposalPage({
     <section className="stack flex-1">
       <div className="flex h-8 min-w-0 items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
-          <h1 className="min-w-0 truncate">{row ? `제안 ${row.proposalKey}` : '제안'}</h1>
+          <h1 tabIndex={-1} className="min-w-0 truncate">
+            {row ? `제안 ${row.proposalKey}` : '제안'}
+          </h1>
           {row && state && !conflictDecided && <StateBadge state={state} />}
         </div>
         <Button variant="ghost" size="icon" asChild className="shrink-0">
@@ -841,8 +844,15 @@ export function ProposalPage({
         !refreshFailed &&
         (missing ? (
           <EmptyNotice icon={Inbox} title={proposalNotFound} role="alert" bordered={false} />
-        ) : (
+        ) : denied || blocked || row ? (
           <p role="alert">{proposalError(proposal.error)}</p>
+        ) : (
+          <RetryError
+            message={proposalError(proposal.error)}
+            busy={proposal.isFetching}
+            onRetry={() => void proposal.refetch({ cancelRefetch: false })}
+            restoreFocusWithin="section"
+          />
         ))}
       {row && state && (
         <>

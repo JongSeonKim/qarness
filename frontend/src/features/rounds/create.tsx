@@ -274,10 +274,9 @@ function RoundForm({
       if (!retryWrite && unsent.note(error, 'create')) return
       const session = await confirmSession(error, user, reloadSession)
       if (session.state === 'left' || gone()) return
-      let refreshed: Awaited<ReturnType<typeof refresh>> | undefined
       if (retryWrite && refusedResend(error)) {
         setRetryWrite(request)
-        if (error.status === 403 && session.state !== 'failed') refreshed = await refresh()
+        if (error.status === 403 && session.state !== 'failed') await refresh()
       } else if (!(error instanceof AccountError) || uncertain(error)) {
         setRetryWrite(request)
       } else if (error.code === 'DEFAULTS_CHANGED' || error.code === 'NOT_FOUND') {
@@ -286,10 +285,10 @@ function RoundForm({
             ? '프로젝트, 담당자 또는 TC를 찾을 수 없습니다. 선택을 확인하세요.'
             : '프로젝트 기본 SUT가 변경되었습니다. 대상 이름과 주소를 다시 확인한 뒤 회차를 만들어 주세요.',
         )
-        refreshed = await refresh()
+        await refresh()
       } else if (error.status === 403) {
         setMessage('회차 만들기 요청이 거절되었습니다. 다시 시도하세요.')
-        if (session.state !== 'failed') refreshed = await refresh()
+        if (session.state !== 'failed') await refresh()
       } else if (error.code === 'PROFILE_UNAVAILABLE') {
         rereadEnvironment(client, user)
         setMessage('이 회차에서 고른 프로필이 삭제됐습니다. 「내 회차 프로필」에서 다른 프로필을 고르세요.')
@@ -298,7 +297,11 @@ function RoundForm({
       } else {
         setMessage('회차 만들기 요청이 거절되었습니다.')
       }
-      setFailureView({ canWrite: refreshed?.data?.canWriteRounds ?? canWrite, failed: refreshed?.isError ?? failed })
+      const currentOptions = client.getQueryState(options(user, project.id).queryKey)
+      setFailureView({
+        canWrite: currentOptions?.data?.canWriteRounds ?? canWrite,
+        failed: currentOptions ? currentOptions.status === 'error' : failed,
+      })
     } finally {
       submitting.current = false
       if (active.current) setPending(false)
