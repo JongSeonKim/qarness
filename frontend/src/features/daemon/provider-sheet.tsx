@@ -5,14 +5,12 @@ import { type ReactNode, useState } from 'react'
 import type { EnvironmentView } from '@/api/schema.gen'
 import { effortLabels, providerLabels, type ProviderName } from '@/domain/environment'
 import { modelOptions } from '@/domain/model-options'
-import { Button } from '@/ui/button'
 import { formatDateTime } from '@/ui/date-time'
 import { EmptyNotice } from '@/ui/empty-notice'
-import { lockedButtonClass } from '@/ui/form'
 import { SectionCard } from '@/ui/section-card'
 
 import { profileLabel } from './profile-label'
-import { SettingsSheet, SheetBody, SheetFooter, SheetHead } from './settings-sheet'
+import { SettingsSheet, SheetBody, SheetHead } from './settings-sheet'
 import { useSheetRoute } from './sheet-route'
 
 export function ProviderMark({ provider }: { provider: ProviderName | null }) {
@@ -212,11 +210,6 @@ export function ProviderSheet({
           />
         )}
       </SheetBody>
-      <SheetFooter>
-        <Button variant="outline" type="button" className={lockedButtonClass} aria-disabled={saving} onClick={close}>
-          닫기
-        </Button>
-      </SheetFooter>
     </SettingsSheet>
   )
 }

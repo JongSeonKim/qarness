@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { ChevronLeft, Clock, InboxIcon, TriangleAlert } from 'lucide-react'
+import { ChevronLeft, Clock, InboxIcon, Plus, Trash2, TriangleAlert } from 'lucide-react'
 import {
   type FormEvent,
   type MouseEvent,
@@ -34,6 +34,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
 import { formText, lockedButtonClass } from '@/ui/form'
+import { IconButton } from '@/ui/icon-button'
 import { Input } from '@/ui/input'
 import { revealErrorInMain } from '@/ui/main-scroll'
 import { PageHeader } from '@/ui/page-header'
@@ -644,8 +645,30 @@ function Targets({
         </Alert>
       )}
       {targets.map((target, index) => (
-        <fieldset className="stack rounded-md border p-3" key={index}>
-          <legend>테스트 대상 {index + 1}</legend>
+        <fieldset className="stack rounded-md border p-3" key={index} aria-labelledby={`target-title-${index}`}>
+          <div className="flex items-center justify-between gap-2">
+            <span id={`target-title-${index}`}>테스트 대상 {index + 1}</span>
+            <IconButton
+              label={`테스트 대상 ${index + 1} 제거`}
+              variant="outline"
+              ref={(button) => {
+                if (button) removeButtons.current.set(index, button)
+                else removeButtons.current.delete(index)
+              }}
+              blocked={pending || conflictLocked}
+              aria-describedby={conflictLocked ? 'targets-conflict-title' : undefined}
+              onClick={(event) => {
+                // 인덱스로 그리는 중간 행은 다음 대상의 버튼으로 그대로 이어진다.
+                if (index === targets.length - 1 && event.currentTarget === document.activeElement) {
+                  const next = removeButtons.current.get(index - 1) ?? addButton.current
+                  next?.focus()
+                }
+                updateTargets((old) => old.filter((_, i) => i !== index))
+              }}
+            >
+              <Trash2 aria-hidden="true" />
+            </IconButton>
+          </div>
           <label>
             대상 이름
             <Input
@@ -706,38 +729,12 @@ function Targets({
               />
             </label>
           )}
-          <div>
-            <Button
-              ref={(button) => {
-                if (button) removeButtons.current.set(index, button)
-                else removeButtons.current.delete(index)
-              }}
-              variant="outline"
-              type="button"
-              disabled={pending}
-              aria-disabled={conflictLocked || undefined}
-              className={lockedButtonClass}
-              onClick={(event) => {
-                if (conflictLocked) {
-                  event.preventDefault()
-                  return
-                }
-                // 인덱스로 그리는 중간 행은 다음 대상의 버튼으로 그대로 이어진다.
-                if (index === targets.length - 1 && event.currentTarget === document.activeElement) {
-                  const next = removeButtons.current.get(index - 1) ?? addButton.current
-                  next?.focus()
-                }
-                updateTargets((old) => old.filter((_, i) => i !== index))
-              }}
-            >
-              대상 제거
-            </Button>
-          </div>
         </fieldset>
       ))}
       <div className="flex gap-3">
         <Button
           ref={addButton}
+          aria-label="대상 추가"
           variant="outline"
           type="button"
           disabled={pending}
@@ -751,7 +748,8 @@ function Targets({
             updateTargets((old) => [...old, emptyTarget])
           }}
         >
-          대상 추가
+          <Plus aria-hidden="true" data-icon="inline-start" />
+          대상
         </Button>
         <Button
           aria-disabled={locked || undefined}

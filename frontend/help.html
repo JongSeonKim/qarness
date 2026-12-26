@@ -568,6 +568,16 @@
             </dl>
           </article>
         </section>
+        <section id="tc-steps" data-help-topic>
+          <h2>TC 단계 편집</h2>
+          <p>단계 이름을 누르면 입력 칸을 열거나 닫을 수 있습니다.</p>
+          <p>목록 아래의 「＋ 단계」를 눌러 단계를 추가하세요. 단계가 없으면 제목 줄에 버튼이 있습니다.</p>
+          <p>
+            마지막에 삭제한 단계는 알림의 「되돌리기」로 복원할 수 있습니다. 키보드로는 <kbd>Alt</kbd> + <kbd>T</kbd>를
+            누른 뒤 <kbd>Tab</kbd>으로 버튼에 이동하세요. 저장을 보내거나 화면을 떠나거나 알림을 닫으면 되돌릴 수
+            없습니다.
+          </p>
+        </section>
         <section id="s-install" data-help-topic>
           <h2>설치와 업데이트</h2>
           <h3 class="help-subtitle">처음 설치하고 연결하기</h3>
@@ -606,13 +616,22 @@
             ><code>docker compose -f deploy/compose.local.yml exec controller qarness users create --role admin --email owner@example.org</code></pre>
           </div>
           <p class="help-command-intro" data-command-intro>서버의 컨트롤러 컨테이너에서 다음 명령을 실행하세요.</p>
-          <pre
-            class="help-single-command"
-            data-help-command
-          ><code>qarness users create --role admin --email owner@example.org</code></pre>
+          <div class="help-command-box">
+            <pre
+              class="help-single-command"
+              data-help-command
+            ><code>qarness users create --role admin --email owner@example.org</code></pre>
+          </div>
           <div class="help-content help-guidance" data-command-guidance>
             <p>컨트롤러가 실행되는 서버에서 명령을 실행한 뒤, 표시되지 않는 프롬프트에 암호를 입력하세요.</p>
           </div>
+        </section>
+        <section id="user-actions" data-help-topic>
+          <h2>사용자 관리</h2>
+          <p>
+            관리자는 「사용자」 표에서 해당 행 오른쪽 끝의 「동작」 메뉴를 엽니다. 활성 사용자는 암호를 재설정하거나
+            비활성화할 수 있고, 비활성 사용자는 재활성화할 수 있습니다.
+          </p>
         </section>
         <section id="password-reset" data-help-topic data-command-topic>
           <h2>관리자 암호 복구</h2>
@@ -629,10 +648,12 @@
             ><code>docker compose -f deploy/compose.local.yml exec controller qarness users reset-password --email owner@example.org</code></pre>
           </div>
           <p class="help-command-intro" data-command-intro>서버의 컨트롤러 컨테이너에서 다음 명령을 실행하세요.</p>
-          <pre
-            class="help-single-command"
-            data-help-command
-          ><code>qarness users reset-password --email owner@example.org</code></pre>
+          <div class="help-command-box">
+            <pre
+              class="help-single-command"
+              data-help-command
+            ><code>qarness users reset-password --email owner@example.org</code></pre>
+          </div>
           <div class="help-content help-guidance" data-command-guidance>
             <p>발급된 임시 암호로 로그인하면 암호를 바꿔야 합니다.</p>
             <p>출력이 기록되지 않는 개인 터미널에서 암호를 재설정하세요. 기존 세션은 종료됩니다.</p>

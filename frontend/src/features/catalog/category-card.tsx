@@ -1,6 +1,6 @@
 import { onlineManager, useQueryClient } from '@tanstack/react-query'
 import { useLocation } from '@tanstack/react-router'
-import { PencilIcon, Trash2Icon } from 'lucide-react'
+import { PencilIcon, Plus, Trash2Icon } from 'lucide-react'
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -35,10 +35,11 @@ import { isCatalogAccessDenied } from '@/features/catalog/catalog-refusal'
 import { Button } from '@/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
 import { lockedButtonClass } from '@/ui/form'
+import { IconButton } from '@/ui/icon-button'
 import { Input } from '@/ui/input'
 import { SectionCard } from '@/ui/section-card'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/ui/tooltip'
+import { TooltipProvider } from '@/ui/tooltip'
 
 const anchor = 's-tc-categories'
 const takenMessage = '같은 이름의 분류가 이미 있습니다.'
@@ -87,24 +88,16 @@ function RowButton({
 }) {
   const { offlineButton, disconnected } = useServerConnection()
   return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={label}
-          data-category-control={`${control}:${id}`}
-          aria-disabled={locked || undefined}
-          className={lockedButtonClass}
-          onClick={onClick}
-          {...(!locked ? offlineButton('ghost') : undefined)}
-        >
-          {children}
-        </Button>
-      </TooltipTrigger>
-      {!disconnected && <TooltipContent>{label}</TooltipContent>}
-    </Tooltip>
+    <IconButton
+      label={label}
+      tooltip={disconnected ? false : label}
+      data-category-control={`${control}:${id}`}
+      blocked={locked}
+      onClick={onClick}
+      {...(!locked ? offlineButton('ghost') : undefined)}
+    >
+      {children}
+    </IconButton>
   )
 }
 
@@ -550,13 +543,15 @@ export function CategoryCard({
       {!list.blocked && (
         <Button
           ref={addButton}
+          aria-label="분류 추가"
           type="button"
           aria-disabled={locked || undefined}
           className={`self-start ${lockedButtonClass}`}
           onClick={() => startEdit({ expectedName: '', value: '' })}
           {...(!locked ? offlineButton('default', undefined, 'self-start') : undefined)}
         >
-          분류 추가
+          <Plus aria-hidden="true" data-icon="inline-start" />
+          분류
         </Button>
       )}
       {draft && !draft.id && (

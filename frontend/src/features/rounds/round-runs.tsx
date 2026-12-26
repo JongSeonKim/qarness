@@ -24,6 +24,7 @@ import { noChange } from '@/domain/round-messages'
 import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
+import { IconButton } from '@/ui/icon-button'
 
 import { cellSelector, focusCell } from './grid-cell'
 import { MyProfileField } from './my-profile'
@@ -366,7 +367,7 @@ export function RoundRuns({
               offlineBlocked={offlineOnly && !reason}
               execute={() => setTargets({ ids: selected, invoker: 'toolbar' })}
               clear={() => {
-                heading.current?.focus()
+                roundHeading.current?.focus()
                 range.reset()
                 run.update({ selected: [] })
               }}
@@ -607,6 +608,9 @@ function Toolbar({
     <>
       <div className="col-[3] row-[1] mr-2 flex items-center gap-2 text-sm">
         <strong className="whitespace-nowrap">{count}개 선택</strong>
+        <IconButton label="선택 해제" size="icon" onClick={clear}>
+          <X aria-hidden="true" />
+        </IconButton>
         <Button
           type="button"
           variant="outline"
@@ -617,9 +621,6 @@ function Toolbar({
           {...(offlineBlocked ? offlineButton('outline') : undefined)}
         >
           실행
-        </Button>
-        <Button type="button" variant="ghost" onClick={clear}>
-          선택 해제
         </Button>
       </div>
       {/* 이유와 접수 결과는 함께 나올 수 있어 한 상자에 둔다. 목록이 좁아 버튼 옆에 읽을 만한 폭이 없으면

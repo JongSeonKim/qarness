@@ -983,7 +983,7 @@ test('종류, 상태, 제출을 바꾸면 요청과 주소가 맞고 다른 조�
   expectSearch({ tab: 'decided', targetId: applied.id, entity: 'tool', submitterKind: 'author_agent' })
   expect(within(states).getByRole('button', { name: '대기 1' })).toBeVisible()
 
-  await input.click(screen.getByRole('button', { name: '대상 필터 지우기' }))
+  await input.click(screen.getByRole('button', { name: /대상 필터 지우기$/ }))
   await waitFor(() => expect(requests).toHaveLength(12))
   const clearedDecided = { tab: 'decided', entity: 'tool', submitterKind: 'author_agent' }
   const clearedPending = { tab: 'pending', entity: 'tool', submitterKind: 'author_agent' }
@@ -1005,7 +1005,7 @@ test('종류, 상태, 제출을 바꾸면 요청과 주소가 맞고 다른 조�
   ])
   expect(search().has('targetId')).toBe(false)
   expectSearch({ tab: 'decided', entity: 'tool', submitterKind: 'author_agent' })
-  expect(screen.queryByRole('button', { name: '대상 필터 지우기' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /대상 필터 지우기$/ })).not.toBeInTheDocument()
   const toolButton = within(kinds).getByRole('button', { name: 'Tool 제안' })
   await waitFor(() => expect(toolButton).toHaveFocus())
 
@@ -1300,8 +1300,8 @@ test.each([
     )
     await waitForProjects(queryClient, user.id)
     expect(await screen.findByText(label)).toBeVisible()
-    await input.click(screen.getByRole('button', { name: '대상 필터 지우기' }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: '대상 필터 지우기' })).not.toBeInTheDocument())
+    await input.click(screen.getByRole('button', { name: /대상 필터 지우기$/ }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: /대상 필터 지우기$/ })).not.toBeInTheDocument())
     const params = new URLSearchParams(router.state.location.searchStr)
     expect(params.has('targetId')).toBe(false)
     expect(params.get('project')).toBe(otherProject.id)

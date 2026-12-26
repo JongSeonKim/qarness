@@ -28,10 +28,10 @@ import { Button } from '@/ui/button'
 import { ClockTime } from '@/ui/clock-time'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/collapsible'
 import { formatDateTime, formatMonthDayTime } from '@/ui/date-time'
+import { IconButton } from '@/ui/icon-button'
 import { mainElementSelector } from '@/ui/main-scroll'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/ui/tabs'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/tooltip'
 
 import { OutcomeMark } from './attempt-marks'
 import { elapsedLabel, endNotice, exitNotice, neverStarted, stepCounts, stepMark, waitNotice } from './attempt-rules'
@@ -223,7 +223,7 @@ export function RunPanel({
           <div className="flex shrink-0 gap-1">
             {!hideFull && (
               <FullButtonSlot fallback={title}>
-                <IconButton label={full ? '나누어 보기' : '전체 화면'} pressed={full} onClick={toggleFull}>
+                <IconButton label={full ? '나누어 보기' : '전체 화면'} aria-pressed={full} onClick={toggleFull}>
                   {full ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
                 </IconButton>
               </FullButtonSlot>
@@ -429,36 +429,6 @@ function HaltButton({
         {children}
       </Button>
     </ExecuteSlot>
-  )
-}
-
-function IconButton({
-  label,
-  pressed,
-  onClick,
-  children,
-}: {
-  label: string
-  pressed?: boolean
-  onClick: () => void
-  children: ReactNode
-}) {
-  return (
-    <Tooltip>
-      <TooltipTrigger asChild>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon-sm"
-          aria-label={label}
-          aria-pressed={pressed}
-          onClick={onClick}
-        >
-          {children}
-        </Button>
-      </TooltipTrigger>
-      <TooltipContent side="bottom">{label}</TooltipContent>
-    </Tooltip>
   )
 }
 

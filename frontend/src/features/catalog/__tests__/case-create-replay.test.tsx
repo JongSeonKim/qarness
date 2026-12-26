@@ -32,7 +32,7 @@ async function startDraft() {
 
 async function fillDraft(input: ReturnType<typeof show>['input']) {
   await input.type(await screen.findByLabelText('이름'), caseOutput.name)
-  await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+  await input.click(screen.getByRole('button', { name: '단계 추가' }))
   await input.type(screen.getByLabelText('제목'), caseOutput.steps[0]!.title)
 }
 
