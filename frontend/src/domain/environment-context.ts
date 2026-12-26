@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 
-import { AccountError, keepsAccount, tabUser } from '@/api/accounts'
+import { keepsAccount, needsSessionCheck, tabUser } from '@/api/accounts'
 import type { EnvironmentView, SavedProfile } from '@/api/schema.gen'
 
 /** 끊김 안내의 id다. 끊겨서 막은 조작은 `aria-describedby`로 이 안내를 가리킨다. */
@@ -37,7 +37,7 @@ export function useEnvironment() {
 }
 
 /**
- * 서버는 권한이 없어도, 탭의 계정이 세션과 달라도 FORBIDDEN으로 답한다. 계정이 바뀌었는지 세션을 다시 읽는다.
+ * 권한 거절과 암호 변경 요구는 다른 탭에서 계정이 바뀌어도 올 수 있어 세션을 다시 읽는다.
  * 다른 오류는 화면이 원래대로 처리한다. 확인 실패는 권한 부족으로 단정하지 않고 조회 오류를 돌려준다.
  * 쓰기를 보낸 `userId`가 이미 이 탭의 계정이 아니면 지금 계정의 세션은 건드리지 않는다.
  */
@@ -48,14 +48,15 @@ export async function confirmSession(
 ): Promise<{ state: 'other' | 'same' | 'left' } | { state: 'failed'; error: Error }> {
   const currentTabUser = tabUser()
   if (currentTabUser !== null && currentTabUser !== userId) return { state: 'left' }
-  if (!(error instanceof AccountError) || error.code !== 'FORBIDDEN') return { state: 'other' }
+  if (!needsSessionCheck(error)) return { state: 'other' }
   if (!keepsAccount(userId)) return { state: 'left' }
   try {
     const current = await reloadSession()
     return { state: current === userId && keepsAccount(userId) ? 'same' : 'left' }
   } catch (cause) {
     if (!keepsAccount(userId)) return { state: 'left' }
-    return { state: 'failed', error: cause instanceof Error ? cause : new Error() }
+    // 확인 요청의 오류 코드를 쓰기 응답으로 해석하지 않는다.
+    return { state: 'failed', error: new Error('세션 확인 실패', { cause }) }
   }
 }
 

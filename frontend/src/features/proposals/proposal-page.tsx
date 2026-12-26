@@ -642,6 +642,7 @@ export function ProposalPage({
           'STALE_REVISION',
           'REQUEST_CHANGED',
           'FORBIDDEN',
+          'PASSWORD_CHANGE_REQUIRED',
           'NOT_FOUND',
           'CATEGORY_DELETED',
         ].includes(error.code)

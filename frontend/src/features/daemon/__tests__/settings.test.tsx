@@ -649,3 +649,17 @@ test.each(sessions)('프로바이더 변경이 거절되면 세션을 확인한�
     '저장 결과를 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.',
   )
 })
+
+test.each(sessions)('프로필 삭제가 거절되면 세션을 확인한다 · %s', async (session) => {
+  const { deny, check } = forbidWrite(server, user, session)
+  server.use(http.post(endpoint('/me/daemon/profiles/:id/archive'), deny))
+  const { input } = show('/environment/profiles?profile=' + ids.custom)
+  const panel = await sheet('결제 재현 편집')
+  await input.click(panel.getByRole('button', { name: '결제 재현 삭제' }))
+  const confirm = await sheet('결제 재현 프로필을 삭제할까요?')
+  await input.click(confirm.getByRole('button', { name: '삭제' }))
+  await check(
+    '요청을 완료하지 못했습니다. 최신 상태를 확인한 뒤 다시 시도하세요.',
+    '저장 결과를 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.',
+  )
+})

@@ -25,6 +25,7 @@ import { forgetWorkload } from '@/api/workload'
 import { confirmSession } from '@/domain/environment-context'
 
 const sessionKey = ['console-session'] as const
+const confirmationKey = [...sessionKey, 'confirm'] as const
 
 export const isSessionKey = (queryKey: QueryKey) => queryKey[0] === sessionKey[0]
 
@@ -87,7 +88,19 @@ async function readSession({ signal, client }: { signal: AbortSignal; client: Qu
   }
 }
 
-const sessionQuery = queryOptions<SessionData>({ queryKey: sessionKey, queryFn: readSession, retry: false })
+const sessionQuery = queryOptions<SessionData>({
+  queryKey: sessionKey,
+  queryFn: (context) => {
+    // 창에 돌아오는 등 새 조회가 시작되면 앞선 쓰기 확인이 그 결과를 덮지 않게 한다.
+    void context.client.cancelQueries({ queryKey: confirmationKey })
+    return readSession(context)
+  },
+  retry: false,
+})
+
+function readWithTimeout({ signal, client }: { signal: AbortSignal; client: QueryClient }) {
+  return readSession({ signal: AbortSignal.any([signal, AbortSignal.timeout(confirmTimeout)]), client })
+}
 
 export function useSession(enabled = true) {
   const client = useQueryClient()
@@ -98,8 +111,7 @@ export function useSession(enabled = true) {
     await client.cancelQueries({ queryKey: sessionQuery.queryKey })
     await client.fetchQuery({
       ...sessionQuery,
-      queryFn: ({ signal }) =>
-        readSession({ signal: AbortSignal.any([signal, AbortSignal.timeout(confirmTimeout)]), client }),
+      queryFn: readWithTimeout,
       staleTime: 0,
     })
   }
@@ -129,8 +141,22 @@ export function useSession(enabled = true) {
     if (isInputHeld()) return null
     // 다른 계정의 세션을 이미 확인한 뒤에도 탭 ID는 이전 계정일 수 있다.
     if (session.data?.state === 'full' && currentSessionUserId(client) !== session.data.user.id) return null
-    await readNow()
-    return currentSessionUserId(client)
+    // 확인에 실패해도 사용 중인 세션의 데이터와 오류 상태, 마지막으로 확인한 시각을 그대로 둔다.
+    // 로그아웃이나 다른 세션 조회로 취소되면 이전 응답을 반영하지 않는다.
+    await client.cancelQueries({ queryKey: sessionKey })
+    return client.fetchQuery({
+      queryKey: confirmationKey,
+      staleTime: 0,
+      retry: false,
+      gcTime: 0,
+      networkMode: 'always',
+      queryFn: async (context) => {
+        const data = await readWithTimeout(context)
+        context.signal.throwIfAborted()
+        context.client.setQueryData(sessionKey, data)
+        return currentSessionUserId(context.client)
+      },
+    })
   }
   async function end(state: 'anonymous' | 'expired') {
     settleHold(null)

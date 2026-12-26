@@ -188,7 +188,7 @@ export function AuthorKey({
       const session = await confirmSession(error, userId, confirmUserId)
       if (session.state === 'left') return
       const code = error instanceof AccountError ? error.code : 'UNAVAILABLE'
-      if (code === 'SESSION_EXPIRED' || code === 'PASSWORD_CHANGE_REQUIRED') {
+      if (code === 'SESSION_EXPIRED') {
         if (mountedRef.current || currentSessionUserId() === userId) {
           open(null)
           await refreshSession()

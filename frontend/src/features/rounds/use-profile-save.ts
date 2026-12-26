@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { AccountError, isSessionFailure, tabUser } from '@/api/accounts'
+import { AccountError, isSessionExpired, tabUser } from '@/api/accounts'
 import { chooseRunProfile, type detail, uncertain } from '@/api/rounds'
 import { confirmSession, useEnvironment } from '@/domain/environment-context'
 import { useMountedRef } from '@/ui/use-mounted-ref'
@@ -21,23 +21,22 @@ export function useProfileSave(user: string, roundId: string, config: ReturnType
     if (state.status === 'saving' || tabUser() !== user) return
     setState({ status: 'saving', value })
     let failure: unknown
-    let switched = false
     try {
       await chooseRunProfile(roundId, { profileId: value }, crypto.randomUUID())
     } catch (error) {
-      const session = await confirmSession(error, user, reloadSession)
-      if (session.state === 'failed') {
-        if (active.current) setState({ status: 'failed' })
+      if (isSessionExpired(error)) {
+        if (tabUser() === null) await reloadSession().catch(() => null)
+        if (active.current) setState({ status: 'idle' })
         return
       }
-      switched = session.state === 'left'
-      if (!switched && isSessionFailure(error)) {
-        const current = await reloadSession().catch(() => undefined)
-        switched = current !== undefined && current !== user
+      const session = await confirmSession(error, user, reloadSession)
+      if (session.state === 'failed' || session.state === 'left') {
+        if (active.current) setState({ status: session.state === 'failed' ? 'failed' : 'idle' })
+        return
       }
       failure = error
     }
-    if (switched || tabUser() !== user) {
+    if (tabUser() !== user) {
       if (active.current) setState({ status: 'idle' })
       return
     }

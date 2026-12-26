@@ -1276,6 +1276,10 @@ test.each(sessions)('회차 만들기가 거절되면 세션을 확인한다 · 
   await input.type(await screen.findByLabelText('SUT 버전'), 'v1')
   await input.click(submit())
   await check('회차 만들기 요청이 거절되었습니다. 다시 시도하세요.')
+  if (session === '서버 오류' || session === '조회 실패') {
+    expect(screen.getByLabelText('SUT 버전')).toHaveValue('v1')
+    expect(submit()).toBeEnabled()
+  }
 })
 
 test.each(sessions.flatMap((session) => ['TC 추가', '담당자 변경'].map((action) => ({ action, session }))))(

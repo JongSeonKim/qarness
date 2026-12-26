@@ -1,6 +1,6 @@
 import { type FormEvent, useRef, useState } from 'react'
 
-import { AccountError, isSessionFailure, tabUser } from '@/api/accounts'
+import { AccountError, isSessionExpired, tabUser } from '@/api/accounts'
 import { enterDeviceCode } from '@/api/daemon'
 import type { CurrentUser } from '@/api/schema.gen'
 import { confirmSession } from '@/domain/environment-context'
@@ -97,7 +97,7 @@ export function CodeEntry({
     } catch (error) {
       const session = await confirmSession(error, user.id, reload)
       if (session.state === 'left') return
-      if (isSessionFailure(error)) {
+      if (isSessionExpired(error)) {
         await refresh()
         return
       }

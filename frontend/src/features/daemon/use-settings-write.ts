@@ -33,14 +33,12 @@ export function useSettingsWrite() {
   const attempt = useRef<{ fingerprint: string; key: string } | null>(null)
   // 저장하는 사이 다른 탭에서 계정이 바뀌었다. 그 계정의 값을 이 계정의 조회에 읽어 오지 않는다.
   const switched = useRef(false)
-  const startedAs = useRef<string | null>(null)
 
   /** 같은 내용을 다시 보내면 같은 키를 쓰고, 내용이 바뀌면 새 키를 쓴다. */
   async function send<T>(content: unknown, write: (key: string) => Promise<T>) {
     const fingerprint = JSON.stringify(content)
     if (attempt.current?.fingerprint !== fingerprint) attempt.current = { fingerprint, key: crypto.randomUUID() }
     switched.current = false
-    startedAs.current = tabUser()
     try {
       const result = await write(attempt.current.key)
       attempt.current = null
@@ -66,7 +64,7 @@ export function useSettingsWrite() {
   }
 
   /** 그사이 이 탭의 계정이 바뀌었으면 결과를 알리지 않는다. */
-  const stale = () => switched.current || (tabUser() !== null && tabUser() !== startedAs.current)
+  const stale = () => switched.current || (tabUser() !== null && tabUser() !== userId)
 
   return { send, reread, stale }
 }

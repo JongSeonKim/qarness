@@ -640,5 +640,6 @@ test.each(sessions)('받은 일 읽음 표시가 거절되면 세션을 확인�
   const { input } = show('/inbox')
   await input.click(await row('검사 1'))
   await check('미루기')
-  if (session !== '다른 계정') expect(await row('검사 1')).toHaveAccessibleName(/읽지 않음/)
+  if (session !== '다른 계정' && session !== '암호 변경 전용')
+    expect(await row('검사 1')).toHaveAccessibleName(/읽지 않음/)
 })

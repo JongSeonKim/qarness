@@ -4072,3 +4072,35 @@ test.each(sessions)('로그아웃이 거절되면 세션을 확인한다 · %s',
   await input.click(await screen.findByRole('menuitem', { name: '로그아웃' }))
   await check('로그아웃하지 못했습니다. 다시 시도하세요.')
 })
+
+test.each(['FORBIDDEN', 'PASSWORD_CHANGE_REQUIRED'] as const)(
+  '사용자 만들기 뒤 암호 변경 전용 화면에서 저장을 거절당하면 실패를 알린다 · %s',
+  async (code) => {
+    let checks = 0
+    const { deny } = forbidWrite(server, fullAdmin, '암호 변경 전용')
+    server.use(
+      http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+      http.get(endpoint('/users'), () => HttpResponse.json(roster)),
+      http.post(endpoint('/users'), deny),
+      http.put(endpoint('/me/password'), () => {
+        server.use(
+          http.get(endpoint('/me'), () => {
+            checks++
+            return refusal('PASSWORD_CHANGE_REQUIRED', 403)
+          }),
+        )
+        return refusal(code, 403)
+      }),
+    )
+    const input = showRoute('/admin/users')
+    await input.click(await screen.findByRole('button', { name: '사용자 만들기' }))
+    const form = within(screen.getByRole('dialog'))
+    await input.type(form.getByLabelText('이메일'), 'new@example.org')
+    await input.click(form.getByRole('button', { name: '만들기' }))
+    await input.type(await screen.findByLabelText('새 암호'), 'abcd1234')
+    await input.type(screen.getByLabelText('새 암호 확인'), 'abcd1234')
+    await input.click(screen.getByRole('button', { name: '저장' }))
+    expect(await screen.findByText('암호를 바꾸지 못했습니다. 연결 상태를 확인한 뒤 다시 시도하세요.')).toBeVisible()
+    expect(checks).toBe(code === 'FORBIDDEN' ? 1 : 0)
+  },
+)

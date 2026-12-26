@@ -7,7 +7,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent, useLayou
 import { toast } from 'sonner'
 
 import { isAccessBlockedQuery } from '@/api/access-blocked'
-import { AccountError, isSessionFailure, tabUser } from '@/api/accounts'
+import { AccountError, isSessionExpired, tabUser } from '@/api/accounts'
 import { changeInbox, inboxKey, showMoreInbox } from '@/api/inbox'
 import type { InboxChange, InboxItem, ProjectView } from '@/api/schema.gen'
 import { confirmSession, useEnvironment } from '@/domain/environment-context'
@@ -36,7 +36,7 @@ type Mark = Pick<InboxChange, 'snoozed' | 'completed'>
 /** 세션이 끝났거나 탭의 계정이 바뀌어 거절됐다. */
 function isSessionLost(error: unknown, user: string) {
   return (
-    isSessionFailure(error) ||
+    isSessionExpired(error) ||
     (error instanceof AccountError && (error.status === 401 || error.code === 'WRONG_OWNER')) ||
     tabUser() !== user
   )

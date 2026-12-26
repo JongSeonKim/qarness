@@ -1,7 +1,7 @@
 import { type RefObject, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { isSessionFailure, tabUser } from '@/api/accounts'
+import { isSessionExpired, tabUser } from '@/api/accounts'
 import { revokeDevice } from '@/api/daemon'
 import type { DeviceHistory as Device, EnvironmentView } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
@@ -191,7 +191,7 @@ function Disconnect({
       close('result')
     } catch (error) {
       if (stale()) return close()
-      if (isSessionFailure(error)) {
+      if (isSessionExpired(error)) {
         // 로그인 화면으로 바뀌지 않으면 창에 남는다.
         setProblem(loginLostMessage)
         await reloadSession().catch(() => null)

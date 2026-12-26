@@ -351,6 +351,6 @@ test.each(sessions.filter((session) => session !== '다른 계정'))(
     await input.type(await codeInput(), 'bcdfghjk')
     await input.click(nextButton())
     await check('요청을 완료하지 못했습니다. 다시 시도하세요.')
-    expect(await codeInput()).toHaveFocus()
+    if (session !== '암호 변경 전용') expect(await codeInput()).toHaveFocus()
   },
 )

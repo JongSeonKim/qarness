@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
 
-import { AccountError, isSessionFailure, tabUser } from '@/api/accounts'
+import { AccountError, isSessionExpired, tabUser } from '@/api/accounts'
 import { accessList, catalogError, projectList, saveAccess, saveRole } from '@/api/catalog'
 import type { ProjectView, UserAccess } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
@@ -108,7 +108,7 @@ function PermissionEditor({
   async function handleSaveFailure(error: unknown, setError: (message: string) => void) {
     const session = await confirmSession(error, currentUserId, confirmUserId)
     if (session.state === 'left') return
-    if (isSessionFailure(error)) {
+    if (isSessionExpired(error)) {
       await refreshSession()
       return
     }

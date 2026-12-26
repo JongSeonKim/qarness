@@ -4,7 +4,7 @@ import { PencilIcon, Trash2Icon } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { AccountError, isAccessDenied, keepsAccount } from '@/api/accounts'
+import { AccountError, isAccessDenied, keepsAccount, needsSessionCheck, noteUnsent } from '@/api/accounts'
 import { createCategory, deleteCategory, renameCategory, tcCategories } from '@/api/catalog'
 import { uncertain } from '@/api/rounds'
 import type { CategoryItem } from '@/api/schema.gen'
@@ -117,9 +117,9 @@ export function CategoryCard({
   const [removal, setRemoval] = useState<{ item: CategoryItem; position: number } | null>(null)
   const [removalError, setRemovalError] = useState('')
   const [deleting, setDeleting] = useState(false)
-  const [refusal, setRefusal] = useState<{ error: unknown; readAt: number; failed?: boolean } | null>(null)
+  const [refusal, setRefusal] = useState<{ error: unknown; readAt: number } | null>(null)
   // 쓰기가 거절되면 그 뒤에 현재 사용자를 다시 읽을 때까지 관리 조작을 막는다. 목록 조회 성공은 관리 권한을 뜻하지 않는다.
-  const locked = refusal?.readAt === sessionReadAt
+  const locked = saving || deleting || refusal?.readAt === sessionReadAt
   const latestReadAt = useRef(sessionReadAt)
   const listRefused = !!refusalNotice(list.error)
   const busy = useRef(false)
@@ -217,16 +217,22 @@ export function CategoryCard({
     finish(draft.id ? { id: draft.id, control: 'rename' } : 'add')
   }
 
-  function refuse(error: unknown) {
-    const refused = { error, readAt: latestReadAt.current }
-    setRefusal(refused)
+  async function refuse(error: unknown) {
+    const readAt = latestReadAt.current
+    const session = await confirmSession(error, userId, reloadSession)
+    if (session.state === 'failed') {
+      if (removal) setRemovalError(failedMessage)
+      else {
+        setFeedback(failedMessage)
+        input.current?.focus()
+      }
+      return
+    }
+    if (session.state !== 'same') return
+    setRefusal({ error, readAt })
     discardOpen()
     pendingFocus.current = 'refusal'
-    void confirmSession(error, userId, reloadSession).then((session) => {
-      if (session.state === 'same') invalidate()
-      if (session.state === 'failed')
-        setRefusal((current) => (current === refused ? { ...current, failed: true } : current))
-    })
+    invalidate()
   }
 
   /** 쓰기 뒤에 시작한 조회가 성공했을 때의 목록만 돌려준다. */
@@ -270,10 +276,10 @@ export function CategoryCard({
       complete(saved)
       invalidate()
     } catch (error) {
-      if (!keepsAccount(userId)) return
+      if (!keepsAccount(userId) || noteUnsent(error, userId, 'save')) return
       const code = error instanceof AccountError ? error.code : null
-      if (code === 'FORBIDDEN') {
-        refuse(error)
+      if (needsSessionCheck(error)) {
+        await refuse(error)
       } else if (code === 'CATEGORY_NAME_TAKEN') {
         setInvalid(takenMessage)
         invalidate()
@@ -351,8 +357,8 @@ export function CategoryCard({
     } catch (error) {
       if (!keepsAccount(userId)) return
       const code = error instanceof AccountError ? error.code : null
-      if (code === 'FORBIDDEN') {
-        refuse(error)
+      if (needsSessionCheck(error)) {
+        await refuse(error)
       } else if (code === 'STALE_REVISION') {
         const latest = (await reload())?.find((other) => other.id === item.id)
         invalidate()
@@ -490,11 +496,7 @@ export function CategoryCard({
       )}
       {(listRefused || refusal) && (
         <div ref={refusalArea} tabIndex={-1} className="outline-none">
-          {!listRefused && refusal?.failed ? (
-            <p role="alert">{failedMessage}</p>
-          ) : (
-            <CatalogRefusalNotice error={listRefused ? list.error : refusal?.error} />
-          )}
+          <CatalogRefusalNotice error={listRefused ? list.error : refusal?.error} />
         </div>
       )}
       {listRefused ? null : !list.data ? (

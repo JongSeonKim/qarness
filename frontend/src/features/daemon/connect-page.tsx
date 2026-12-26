@@ -186,7 +186,7 @@ export function ConnectPage({
     } catch (caught) {
       const session = await confirmSession(caught, user.id, reload)
       if (session.state === 'left') return
-      if (isSessionFailure(caught)) {
+      if (session.state === 'other' && isSessionFailure(caught)) {
         await refresh()
         return
       }

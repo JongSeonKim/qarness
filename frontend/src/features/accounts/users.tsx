@@ -270,7 +270,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
         setIntent({ ...current, user: latest ?? current.user, rejection: 'assignee' })
       } else if (code === 'NOT_FOUND') {
         if ((await reloadRoster()) !== 'session') closeAsStale()
-      } else if (await handleSessionEnd(code)) {
+      } else if (session.state === 'other' && (await handleSessionEnd(code))) {
         return
       } else if (session.state === 'same') {
         setError('이 사용자에 대해 작업할 권한이 없습니다.')

@@ -1,7 +1,7 @@
 // 실행 취소·중단·기록만 바꾸기 확인 창이다. 사유와 대상을 확인해 한 번만 요청하고, 거절은 실행 상세가 안내한다.
 import { useRef, useState } from 'react'
 
-import { AccountError, isSessionFailure, tabUser } from '@/api/accounts'
+import { AccountError, isSessionExpired, tabUser } from '@/api/accounts'
 import { type HaltKind, haltRun } from '@/api/rounds'
 import type { CancelWaiting, Reason } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
@@ -103,7 +103,7 @@ export function HaltDialog({
       const session = await confirmSession(error, user, reloadSession)
       if (session.state === 'left' || !active.current) return
       if (
-        isSessionFailure(error) ||
+        isSessionExpired(error) ||
         (error instanceof AccountError && (error.status === 401 || error.code === 'WRONG_OWNER')) ||
         tabUser() !== user
       ) {

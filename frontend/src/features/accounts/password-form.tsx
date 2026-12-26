@@ -82,7 +82,10 @@ export function PasswordForm({
         submitButton.current?.focus()
       }
     } catch (error) {
-      if (userId && (await confirmSession(error, userId, reloadSession)).state === 'left') return
+      if (userId && !(restricted && error instanceof AccountError && error.code === 'PASSWORD_CHANGE_REQUIRED')) {
+        const session = await confirmSession(error, userId, reloadSession)
+        if (session.state === 'left' && !restricted) return
+      }
       if (error instanceof AccountError && error.code === 'SESSION_EXPIRED' && !restricted) {
         form.reset()
         await refresh()
