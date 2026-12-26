@@ -37,7 +37,7 @@ import {
   CatalogProjectNotices,
   CatalogRefusalNotice,
 } from './catalog-notice'
-import { refusalNotice } from './catalog-refusal'
+import { isCatalogAccessDenied } from './catalog-refusal'
 import type { LatestRuns } from './latest-run'
 import type { RevisionSearch } from './revision-search'
 import { RunReadFailure } from './run-read-failure'
@@ -84,7 +84,7 @@ function CatalogItems({
   const refreshingCases = kind === 'tc' && reconnecting
   const active = kind === 'tc' ? cases : definitions
   const createLabel = kind === 'tc' ? 'TC 만들기' : 'Tool 만들기'
-  const refusal = refusalNotice(active.error)
+  const refusal = isCatalogAccessDenied(active.error)
   const loading = (active.isFetching && (active.isError || !active.data)) || (!active.isError && !active.data)
   const hasItems = !refusal && !loading && !active.isError && !!active.data && active.data.length > 0
 

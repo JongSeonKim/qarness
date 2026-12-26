@@ -345,6 +345,121 @@ test('늦게 읽은 접근 범위가 보낸 값과 같으면 새 선택과 초�
   expect(save).toHaveAttribute('aria-disabled', 'false')
 })
 
+test('저장 실패를 확인한 뒤 되돌린 체크는 다른 관리자가 뺀 프로젝트를 복구하지 않는다', async () => {
+  let member = secondAccess
+  const writes: ProjectAssignments[] = []
+  server.use(
+    http.get(endpoint('/permissions'), () => HttpResponse.json([selfAccess, member])),
+    http.put(endpoint(`/users/${secondId}/projects`), async ({ request }) => {
+      writes.push((await request.json()) as ProjectAssignments)
+      if (writes.length === 1) return contractError('UNAVAILABLE', 503)
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const { input, client } = show()
+  const dialog = await openMemberDialog(input, secondAccess.email)
+  const projectA = dialog.getByRole('checkbox', { name: '프로젝트 A' })
+  const save = dialog.getByRole('button', { name: '접근 범위 저장' })
+  await input.click(projectA)
+  await input.click(save)
+  expect(await dialog.findByRole('alert')).toBeVisible()
+  const queryKey = accessList(adminId).queryKey
+  await waitFor(() => expect(client.isFetching({ queryKey })).toBe(0))
+  await input.click(projectA)
+
+  member = { ...member, projectIds: [] }
+  await act(() => client.refetchQueries({ queryKey }))
+  await waitFor(() => expect(projectA).not.toBeChecked())
+  expect(dialog.queryByRole('status')).toBeNull()
+  await input.click(dialog.getByRole('checkbox', { name: '프로젝트 C' }))
+  await input.click(save)
+  expect(await dialog.findByRole('status')).toBeVisible()
+  expect(writes).toEqual([
+    { projectIds: [], expectedProjectIds: [projectAId] },
+    { projectIds: [projectCId], expectedProjectIds: [] },
+  ])
+})
+
+test('늦게 반영된 역할과 접근 범위는 실패 안내만 지우고 다른 관리자가 되돌린 값을 덮지 않는다', async () => {
+  let member = secondAccess
+  const writes: unknown[] = []
+  server.use(
+    http.get(endpoint('/permissions'), () => HttpResponse.json([selfAccess, member])),
+    http.put(endpoint(`/users/${secondId}/:field`), async ({ request }) => {
+      writes.push(await request.json())
+      return contractError('UNAVAILABLE', 503)
+    }),
+  )
+  const { input, client } = show()
+  const dialog = await openMemberDialog(input, member.email)
+  const role = dialog.getByRole('combobox', { name: '역할' })
+  const saveRole = dialog.getByRole('button', { name: '역할 저장' })
+  const saveAccess = dialog.getByRole('button', { name: '접근 범위 저장' })
+  const queryKey = accessList(adminId).queryKey
+  await chooseRole(input, '관리자')
+  await input.click(saveRole)
+  expect(await dialog.findByRole('alert')).toBeVisible()
+  await input.click(dialog.getByRole('checkbox', { name: '프로젝트 A' }))
+  await input.click(saveAccess)
+  await waitFor(() => expect(dialog.getAllByRole('alert')).toHaveLength(2))
+  await waitFor(() => expect(client.isFetching({ queryKey })).toBe(0))
+
+  member = { ...member, projectIds: [] }
+  await act(() => client.refetchQueries({ queryKey }))
+  await waitFor(() => expect(saveAccess).toHaveAttribute('aria-disabled', 'true'))
+  expect(dialog.getAllByRole('alert')).toHaveLength(1)
+  expect(dialog.queryByRole('status')).toBeNull()
+
+  member = { ...member, role: 'admin' }
+  await act(() => client.refetchQueries({ queryKey }))
+  expect(await dialog.findByText('관리자 · 모든 프로젝트에 접근할 수 있습니다.')).toBeVisible()
+  expect(dialog.queryByRole('alert')).toBeNull()
+  expect(dialog.queryByRole('status')).toBeNull()
+
+  member = secondAccess
+  await act(() => client.refetchQueries({ queryKey }))
+  expect(await dialog.findByRole('checkbox', { name: '프로젝트 A' })).toBeChecked()
+  expect(role).toHaveTextContent('사용자')
+  expect(saveRole).toHaveAttribute('aria-disabled', 'true')
+  const restoredSave = dialog.getByRole('button', { name: '접근 범위 저장' })
+  expect(restoredSave).toHaveAttribute('aria-disabled', 'true')
+  await input.click(saveRole)
+  await input.click(restoredSave)
+  expect(writes).toEqual([{ role: 'admin' }, { projectIds: [], expectedProjectIds: [projectAId] }])
+})
+
+test('접근 범위를 저장해도 앞선 역할 저장을 확인하고 사라진 버튼의 초점을 역할 저장으로 옮긴다', async () => {
+  let roleSent = false
+  let accessSaved = false
+  server.use(
+    http.get(endpoint('/permissions'), (): HttpResponse<ContractError | UserAccess[]> => {
+      if (!roleSent) return HttpResponse.json([selfAccess, secondAccess])
+      if (!accessSaved) return contractError('UNAVAILABLE', 503)
+      return HttpResponse.json<UserAccess[]>([selfAccess, { ...secondAccess, role: 'admin', projectIds: [] }])
+    }),
+    http.put(endpoint(`/users/${secondId}/role`), () => {
+      roleSent = true
+      return contractError('UNAVAILABLE', 503)
+    }),
+    http.put(endpoint(`/users/${secondId}/projects`), () => {
+      accessSaved = true
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  const { input } = show()
+  const dialog = await openMemberDialog(input, secondAccess.email)
+  await chooseRole(input, '관리자')
+  const saveRole = dialog.getByRole('button', { name: '역할 저장' })
+  await input.click(saveRole)
+  expect(await dialog.findByRole('alert')).toBeVisible()
+  await input.click(dialog.getByRole('checkbox', { name: '프로젝트 A' }))
+  await input.click(dialog.getByRole('button', { name: '접근 범위 저장' }))
+  expect(await dialog.findByText('관리자 · 모든 프로젝트에 접근할 수 있습니다.')).toBeVisible()
+  expect(dialog.getByText('역할을 저장했습니다.')).toBeVisible()
+  expect(dialog.queryByRole('alert')).toBeNull()
+  expect(saveRole).toHaveFocus()
+})
+
 test('역할 저장이 성공한 뒤 목록 재조회가 실패해도 표와 창에 새 역할이 보이고 역할 선택이 풀려 있다', async () => {
   let members = [selfAccess, secondAccess]
   let listCalls = 0
@@ -974,7 +1089,7 @@ test('관리자가 아닌 사용자가 권한 주소로 직접 들어오면 권�
   expect(await screen.findByRole('button', { name: `${projectA.name} · 프로젝트 선택` })).toBeVisible()
 })
 
-test('자기 역할을 사용자로 바꾸면 세션을 다시 읽어 권한 안내로 바뀌고 제목에 초점이 간다', async () => {
+test.each(['성공', '응답 유실'])('자기 역할을 낮추면 세션과 메뉴를 갱신한다 · %s', async (result) => {
   const initialProject = projects[0]
   const remainingProject = projects[1]
   if (!initialProject || !remainingProject) throw new Error('프로젝트를 찾지 못했습니다.')
@@ -989,7 +1104,9 @@ test('자기 역할을 사용자로 바꾸면 세션을 다시 읽어 권한 안
       meCalls += 1
       return HttpResponse.json(current)
     }),
-    http.get(endpoint('/permissions'), () => HttpResponse.json<UserAccess[]>(members)),
+    http.get(endpoint('/permissions'), (): HttpResponse<ContractError | UserAccess[]> =>
+      current.isAdmin ? HttpResponse.json<UserAccess[]>(members) : contractError('FORBIDDEN', 403),
+    ),
     http.get(endpoint('/projects'), () => {
       projectCalls += 1
       return HttpResponse.json<ProjectView[]>(visibleProjects)
@@ -1009,6 +1126,7 @@ test('자기 역할을 사용자로 바꾸면 세션을 다시 읽어 권한 안
         }
         visibleProjects = [remainingProject]
       }
+      if (result === '응답 유실') return contractError('UNAVAILABLE', 503)
       return new HttpResponse(null, { status: 204 })
     }),
   )
@@ -1016,10 +1134,13 @@ test('자기 역할을 사용자로 바꾸면 세션을 다시 읽어 권한 안
   const initialHeading = await screen.findByRole('heading', { name: '권한', level: 1 })
   expect(await screen.findByRole('button', { name: `${initialProject.name} · 프로젝트 선택` })).toBeVisible()
   const projectCallsBefore = projectCalls
+  const sidebar = within(screen.getByRole('navigation', { name: '사이드바' }))
+  expect(sidebar.getByRole('link', { name: '권한' })).toBeVisible()
   const dialog = await openMemberDialog(input, selfAccess.email)
   const initialMeCalls = meCalls
   await chooseRole(input, '사용자')
   await input.click(dialog.getByRole('button', { name: '역할 저장' }))
+  await waitFor(() => expect(sidebar.queryByRole('link', { name: '권한' })).toBeNull())
   const alert = await screen.findByRole('alert')
   expect(within(alert).getByText('접근 권한이 없습니다.')).toBeVisible()
   const heading = screen.getByRole('heading', { name: '권한', level: 1 })
@@ -1212,18 +1333,36 @@ test('권한 역할 저장 중 403 뒤 저장 성공과 같은 데이터 조회 
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
 
-test('대체 담당자가 필요하면 변경한 프로젝트 선택을 유지한다', async () => {
+test('대체 담당자가 필요하면 변경한 선택만 유지하고 앞선 저장 확인 전에 되돌린 체크는 버린다', async () => {
+  let member = secondAccess
+  let attempts = 0
   server.use(
-    http.put('*/api/v1/console/users/:accountId/projects', () => contractError('ROUND_ASSIGNEE_REQUIRED', 409)),
+    http.get(endpoint('/permissions'), (): HttpResponse<ContractError | UserAccess[]> =>
+      attempts === 1 ? contractError('UNAVAILABLE', 503) : HttpResponse.json([selfAccess, member]),
+    ),
+    http.put(endpoint(`/users/${secondId}/projects`), () => {
+      attempts += 1
+      return attempts === 1 ? contractError('UNAVAILABLE', 503) : contractError('ROUND_ASSIGNEE_REQUIRED', 409)
+    }),
   )
-  const { input } = show()
+  const { input, client } = show()
   const dialog = await openMemberDialog(input, secondAccess.email)
-  const checkbox = dialog.getByRole('checkbox', { name: '프로젝트 B' })
-  await input.click(checkbox)
-  const checked = checkbox.getAttribute('aria-checked')
-  await input.click(dialog.getByRole('button', { name: '접근 범위 저장' }))
+  const projectA = dialog.getByRole('checkbox', { name: '프로젝트 A' })
+  const projectB = dialog.getByRole('checkbox', { name: '프로젝트 B' })
+  const save = dialog.getByRole('button', { name: '접근 범위 저장' })
+  await input.click(projectA)
+  await input.click(save)
+  expect(await dialog.findByRole('alert')).toBeVisible()
+  await input.click(projectA)
+  await input.click(projectB)
+  await input.click(save)
   expect(await dialog.findByRole('alert')).toHaveTextContent(/대체 담당자를 먼저 지정/)
-  expect(checkbox).toHaveAttribute('aria-checked', checked)
+  expect(projectB).toBeChecked()
+
+  member = { ...member, projectIds: [] }
+  await act(() => client.refetchQueries({ queryKey: accessList(adminId).queryKey }))
+  await waitFor(() => expect(projectA).not.toBeChecked())
+  expect(projectB).toBeChecked()
 })
 
 test.each([

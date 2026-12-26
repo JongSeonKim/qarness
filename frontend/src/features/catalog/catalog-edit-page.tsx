@@ -9,7 +9,7 @@ import { EmptyNotice } from '@/ui/empty-notice'
 
 import { CatalogEditHeading } from './catalog-form'
 import { CatalogMissingItemNotice, CatalogProjectNotices, CatalogRefusalNotice } from './catalog-notice'
-import { refusalNotice } from './catalog-refusal'
+import { isCatalogAccessDenied } from './catalog-refusal'
 
 interface CatalogEditQuery {
   data: unknown
@@ -58,7 +58,7 @@ export function CatalogEditLookup<T>({
 }) {
   const client = useQueryClient()
   const container = useRef<HTMLDivElement>(null)
-  const refusal = refusalNotice(query.error)
+  const refusal = isCatalogAccessDenied(query.error)
   const { blocked } = useAccessBlocked(queryKey, query)
 
   function retry(event: MouseEvent<HTMLButtonElement>) {

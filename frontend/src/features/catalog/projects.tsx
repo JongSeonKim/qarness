@@ -1,6 +1,6 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { ChevronLeft, Clock, InboxIcon, type LucideIcon, TriangleAlert } from 'lucide-react'
+import { ChevronLeft, Clock, InboxIcon, TriangleAlert } from 'lucide-react'
 import {
   type FormEvent,
   type MouseEvent,
@@ -37,10 +37,12 @@ import { EmptyNotice } from '@/ui/empty-notice'
 import { formText, lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { revealErrorInMain } from '@/ui/main-scroll'
+import { RetryError } from '@/ui/retry-error'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 import { useMountedRef } from '@/ui/use-mounted-ref'
 
+import { catalogRefusalCode, catalogRefusals } from './catalog-refusal'
 import { CategoryCard, type CategoryCardHandle } from './category-card'
 import { ProjectAccessCard } from './project-access-card'
 
@@ -50,35 +52,6 @@ function projectFailure(userId: string, reloadSession: () => Promise<string | nu
     const session = await confirmSession(error, userId, reloadSession)
     throw session.state === 'failed' ? session.error : error
   }
-}
-
-interface Refusal {
-  icon: LucideIcon
-  title: string
-  description?: string
-}
-
-function refusalNotice(error: unknown): Refusal | null {
-  if (!(error instanceof AccountError)) return null
-  if (error.code !== 'FORBIDDEN') return null
-  return { icon: InboxIcon, title: '접근 권한이 없습니다.', description: '접근이 필요하면 관리자에게 문의하세요.' }
-}
-
-function RetryError({
-  message,
-  onRetry,
-}: {
-  message: string
-  onRetry: (event: MouseEvent<HTMLButtonElement>) => void
-}) {
-  return (
-    <div className="flex flex-wrap items-center gap-3">
-      <p role="alert">{message}</p>
-      <Button variant="outline" type="button" onClick={onRetry}>
-        다시 시도
-      </Button>
-    </div>
-  )
 }
 
 function ProjectPageTitle({ title }: { title: string }) {
@@ -116,17 +89,21 @@ function TargetAddresses({ project }: { project: ManagedProject }) {
   )
 }
 
-export function Projects({ userId }: { userId: string }) {
-  const query = useQuery({ ...managedProjects(userId), retry: false })
+function useProjectRetry(query: Pick<UseQueryResult, 'refetch'>) {
   const container = useRef<HTMLDivElement>(null)
-  const refusal = refusalNotice(query.error)
-  const loading = (query.isFetching && (query.isError || !query.data)) || (!query.isError && !query.data)
-
   function retry(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
     void query.refetch({ cancelRefetch: false })
     container.current?.focus()
   }
+  return { container, retry }
+}
+
+export function Projects({ userId }: { userId: string }) {
+  const query = useQuery({ ...managedProjects(userId), retry: false })
+  const { container, retry } = useProjectRetry(query)
+  const refusal = catalogRefusalCode(query.error) === 'FORBIDDEN'
+  const loading = (query.isFetching && (query.isError || !query.data)) || (!query.isError && !query.data)
 
   const loadingNotice = (
     <EmptyNotice
@@ -140,15 +117,7 @@ export function Projects({ userId }: { userId: string }) {
 
   let content: ReactNode
   if (refusal) {
-    content = (
-      <EmptyNotice
-        bordered={false}
-        icon={refusal.icon}
-        title={refusal.title}
-        description={refusal.description}
-        role="alert"
-      />
-    )
+    content = <EmptyNotice {...catalogRefusals.FORBIDDEN} bordered={false} />
   } else if (loading) {
     content = loadingNotice
   } else if (query.isError) {
@@ -261,14 +230,13 @@ export function NewProject({ userId }: { userId: string }) {
   const { blocked } = useAccessBlocked(accessOptions.queryKey, access)
   const [created, setCreated] = useState<string | null>(null)
   const [dirty, setDirty] = useState(false)
-  const container = useRef<HTMLDivElement>(null)
+  const { container, retry } = useProjectRetry(access)
   const keyInput = useRef<HTMLInputElement>(null)
   const submitting = useRef(false)
   const mounted = useMountedRef()
   const live = useLive()
   const { reloadSession } = useEnvironment()
   const { writeBlocked, blockWrite } = useServerConnection()
-  /** 지금 보내는 쓰기다. */
   const sending = useRef<UnsentAction>('create')
   const action = useMutation({
     mutationFn: async (form: FormData) => {
@@ -325,7 +293,7 @@ export function NewProject({ userId }: { userId: string }) {
     keyInput.current.focus({ preventScroll: true })
     revealErrorInMain(keyInput.current, document.getElementById('project-key-error'))
   }, [keyError])
-  const refusal = refusalNotice(access.error)
+  const refusal = catalogRefusalCode(access.error) === 'FORBIDDEN'
   const accessError = access.isError && !refusal
   const showForm = !blocked && access.data !== undefined
   // 폼이 사라지면 입력도 없다.
@@ -338,11 +306,6 @@ export function NewProject({ userId }: { userId: string }) {
       url || formText(form, 'name') !== '' || formText(form, 'key') !== '' || formText(form, 'target') !== 'default'
     )
   }
-  function retryAccess(event: MouseEvent<HTMLButtonElement>) {
-    if (event.detail > 1) return
-    void access.refetch({ cancelRefetch: false })
-    container.current?.focus()
-  }
   return (
     <section className="flex min-w-0 flex-1 flex-col gap-4">
       <ProjectPageTitle title="새 프로젝트" />
@@ -353,7 +316,7 @@ export function NewProject({ userId }: { userId: string }) {
       >
         {(access.isPending || (blocked && access.isSuccess)) && <p role="status">프로젝트 관리 권한을 확인하는 중</p>}
         {refusal && <p role="alert">{catalogError(access.error)}</p>}
-        {accessError && <RetryError message={catalogError(access.error)} onRetry={retryAccess} />}
+        {accessError && <RetryError message={catalogError(access.error)} onRetry={retry} />}
         {showForm && (
           <form
             className="bg-card flex flex-col gap-4 rounded-[14px] border p-4"
@@ -543,6 +506,7 @@ function Targets({
     },
   })
   const pending = action.isPending
+  const locked = pending || conflictLocked
   // 덮개가 사라질 때까지 알림을 이 화면에만 둔다. 계정이나 접근 권한이 바뀌어 화면이 내려가면 함께 버린다.
   useEffect(() => {
     if (!action.isSuccess || !savedNotice.current || covered || isCovered()) return
@@ -610,7 +574,7 @@ function Targets({
       className="stack"
       onSubmit={(event) => {
         event.preventDefault()
-        if (blockWrite() || submitting.current || pending || conflictLocked) return
+        if (blockWrite() || submitting.current || locked) return
         submitting.current = true
         focusOrigin.current = document.activeElement
         action.mutate({ version: baseVersion, targets })
@@ -663,7 +627,7 @@ function Targets({
               pattern="[a-z][a-z0-9_]*"
               required
               value={target.name}
-              readOnly={conflictLocked || pending}
+              readOnly={locked}
               onChange={(event) => edit(index, { name: event.target.value })}
             />
           </label>
@@ -673,7 +637,7 @@ function Targets({
               type="url"
               required
               value={target.url}
-              readOnly={conflictLocked || pending}
+              readOnly={locked}
               onChange={(event) => edit(index, { url: event.target.value })}
             />
           </label>
@@ -682,17 +646,17 @@ function Targets({
             <Select
               value={target.kind ?? 'none'}
               disabled={pending}
-              open={accountOpen === index && !conflictLocked && !pending}
-              onOpenChange={(open) => setAccountOpen(open && !conflictLocked && !pending ? index : null)}
+              open={accountOpen === index && !locked}
+              onOpenChange={(open) => setAccountOpen(open && !locked ? index : null)}
               onValueChange={(value) => {
-                if (conflictLocked || pending) return
+                if (locked) return
                 setAccountOpen(null)
                 edit(index, { kind: value as TargetInput['kind'], testAccountRef: null })
               }}
             >
               <SelectTrigger
                 aria-label="테스트 계정"
-                aria-disabled={conflictLocked || pending || undefined}
+                aria-disabled={locked || undefined}
                 className={`w-full ${lockedButtonClass}`}
               >
                 <SelectValue />
@@ -712,7 +676,7 @@ function Targets({
                 pattern="secret://[A-Z][A-Z0-9_]{1,127}"
                 placeholder="secret://QA_SUT_ACCOUNT"
                 value={target.testAccountRef ?? ''}
-                readOnly={conflictLocked || pending}
+                readOnly={locked}
                 onChange={(event) => edit(index, { testAccountRef: event.target.value })}
               />
             </label>
@@ -765,12 +729,12 @@ function Targets({
           대상 추가
         </Button>
         <Button
-          aria-disabled={pending || conflictLocked || undefined}
+          aria-disabled={locked || undefined}
           className={lockedButtonClass}
           onClick={(event) => {
-            if (pending || conflictLocked) event.preventDefault()
+            if (locked) event.preventDefault()
           }}
-          {...(writeBlocked && !pending && !conflictLocked ? offlineButton() : undefined)}
+          {...(writeBlocked && !locked ? offlineButton() : undefined)}
         >
           목록 저장
         </Button>
@@ -801,7 +765,7 @@ export function ProjectEditor({
   const options = projectDetail(userId, projectId)
   const query = useQuery({ ...options, retry: false })
   const { denied, blocked } = useAccessBlocked(options.queryKey, query)
-  const container = useRef<HTMLDivElement>(null)
+  const { container, retry } = useProjectRetry(query)
   const saveName = useRef<HTMLButtonElement>(null)
   const submitting = useRef(false)
   // 고치지 않은 칸은 `null`이라 다시 읽은 이름을 따른다.
@@ -845,11 +809,6 @@ export function ProjectEditor({
     query.error instanceof AccountError &&
     (query.error.code === 'NOT_FOUND' || (query.error.status === 422 && query.data === undefined))
   const generalError = failed && !fatal && !notFound
-  function retry(event: MouseEvent<HTMLButtonElement>) {
-    if (event.detail > 1) return
-    void query.refetch({ cancelRefetch: false })
-    container.current?.focus()
-  }
   function rename(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (blockWrite() || submitting.current || mutation.isPending) return
