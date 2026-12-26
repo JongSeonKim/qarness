@@ -10,7 +10,6 @@ import {
   isSessionExpired,
   keepsAccount,
   needsSessionCheck,
-  noteUnsent,
   tabUser,
 } from '@/api/accounts'
 import { createCategory, deleteCategory, renameCategory, tcCategories } from '@/api/catalog'
@@ -19,6 +18,7 @@ import type { CategoryItem } from '@/api/schema.gen'
 import { categoryError, categoryKey, categoryLabel, cleanCategory, sortCategories } from '@/domain/category'
 import { confirmSession } from '@/domain/environment-context'
 import { useTcCategories } from '@/domain/tc-categories'
+import { useUnsent } from '@/domain/unsent'
 import { CatalogRefusalNotice } from '@/features/catalog/catalog-notice'
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
 import { Button } from '@/ui/button'
@@ -110,6 +110,7 @@ export function CategoryCard({
 }) {
   const client = useQueryClient()
   const id = useId()
+  const unsent = useUnsent(userId)
   const hintId = `${id}-hint`
   const errorId = `${id}-error`
   const list = useTcCategories(userId, projectId)
@@ -262,6 +263,7 @@ export function CategoryCard({
     busy.current = true
     setSaving(true)
     const complete = (saved: CategoryItem) => {
+      unsent.dismiss()
       if (!draft.id) toast(`${quoted(saved.name)}${particle(saved.name, '을')} 추가했습니다.`)
       else if (saved.name !== draft.expectedName)
         toast(`이름을 ${quoted(saved.name)}${particle(saved.name, '로')} 바꿨습니다.`)
@@ -279,7 +281,7 @@ export function CategoryCard({
       complete(saved)
       invalidate()
     } catch (error) {
-      if (!shouldHandleFailure(error) || noteUnsent(error, userId, 'save')) return
+      if (!shouldHandleFailure(error) || unsent.note(error, 'save')) return
       const code = error instanceof AccountError ? error.code : null
       if (needsSessionCheck(error)) {
         await refuse(error)

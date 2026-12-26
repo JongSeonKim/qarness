@@ -3,7 +3,6 @@ import { SlidersHorizontalIcon } from 'lucide-react'
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { noteUnsent } from '@/api/accounts'
 import { archiveProfile, createProfile, updateProfile } from '@/api/daemon'
 import type { EnvironmentView, ProfileValue, SavedProfile, UnsetProfile } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
@@ -18,6 +17,7 @@ import {
   offeredRoles,
   profileRoles,
 } from '@/domain/model-options'
+import { useUnsent } from '@/domain/unsent'
 import { Button } from '@/ui/button'
 import { formatDateTime } from '@/ui/date-time'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
@@ -117,6 +117,7 @@ export function ProfileEditor({
   onSaved: (profileId: string) => void
 }) {
   const { userId, disconnected, beforeSave } = useEnvironment()
+  const unsent = useUnsent(userId)
   const { send, reread, stale } = useSettingsWrite()
   const id = useId()
   const formId = `${id}-form`
@@ -241,7 +242,7 @@ export function ProfileEditor({
 
   /** 거절을 사용자가 할 일로 바꾼다. 입력은 버리지 않는다. */
   async function refuse(error: unknown) {
-    if (noteUnsent(error, userId, 'save')) return
+    if (unsent.note(error, 'save')) return
     const code = refusalCode(error)
     const reload = code !== null && code !== 'PROFILE_NAME_TAKEN' && code !== 'WRONG_OWNER'
     const next = reload ? await reread() : undefined
@@ -328,6 +329,7 @@ export function ProfileEditor({
           ? updateProfile(profile.profileId, { ...target, expectedRevision: base.revision, value }, key)
           : createProfile({ ...target, value: { ...settings, name, memo: values.memo } }, key),
       )
+      unsent.dismiss()
       if (!stale())
         remember({
           profileId: saved.profileId,
@@ -375,6 +377,8 @@ export function ProfileEditor({
       route.close({ ignoreBlocker: true })
     } catch (error) {
       const code = refusalCode(error)
+      // 세션을 다시 확인하는 동안에는 편집 중인 시트와 삭제 확인 창을 그대로 둔다.
+      if (code === 'SESSION_EXPIRED') return
       const next = code === 'STALE_REVISION' || code === 'STALE_GENERATION' ? await reread() : undefined
       if (!mounted.current || stale()) return
       const current = next?.profiles.find((item) => item.profileId === profile.profileId)

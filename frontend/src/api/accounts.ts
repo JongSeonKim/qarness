@@ -67,7 +67,7 @@ interface Hold {
   readonly resumed: Promise<boolean>
   settle: (resumed: boolean) => void
   /** 만료로 거절됐거나 덮여 있어 보내지 않은 쓰기다. 덮개를 걷은 뒤에 알린다. */
-  unsent: UnsentAction | null
+  unsent: { action: UnsentAction; id: string } | null
 }
 export type UnsentAction = 'save' | 'create'
 let hold: Hold | null = null
@@ -146,9 +146,9 @@ export function onUnsent(listener: () => void) {
  * `userId`의 쓰기가 만료로 거절됐으면 맡아 둔다. 맡았으면 화면은 따로 알리지 않는다. 그사이 다른 계정의 화면을
  * 덮었으면 맡지 않는다.
  */
-export function noteUnsent(error: unknown, userId: string, action: UnsentAction) {
+export function noteUnsent(error: unknown, userId: string, action: UnsentAction, id: string) {
   if (hold?.userId !== userId || !keepsAccount(userId) || !isSessionExpired(error)) return false
-  hold.unsent = action
+  hold.unsent = { action, id }
   if (!isCovered()) unsentNoted?.()
   return true
 }
@@ -200,7 +200,7 @@ let signingOut: Promise<void> | null = null
 
 let readRefused: (() => void) | null = null
 
-/** 이 탭의 계정으로 조회할 수 없음을 알린다. 받은 쪽이 세션을 다시 읽고, 지킬 입력이 없으면 개인 데이터를 지운다. */
+/** 이 탭의 계정으로 보낸 요청이 만료로 거절됐음을 알린다. 받은 쪽이 세션을 다시 읽고, 지킬 입력이 없으면 개인 데이터를 지운다. */
 export function onReadRefused(listener: () => void) {
   readRefused = listener
   return () => {
@@ -262,6 +262,7 @@ async function send<T>(
   body?: object,
   signal?: AbortSignal,
   idempotencyKey?: string,
+  refreshOnExpiry = false,
 ): Promise<T> {
   // `GET /me`는 지금 세션의 계정을 알아내는 요청이라 ID 없이 보낸다.
   const identify = method === 'GET' && path === '/me'
@@ -304,10 +305,11 @@ async function send<T>(
     const current = sentIn === generation && user === tabUser()
     if (expired && !signal?.aborted && current) {
       const held = user !== null && [...protectedInputs.values()].includes(user)
-      forgetTabUser(user !== null && (method === 'GET' || held ? 'announced' : 'unannounced'))
+      // 세션 조회와 만료를 직접 처리하는 쓰기는 호출자가 세션을 갱신한다.
+      const refresh = !identify && (read || held || (refreshOnExpiry && response.status === 401 && user !== null))
+      forgetTabUser(user !== null && (identify || refresh ? 'announced' : 'unannounced'))
       if (held) holdInput(user)
-      // 세션 조회의 거절은 그 조회를 부른 쪽이 처리한다.
-      if (read || (held && !identify)) readRefused?.()
+      if (refresh) readRefused?.()
     }
     const failure = new AccountError(
       error?.code ?? 'UNAVAILABLE',
@@ -329,6 +331,21 @@ async function send<T>(
   return send(parse, path, method, body, signal, idempotencyKey)
 }
 
+async function parseJson<T>(response: Response) {
+  return (response.status === 204 ? undefined : await response.json()) as T
+}
+
+/** 만료되면 조회처럼 바로 세션을 다시 확인한다. 만료를 직접 처리하는 화면은 consoleRequest를 쓴다. */
+export function consoleWrite<T>(
+  path: string,
+  method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
+  body: object,
+  signal?: AbortSignal,
+  idempotencyKey?: string,
+) {
+  return send(parseJson<T>, path, method, body, signal, idempotencyKey, true)
+}
+
 export async function consoleRequest<T>(
   path: string,
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
@@ -336,14 +353,7 @@ export async function consoleRequest<T>(
   signal?: AbortSignal,
   idempotencyKey?: string,
 ): Promise<T> {
-  return send(
-    async (response) => (response.status === 204 ? undefined : await response.json()) as T,
-    path,
-    method,
-    body,
-    signal,
-    idempotencyKey,
-  )
+  return send(parseJson<T>, path, method, body, signal, idempotencyKey)
 }
 
 /** 파일 원본을 읽는다. 세션과 실패는 JSON 조회와 같게 처리한다. */
