@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 
 import { AccountError, isSessionExpired, tabUser } from '@/api/accounts'
 import { accessList, catalogError, projectList, saveAccess, saveRole } from '@/api/catalog'
+import { uncertain } from '@/api/rounds'
 import type { ProjectView, UserAccess } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { ConnectionNotice } from '@/domain/connection-notice'
@@ -89,7 +90,7 @@ function PermissionEditor({
 
   const addedProjectIds = [...projectChanges].filter(([, checked]) => checked).map(([id]) => id)
   const accessChanged = selected.size !== member.projectIds.length || member.projectIds.some((id) => !selected.has(id))
-  const accessUnavailable = !accessChanged || !!accessReadError
+  const accessUnavailable = !!accessReadError || (!accessChanged && accessError !== accessConflict)
   const unknownProjects = hasUnknownProjects(projects, [...member.projectIds, ...addedProjectIds])
 
   async function refreshAccess() {
@@ -121,7 +122,7 @@ function PermissionEditor({
       return
     }
     setError(catalogError(session.state === 'failed' ? session.error : error))
-    if (session.state === 'same') void refetchMembers()
+    if (session.state === 'same' || uncertain(error)) void refetchMembers()
   }
 
   async function submitRole() {

@@ -421,8 +421,10 @@ test('제안 상세의 첫 조회가 실패하면 다시 시도해 제안을 열
   const { input } = show('/proposals/' + proposalId)
   await screen.findByRole('alert')
   failed = false
-  await input.click(screen.getByRole('button', { name: '다시 시도' }))
-  expect(await screen.findByRole('heading', { name: '제안 ' + proposal.proposalKey })).toBeVisible()
+  screen.getByRole('button', { name: '다시 시도' }).focus()
+  await input.keyboard('{Enter}')
+  const heading = await screen.findByRole('heading', { name: '제안 ' + proposal.proposalKey })
+  await waitFor(() => expect(heading).toHaveFocus())
 })
 
 test('상세를 본 뒤 다시 읽기가 403이면 재시도 없이 이메일과 내용을 숨긴다', async () => {

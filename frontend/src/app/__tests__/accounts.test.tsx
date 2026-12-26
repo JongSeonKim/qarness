@@ -658,6 +658,47 @@ test.each([403, 503])('사용자는 다시 시도에 %i 뒤 버튼이 사라지�
   }
 })
 
+test('사용자 만들기가 10초 뒤 응답을 잃으면 입력을 남기고 생성된 사용자를 다시 읽는다', async ({ onTestFinished }) => {
+  const started = holdResponse()
+  const response = holdResponse()
+  const deadline = new AbortController()
+  const email = 'fresh@example.org'
+  let created = false
+  const user: User = { ...roster[0]!, userId: memberId, role: 'user', email }
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), () => HttpResponse.json(created ? [...roster, user] : roster)),
+    http.get(endpoint('/projects'), () => HttpResponse.json([])),
+    http.post(endpoint('/users'), async ({ request }) => {
+      expect(request.headers.get('X-QA-User')).toBe(adminId)
+      expect(await request.json()).toEqual({ email })
+      created = true
+      started.release()
+      await response.pending
+      return new HttpResponse(null, { status: 503 })
+    }),
+  )
+  const input = showRoute('/admin/users')
+  await input.click(await screen.findByRole('button', { name: '사용자 만들기' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '사용자 만들기' }))
+  const field = dialog.getByLabelText('이메일')
+  await input.type(field, email)
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+  onTestFinished(() => {
+    timeout.mockRestore()
+    response.release()
+  })
+  await input.click(dialog.getByRole('button', { name: '만들기' }))
+  await started.pending
+  expect(timeout).toHaveBeenCalledWith(10_000)
+  deadline.abort(new DOMException('', 'TimeoutError'))
+  expect(await dialog.findByRole('alert')).toBeVisible()
+  expect(field).toHaveValue(email)
+  await input.keyboard('{Escape}')
+  expect(await screen.findByRole('button', { name: `${email} 암호 재설정` })).toBeVisible()
+})
+
 test('사용자 만들기 요청은 이메일과 고른 프로젝트를 보내고 중복 오류를 입력에 연결한다', async () => {
   const issued: TemporaryPassword = {
     userId: memberId,
