@@ -26,6 +26,7 @@ from backend.app.daemon.schema.messages import (
     has_invalid_string,
     reject_invalid_strings,
 )
+from backend.common.daemon_contract import ARTIFACT_MAX_BYTES
 
 _PROTOCOL_VERSION = 1
 _ALLOWED_ENVELOPE_FIELDS = frozenset({
@@ -402,7 +403,7 @@ class BeginBody(ControlMessage):
     dispatch_gen: Counter
     artifact_id: Token
     upload_id: Token
-    size_bytes: Annotated[int, Field(ge=0, le=10485760)]
+    size_bytes: Annotated[int, Field(ge=0, le=ARTIFACT_MAX_BYTES)]
 
 
 class ChunkBody(ControlMessage):

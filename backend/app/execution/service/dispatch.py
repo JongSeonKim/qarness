@@ -111,6 +111,7 @@ def _profile(snapshot: dict[str, object] | None) -> Profile | None:
 async def unstarted(db: AsyncSession, owner_id: UUID, generation: int, *, held: Collection[str]) -> Unstarted | None:
     for job_id, run_id, no, spec, project_id in await dispatch_crud.unstarted(db, owner_id, generation):
         if str(job_id) not in held:
+            assert spec is not None
             return Unstarted(project_id, Offer(job_id, run_id, no, spec))
     return None
 

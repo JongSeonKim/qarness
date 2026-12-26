@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Text, UniqueConstraint
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, ForeignKeyConstraint, Text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -12,6 +12,20 @@ class Proposal(Base):
     __tablename__ = 'proposal'
     __table_args__ = (
         UniqueConstraint('project_id', 'proposal_key'),
+        UniqueConstraint('review_attempt_id', 'entity', 'target_id', name='uq_proposal_review_target'),
+        ForeignKeyConstraint(
+            ['project_id', 'origin_round_id'], ['qa_round.project_id', 'qa_round.id'], name='fk_proposal_origin_round'
+        ),
+        ForeignKeyConstraint(
+            ['review_attempt_id', 'origin_round_id'],
+            ['review_attempt.id', 'review_attempt.round_id'],
+            name='fk_proposal_review_round',
+        ),
+        CheckConstraint(
+            "(submitter_kind = 'review_agent') = (review_attempt_id IS NOT NULL) "
+            "AND (submitter_kind <> 'review_agent' OR operation = 'update')",
+            name='ck_proposal_review',
+        ),
         CheckConstraint("entity IN ('tc', 'tool')", name='ck_proposal_entity'),
         CheckConstraint("state IN ('pending', 'approved', 'rejected')", name='ck_proposal_state'),
         CheckConstraint(
@@ -33,6 +47,7 @@ class Proposal(Base):
     author_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'))
     submitter_kind: Mapped[str] = mapped_column(Text)
     origin_round_id: Mapped[UUID | None]
+    review_attempt_id: Mapped[UUID | None]
     entity: Mapped[str] = mapped_column(Text)
     operation: Mapped[str] = mapped_column(Text)
     target_id: Mapped[UUID | None]

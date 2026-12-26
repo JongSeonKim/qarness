@@ -74,7 +74,6 @@ class Settings(BaseSettings):
     SUT_SECRET_VERSIONS: dict[str, UUID] = Field(default_factory=dict)
     DEPLOYMENT_CHANNEL: Literal['test', 'production'] = 'test'
 
-    EVIDENCE_MAX_BYTES: int = Field(default=50 * 1024 * 1024, gt=0)
     S3_ENDPOINT_URL: str = 'http://127.0.0.1:59012'
     S3_REGION: str = 'us-east-1'
     S3_BUCKET: str = 'qarness-web-evidence'

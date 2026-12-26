@@ -197,6 +197,7 @@ async def test_an_accepted_run_keeps_what_it_was_accepted_with(
         first_job, second_job = await db.scalars(select(run_model.Job).order_by(run_model.Job.queue_no))
         assert len(list(await db.scalars(select(run_model.Snapshot)))) == 1
     assert (first_job.spec, first_job.spec_fingerprint) == (spec, job.spec_fingerprint)
+    assert second_job.spec is not None
     assert second_job.spec['input'] == spec['input'] | {
         'instructions': job_spec.instructions(job_spec.Criteria(2, newer))
     }

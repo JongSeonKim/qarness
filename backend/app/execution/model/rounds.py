@@ -39,6 +39,7 @@ class RoundCase(Base):
     __tablename__ = 'round_case'
     __table_args__ = (
         UniqueConstraint('round_id', 'tc_id'),
+        UniqueConstraint('id', 'round_id', name='uq_round_case_round'),
         ForeignKeyConstraint(['project_id', 'round_id'], ['qa_round.project_id', 'qa_round.id']),
         ForeignKeyConstraint(['project_id', 'tc_id'], ['tc.project_id', 'tc.id']),
         Index('ix_round_case_project_tc', 'project_id', 'tc_id'),

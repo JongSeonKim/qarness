@@ -102,7 +102,9 @@ async def take_end(
         return 'stale_dispatch'
     outcome, changes, judged = await launches.take_end(db, owner_id, generation, key, report, now=now)
     if judged is not None:
-        await initial_reviews.ensure_initial_review(db, judged.run_id, judged.requester_id, judged.seal_hash, now=now)
+        await initial_reviews.ensure_initial_review(
+            db, judged.run_id, judged.case_id, judged.round_id, judged.requester_id, judged.seal_hash, now=now
+        )
     await task_claims.signal(db, owner_id, changes, now)
     return outcome
 

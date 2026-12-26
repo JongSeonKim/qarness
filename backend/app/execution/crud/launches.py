@@ -52,6 +52,7 @@ def _offer_columns() -> tuple[InstrumentedAttribute | Label, ...]:
         Launch.cli_version,
         Launch.exit_state.label('launch_exit_state'),
         Run.status.label('run_status'),
+        Run.case_id,
         Run.requester_id,
         Round.id.label('round_id'),
         Round.project_id,
