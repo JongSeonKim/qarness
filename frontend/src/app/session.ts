@@ -8,7 +8,18 @@ import {
 } from '@tanstack/react-query'
 
 import { decidesAccess } from '@/api/access-blocked'
-import { AccountError, isAccessDenied, isInputHeld, logout, me, settleHold, tabUser } from '@/api/accounts'
+import {
+  AccountError,
+  currentCover,
+  isAccessDenied,
+  isCovered,
+  isInputHeld,
+  liftCover,
+  logout,
+  me,
+  settleHold,
+  tabUser,
+} from '@/api/accounts'
 import type { CurrentUser } from '@/api/schema.gen'
 import { forgetWorkload } from '@/api/workload'
 
@@ -28,6 +39,9 @@ export function currentSessionUserId(client: QueryClient) {
   const session = client.getQueryData<SessionData>(sessionKey)
   return session?.state === 'full' && session.ended !== 'expired' ? session.user.id : null
 }
+
+/** 답으로 화면의 접근을 정하는 조회다. 사이드바의 건수만 정하는 받은 일은 뺀다. */
+export const isScreenAccess = (query: Query) => decidesAccess(query) && query.queryKey[0] !== 'inbox'
 
 export function clearAccountCaches(client: QueryClient) {
   // 호출한 쪽에서 세션 값을 교체하므로 구독 중인 세션 조회는 남겨 둔다.
@@ -56,6 +70,7 @@ async function readSession({ signal, client }: { signal: AbortSignal; client: Qu
       if (error.code === 'SESSION_EXPIRED') {
         if (signal.aborted) throw error
         if (isInputHeld() && previous?.state === 'full') return { ...previous, ended: 'expired' }
+        settleHold(null)
         clearAccountCaches(client)
         return { state: previous?.state === 'restricted' || previous?.state === 'expired' ? 'expired' : 'anonymous' }
       }
@@ -94,6 +109,7 @@ export function useSession(enabled = true) {
       await readNow().catch(() => undefined)
       return
     }
+    settleHold(null)
     await client.cancelQueries()
     clearAccountCaches(client)
     await client.resetQueries({ queryKey: sessionQuery.queryKey })
@@ -108,6 +124,7 @@ export function useSession(enabled = true) {
     return currentSessionUserId(client)
   }
   async function end(state: 'anonymous' | 'expired') {
+    settleHold(null)
     const cancelled = client.cancelQueries()
     clearAccountCaches(client)
     await cancelled
@@ -127,14 +144,26 @@ export function useSession(enabled = true) {
   }
   /** 다시 로그인한 계정의 지금 권한을 확인하고 덮은 화면을 걷는다. 확인하지 못하면 덮어 둔 채 `false`를 준다. */
   async function confirmAccess() {
-    // 사이드바의 건수만 정하는 받은 일은 화면의 접근과 무관하다.
-    const access = (query: Query) => decidesAccess(query) && query.queryKey[0] !== 'inbox'
-    await client.invalidateQueries({ predicate: access }, { cancelRefetch: false })
-    const unread = client
+    const cover = currentCover()
+    const unread = ({ state }: Query) => state.status === 'success' && state.isInvalidated
+    await client.invalidateQueries({ predicate: isScreenAccess }, { cancelRefetch: false })
+    // 덮기 전에 보낸 쓰기의 답이 와서 화면이 취소한 조회는 답을 받지 못했다.
+    await client.refetchQueries(
+      { type: 'active', predicate: (query) => isScreenAccess(query) && unread(query) },
+      { cancelRefetch: false },
+    )
+    const failed = client
       .getQueryCache()
-      .findAll({ type: 'active', predicate: access })
-      .some(({ state }) => state.fetchStatus === 'paused' || (state.status === 'error' && !isAccessDenied(state.error)))
-    if (unread) return false
+      .findAll({ type: 'active', predicate: isScreenAccess })
+      .some(
+        (query) =>
+          query.state.fetchStatus === 'paused' ||
+          unread(query) ||
+          (query.state.status === 'error' && !isAccessDenied(query.state.error)),
+      )
+    if (failed) return false
+    // 확인하는 사이 다시 만료됐으면 새 로그인을 기다린다. 이미 걷은 덮개의 표시만 남았으면 마저 지운다.
+    if (isCovered() && !liftCover(cover)) return true
     client.setQueryData<SessionData>(sessionKey, (current) =>
       current?.state === 'full' && current.ended === 'confirming' ? { state: 'full', user: current.user } : current,
     )
@@ -148,10 +177,7 @@ export function useSession(enabled = true) {
     return true
   }
   /** 쓰던 입력을 버리고 로그인 화면을 연다. */
-  async function discard() {
-    settleHold(null)
-    await end('anonymous')
-  }
+  const discard = () => end('anonymous')
   async function signOut() {
     await logout()
     await refresh()

@@ -5,7 +5,18 @@ import { http, HttpResponse } from 'msw'
 import { toast } from 'sonner'
 import { beforeEach, expect, test } from 'vitest'
 
-import { consoleRequest, login, logout, me, protectInput, resetTabUserPage, settleHold, tabUser } from '@/api/accounts'
+import {
+  consoleRequest,
+  currentCover,
+  liftCover,
+  login,
+  logout,
+  me,
+  protectInput,
+  resetTabUserPage,
+  settleHold,
+  tabUser,
+} from '@/api/accounts'
 import type { CurrentUser, LoginResult, RoundOptions } from '@/api/schema.gen'
 import {
   caseDetailResponse,
@@ -82,6 +93,8 @@ const queryCover = () => screen.queryByRole('dialog', { name: '로그인 세션�
 
 async function signInAgain(input: Page['input'], password = 'right-password') {
   const dialog = within(await cover())
+  // user-event는 폼이 초기화된 것을 모르고 앞서 친 값에 이어 친다.
+  await input.clear(dialog.getByLabelText('암호'))
   await input.type(dialog.getByLabelText('암호'), password)
   await input.click(dialog.getByRole('button', { name: '로그인' }))
 }
@@ -509,6 +522,37 @@ test('덮은 동안 프로젝트가 만들어지면 다시 로그인한 뒤 테�
   expect(writes).toEqual(['만들기 처음 계정', '대상 처음 계정'])
 })
 
+test.each([
+  { when: '세션을 읽는', path: '/me' },
+  { when: '권한을 확인하는', path: '/admin/projects' },
+])('다시 로그인해 $when 동안 프로젝트가 만들어져도 덮개를 걷은 뒤 테스트 대상만 저장하게 한다', async ({ path }) => {
+  const cookie = useSession()
+  const { input, router, writes, finish } = await expireWhileCreatingProject(cookie)
+  await cover()
+  const reading = holdRequest()
+  server.use(
+    http.get(endpoint(path), async () => {
+      await reading.waitForRelease()
+      return undefined
+    }),
+  )
+  await signInAgain(input)
+  await reading.started
+  await finish()
+  expect(queryCover()).toBeVisible()
+  expect(writes).toEqual(['만들기 처음 계정'])
+
+  reading.release()
+  await waitFor(() => expect(queryCover()).not.toBeInTheDocument())
+  expect(await screen.findByText(saveFailed)).toBeVisible()
+  expect(screen.getByText(/프로젝트를 만들었습니다. 테스트 대상만 다시 저장할 수 있습니다./)).toBeVisible()
+  expect(writes).toEqual(['만들기 처음 계정'])
+  expect(screen.getByLabelText('SUT 주소')).toHaveValue('https://example.org')
+  await input.click(screen.getByRole('button', { name: '테스트 대상 저장' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe(`/admin/projects/${project.id}`))
+  expect(writes).toEqual(['만들기 처음 계정', '대상 처음 계정'])
+})
+
 test('로그아웃하는 사이 조회가 먼저 만료로 거절돼도 입력을 버린다', async () => {
   const cookie = useSession()
   const loggedOut = holdRequest()
@@ -588,6 +632,45 @@ test('다시 로그인하면 지금 권한을 확인할 때까지 화면을 덮�
   expect(screen.getByText(/프로젝트를 찾을 수 없/)).toBeVisible()
 })
 
+test('덮기 전에 보낸 조회가 로그인한 뒤에 성공해도 지금 권한을 확인한 것으로 보지 않는다', async () => {
+  const cookie = useSession()
+  const { input, queryClient } = show(`/tcs/new?project=${project.key}`)
+  await input.type(await screen.findByLabelText('이름'), typed)
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  const before = holdRequest()
+  const after = holdRequest()
+  let reads = 0
+  server.use(
+    http.get(endpoint('/projects'), async () => {
+      reads += 1
+      const first = reads === 1
+      await (first ? before : after).waitForRelease()
+      return HttpResponse.json(first ? [project] : [])
+    }),
+    http.get(endpoint('/projects/:projectId/tc-categories'), () =>
+      cookie.session ? undefined : refusal('SESSION_EXPIRED', 401),
+    ),
+  )
+  readProjects(queryClient)
+  await before.started
+  cookie.session = null
+  act(() => void queryClient.refetchQueries({ queryKey: ['tc-categories'] }))
+  await signInAgain(input)
+  // 로그인한 계정의 세션을 읽어 권한 확인을 시작한 뒤에 답한다.
+  await waitFor(() => expect(screen.getByRole('button', { name: '로그인' })).toBeDisabled())
+  await waitFor(() => expect(queryClient.isFetching({ queryKey: ['console-session'] })).toBe(0))
+  await act(async () => {
+    before.release()
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  })
+  expect(queryCover()).toBeVisible()
+
+  after.release()
+  await waitFor(() => expect(queryCover()).not.toBeInTheDocument())
+  expectInputGone()
+  expect(reads).toBe(2)
+})
+
 test.each([
   { read: '세션', path: '/me' },
   { read: '권한', path: '/projects' },
@@ -664,12 +747,13 @@ test('덮기 전에 보낸 조회가 늦게 거절돼도 그사이 로그인한 
   await login(account(user.email))
   settleHold((await me(new AbortController().signal)).id)
   await waiting
+  expect(liftCover(currentCover())).toBe(true)
   release()
   await logout()
   await login(account(other.email))
   late.release()
   expect(await read).toBe('SESSION_EXPIRED')
-  expect(senders).toEqual([user.id])
+  expect(new Set(senders)).toEqual(new Set([user.id]))
   expect(tabUser()).toBe(other.id)
 })
 
@@ -710,6 +794,194 @@ test('덮은 동안 TC 만들기의 답을 잃으면 로그인한 뒤 알리고,
   expect(requests.map((request) => request.name)).toEqual([typed, `${typed} 고침`, typed])
   expect(new Set(requests.map((request) => request.key)).size).toBe(1)
 })
+
+/** 새 TC를 만들기 시작하고, 답을 받기 전에 만료된다. `answer`가 늦은 답이다. */
+async function expireWhileCreatingCase(cookie: ReturnType<typeof useSession>, answer: () => Response) {
+  const created = holdRequest()
+  const keys: (string | null)[] = []
+  server.use(
+    http.post(endpoint(caseEditor.listPath), async ({ request }) => {
+      keys.push(request.headers.get('Idempotency-Key'))
+      if (keys.length > 1) return HttpResponse.json(caseOutput, { status: 201 })
+      await created.waitForRelease()
+      return answer()
+    }),
+  )
+  const page = show(`/tcs/new?project=${project.key}`)
+  await page.input.type(await screen.findByLabelText('이름'), typed)
+  await page.input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+  await page.input.type(screen.getByLabelText('제목'), '첫 단계')
+  await waitFor(() => expect(screen.getByRole('button', { name: '만들기' })).not.toHaveAttribute('aria-disabled'))
+  await page.input.click(screen.getByRole('button', { name: '만들기' }))
+  await created.started
+  cookie.session = null
+  readProjects(page.queryClient)
+  await cover()
+  return {
+    ...page,
+    keys,
+    finish: () =>
+      act(async () => {
+        created.release()
+        await new Promise((resolve) => setTimeout(resolve, 30))
+      }),
+  }
+}
+
+/** 다시 로그인한 뒤의 프로젝트 조회를 붙잡아 권한을 확인하는 중에 머물게 한다. */
+function holdAccess() {
+  const access = holdRequest()
+  server.use(
+    http.get(endpoint('/projects'), async () => {
+      await access.waitForRelease()
+      return undefined
+    }),
+  )
+  return access
+}
+
+test.each(['덮은 동안', '권한을 확인하는 동안', '덮개를 걷은 뒤'])(
+  '%s 앞서 보낸 만들기가 만료로 거절되면 덮개를 걷은 뒤 알린다',
+  async (when) => {
+    const cookie = useSession()
+    const { input, keys, finish } = await expireWhileCreatingCase(cookie, () => refusal('SESSION_EXPIRED', 401))
+    const access = holdAccess()
+    if (when === '덮은 동안') await finish()
+    await signInAgain(input)
+    await access.started
+    if (when === '권한을 확인하는 동안') await finish()
+    expect(queryCover()).toBeVisible()
+    access.release()
+    await waitFor(() => expect(queryCover()).not.toBeInTheDocument())
+    if (when === '덮개를 걷은 뒤') await finish()
+
+    expect(await screen.findByText(createFailed)).toBeVisible()
+    expect(document.body).not.toHaveTextContent('세션이 만료')
+    expect(screen.getByLabelText('이름')).toHaveValue(typed)
+    expect(tabUser()).toBe(user.id)
+    expect(keys).toHaveLength(1)
+  },
+)
+
+test.each(['덮은 동안', '권한을 확인하는 동안'])(
+  '%s 앞서 보낸 만들기가 성공하면 다시 보내지 않고 목록을 연다',
+  async (when) => {
+    const cookie = useSession()
+    const { input, router, keys, finish } = await expireWhileCreatingCase(cookie, () =>
+      HttpResponse.json(caseOutput, { status: 201 }),
+    )
+    const access = holdAccess()
+    if (when === '덮은 동안') await finish()
+    await signInAgain(input)
+    await access.started
+    if (when === '권한을 확인하는 동안') await finish()
+    expect(queryCover()).toBeVisible()
+
+    access.release()
+    await waitFor(() => expect(queryCover()).not.toBeInTheDocument())
+    await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
+    expect(keys).toHaveLength(1)
+  },
+)
+
+test('덮은 동안 앞서 만든 TC와 내용이 다르다는 답을 받으면 확인 요청을 보내지 않고 로그인한 뒤 알린다', async () => {
+  const cookie = useSession()
+  const { input, keys, finish } = await expireWhileCreatingCase(cookie, () => refusal('REQUEST_CHANGED', 409))
+  await finish()
+  expect(keys).toHaveLength(1)
+  await signInAgain(input)
+  expect(await screen.findByText(createFailed)).toBeVisible()
+  expect(keys).toHaveLength(1)
+})
+
+test('덮은 동안 저장 버전 충돌을 받으면 입력을 두고 로그인한 뒤 충돌을 보인다', async () => {
+  const cookie = useSession()
+  const saved = holdRequest()
+  server.use(
+    toolDetailResponse(),
+    http.put(endpoint(toolEditor.detailPath), async () => {
+      await saved.waitForRelease()
+      return refusal('STALE_REVISION', 409)
+    }),
+  )
+  const { input, queryClient } = await openEditor(toolEditor)
+  await input.type(await screen.findByLabelText('이름'), typed)
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await saved.started
+  cookie.session = null
+  readProjects(queryClient)
+  await cover()
+  saved.release()
+  await signInAgain(input)
+  await waitFor(() => expect(queryCover()).not.toBeInTheDocument())
+  expect(await screen.findByText('편집하는 동안 이 Tool이 바뀌었습니다')).toBeVisible()
+  expect(screen.getByDisplayValue(new RegExp(typed))).toBeVisible()
+})
+
+test('권한을 확인하는 동안 다시 만료되면 두 번째 로그인 뒤의 권한으로 덮개를 걷고 보내지 못한 쓰기를 알린다', async () => {
+  const cookie = useSession()
+  const { input, queryClient, finish } = await expireWhileCreatingCase(cookie, () => refusal('SESSION_EXPIRED', 401))
+  await finish()
+  const access = holdRequest()
+  let refuseCategories = true
+  server.use(
+    http.get(endpoint('/projects/:projectId/tc-categories'), async () => {
+      if (!refuseCategories) return undefined
+      await access.waitForRelease()
+      refuseCategories = false
+      return refusal('SESSION_EXPIRED', 401)
+    }),
+  )
+  await signInAgain(input)
+  await access.started
+  await waitFor(() => expect(queryClient.isFetching({ queryKey: ['projects'] })).toBe(0))
+  cookie.session = null
+  access.release()
+  await waitFor(() => expect(tabUser()).toBeNull())
+  await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: '로그인' })).toBeEnabled())
+
+  const second = holdAccess()
+  await signInAgain(input)
+  await second.started
+  await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+  expect(queryCover()).toBeVisible()
+  second.release()
+  await waitFor(() => expect(queryCover()).not.toBeInTheDocument())
+  expect(await screen.findByText(createFailed)).toBeVisible()
+  expect(screen.getByLabelText('이름')).toHaveValue(typed)
+})
+
+test.each(['권한을 확인하는 동안', '덮개를 걷은 뒤'])(
+  '다른 탭의 같은 계정으로 이어 쓸 때 %s 늦게 온 로그인 응답은 화면을 바꾸지 않는다',
+  async (when) => {
+    const cookie = useSession()
+    const { input, name, queryClient } = await expireWhileTyping(cookie)
+    const late = holdOwnLogin(cookie)
+    await signInAgain(input)
+    await late.started
+    const access = holdAccess()
+    cookie.session = 'own'
+    signedInElsewhere()
+    await access.started
+    const answer = () =>
+      act(async () => {
+        late.release()
+        await new Promise((resolve) => setTimeout(resolve, 30))
+      })
+    if (when === '권한을 확인하는 동안') await answer()
+    expect(queryCover()).toBeVisible()
+    access.release()
+    await waitFor(() => expect(queryCover()).not.toBeInTheDocument())
+    // 덮개를 걷으면 실시간 연결을 다시 열며 화면을 한 번 읽는다.
+    await waitFor(() => expect(streams.current()?.opened).toBe(true))
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    const reads = cookie.sessionReads
+    if (when === '덮개를 걷은 뒤') await answer()
+    expect(name).toBeInTheDocument()
+    expect(name).toHaveValue(typed)
+    expect(cookie.sessionReads).toBe(reads)
+  },
+)
 
 const accounts = { A: 'own', B: 'other', none: null, restricted: 'restricted' } as const
 const isAccount = (value: string): value is keyof typeof accounts => value in accounts

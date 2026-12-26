@@ -3,7 +3,14 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { ChevronLeft, Clock, InboxIcon, type LucideIcon, Search, TriangleAlert } from 'lucide-react'
 import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 
-import { AccountError, isSessionExpired, keepsAccount, noteUnsent, tabUser, type UnsentAction } from '@/api/accounts'
+import {
+  AccountError,
+  isSessionExpired,
+  keepsAccount,
+  mayFollowUp,
+  noteUnsent,
+  type UnsentAction,
+} from '@/api/accounts'
 import {
   catalogError,
   createProject,
@@ -253,8 +260,8 @@ export function NewProject({ userId }: { userId: string }) {
       }
       const url = formText(form, 'url').trim()
       if (url) {
-        // 만드는 사이 이 탭의 계정이 바뀌었으면 그 계정으로 이어 보내지 않는다.
-        if (tabUser() !== userId) throw new AccountError('SESSION_EXPIRED', 0, 401)
+        // 만드는 사이 계정이 바뀌었거나 화면이 덮였으면 이어 보내지 않는다.
+        if (!mayFollowUp(userId)) throw new AccountError('SESSION_EXPIRED', 0, 401)
         await saveTargets(id, {
           expectedVersion: 0,
           targets: [{ name: formText(form, 'target'), url, kind: 'none' }],

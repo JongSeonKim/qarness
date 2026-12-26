@@ -8,13 +8,14 @@ import {
   mayRestoreSession,
   onReadRefused,
   onSessionKnown,
+  onUnsent,
   resetTabUserPage,
   tabUser,
   takeUnsent,
   type UnsentAction,
 } from '@/api/accounts'
 import { HelpPage, HelpProvider } from '@/app/help'
-import { clearAccountCaches, isSessionKey, useSession } from '@/app/session'
+import { clearAccountCaches, isScreenAccess, isSessionKey, useSession } from '@/app/session'
 import { Shell } from '@/app/shell'
 import { PasswordForm } from '@/features/accounts/password-form'
 import { Relogin } from '@/features/accounts/relogin'
@@ -27,6 +28,12 @@ import { returnFocus } from '@/ui/return-focus'
 const unsentNotices: Record<UnsentAction, string> = {
   save: '저장하지 못했습니다. 다시 시도하세요.',
   create: '만들지 못했습니다. 다시 시도하세요.',
+}
+
+/** 만료로 보내지 못한 쓰기를 알린다. */
+function notifyUnsent() {
+  const unsent = takeUnsent()
+  if (unsent) toast(unsentNotices[unsent])
 }
 
 /** 덮은 화면 밖에서 마지막으로 초점을 받은 자리다. 저장하며 잠긴 칸은 초점을 잃으므로 받을 때마다 기억한다. */
@@ -85,6 +92,7 @@ export function Root() {
     if (sessionState === 'expired') expiredNotice.current?.focus()
   }, [sessionState])
 
+  useEffect(() => onUnsent(notifyUnsent), [])
   useEffect(() => onReadRefused(() => void refresh()), [refresh])
 
   useEffect(() => {
@@ -143,10 +151,12 @@ export function Root() {
   useEffect(() => {
     if (covered.current && resumed) {
       returnFocus(lastFocused.current)
-      const unsent = takeUnsent()
-      if (unsent) toast(unsentNotices[unsent])
-      // 덮은 동안 바뀌었을 수 있어 열린 화면을 모두 다시 읽는다.
-      void client.invalidateQueries({ predicate: ({ queryKey }) => !isSessionKey(queryKey) }, { cancelRefetch: false })
+      notifyUnsent()
+      // 덮은 동안 바뀌었을 수 있어 열린 화면을 다시 읽는다. 접근을 정하는 조회는 방금 읽었다.
+      void client.invalidateQueries(
+        { predicate: (query) => !isSessionKey(query.queryKey) && !isScreenAccess(query) },
+        { cancelRefetch: false },
+      )
     }
     covered.current = ended
   }, [client, ended, lastFocused, resumed])

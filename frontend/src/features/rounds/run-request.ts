@@ -3,7 +3,7 @@
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
-import { AccountError, tabUser } from '@/api/accounts'
+import { AccountError, keepsAccount, tabUser } from '@/api/accounts'
 import { environmentQuery } from '@/api/daemon'
 import { refusedResend, requestResult, requestRuns, roundKey, uncertain } from '@/api/rounds'
 import type { Batch, BatchResultItem } from '@/api/schema.gen'
@@ -66,7 +66,7 @@ const empty: RunState = { selected: [], settledKey: null, pending: null, sending
 const runKey = (user: string, round: string) => ['run-request', user, round] as const
 
 export function updateRunState(client: QueryClient, user: string, round: string, change: Partial<RunState>) {
-  if (tabUser() !== user) return
+  if (!keepsAccount(user)) return
   client.setQueryDefaults(['run-request'], { gcTime: Infinity })
   client.setQueryData<RunState>(runKey(user, round), (current) => ({ ...(current ?? empty), ...change }))
 }

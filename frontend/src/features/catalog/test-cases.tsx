@@ -13,7 +13,7 @@ import {
 } from 'react'
 import { toast } from 'sonner'
 
-import { AccountError, isInputHeld, keepsAccount, tabUser } from '@/api/accounts'
+import { AccountError, isCovered, keepsAccount, mayFollowUp, tabUser } from '@/api/accounts'
 import {
   caseDetail,
   caseEditQuery,
@@ -349,7 +349,7 @@ function CaseForm({
       // 덮은 동안 결과를 모르게 된 요청도 기억해, 다시 로그인한 뒤 같은 키로 이어 간다.
       if (controller.signal.aborted || !keepsAccount(userId)) throw error
       if (error instanceof AccountError && error.code === 'REQUEST_CHANGED') {
-        if (tabUser() !== userId) throw error
+        if (!mayFollowUp(userId)) throw new AccountError('SESSION_EXPIRED', 0, 401)
         void queryClient.invalidateQueries({ queryKey: testCases(userId, project.id).queryKey })
         const first = firstAttempt.current
         let detail: CaseDetail | null = null
@@ -459,7 +459,7 @@ function CaseForm({
         if (!initial) {
           if (error instanceof AccountError && error.code === 'REQUEST_CHANGED') return true
           // 덮은 동안 띄운 알림은 보이지 않으므로 화면에 남긴다.
-          if (mayHaveCreated(error) && !isInputHeld()) {
+          if (mayHaveCreated(error) && !isCovered()) {
             if (tabUser() === userId) toast.error(catalogError(error), { id: createToastId })
             return true
           }

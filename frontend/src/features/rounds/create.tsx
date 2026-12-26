@@ -256,7 +256,8 @@ function RoundForm({
       if (gone()) return
       setDirty(false)
       void client.invalidateQueries({ queryKey: roundKey(user, project.id) })
-      if (request.run && tabUser() === user) requestRun(result, request.run)
+      // 덮여 있으면 실행은 보내지지 않고, 회차 상세가 실행하지 못했다고 알린다.
+      if (request.run) requestRun(result, request.run)
       await navigate({
         to: '/rounds/$no',
         params: { no: String(result.roundNo) },
