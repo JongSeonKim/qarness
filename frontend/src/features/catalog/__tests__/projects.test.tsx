@@ -2646,3 +2646,40 @@ test.each(sessions)('테스트 대상 저장이 거절되면 세션을 확인한
   await input.click(screen.getByRole('button', { name: '테스트 대상 저장' }))
   await check('이 화면에 접근할 권한이 없습니다.', '요청을 완료하지 못했습니다. 다시 시도하세요.')
 })
+
+test('프로젝트 이름과 테스트 대상 저장이 연달아 거절되면 세션을 한 번 확인하고 두 곳에 권한 안내를 보인다', async () => {
+  const path = '/projects/' + projectId
+  const held = holdResponse()
+  let reads = 0
+  const deny = () => contractError('FORBIDDEN', 403)
+  server.use(
+    http.get(endpoint(path), () =>
+      HttpResponse.json(
+        detail({
+          sutTargets: {
+            version: 1,
+            targets: [{ name: 'orders', url: 'https://example.org', kind: 'none', testAccountRef: null }],
+          },
+        }),
+      ),
+    ),
+    http.post(endpoint(path), deny),
+    http.post(endpoint(path + '/sut-targets'), deny),
+  )
+  const { input } = show('/admin' + path)
+  await input.type(await screen.findByLabelText('프로젝트 이름'), ' 수정')
+  await input.type(screen.getByLabelText('SUT 주소'), '/new')
+  server.use(
+    http.get(endpoint('/me'), async () => {
+      reads++
+      await held.pending
+      return HttpResponse.json(admin)
+    }),
+  )
+  await input.click(screen.getByRole('button', { name: '이름 저장' }))
+  await waitFor(() => expect(reads).toBe(1))
+  await input.click(screen.getByRole('button', { name: '테스트 대상 저장' }))
+  held.release()
+  await waitFor(() => expect(screen.getAllByText('이 화면에 접근할 권한이 없습니다.')).toHaveLength(2))
+  expect(reads).toBe(1)
+})

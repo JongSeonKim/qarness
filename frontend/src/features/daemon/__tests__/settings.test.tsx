@@ -663,3 +663,14 @@ test.each(sessions)('프로필 삭제가 거절되면 세션을 확인한다 · 
     '저장 결과를 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.',
   )
 })
+
+test('입력을 바꾸지 않고 프로필 저장 중 세션이 만료되면 로그인 화면을 연다', async () => {
+  saves(() => {
+    server.use(http.get(endpoint('/me'), () => refusal('SESSION_EXPIRED', 401)))
+    return refusal('SESSION_EXPIRED', 401)
+  })
+  const { input } = show('/environment/profiles?profile=' + ids.custom)
+  const panel = await sheet('결제 재현 편집')
+  await input.click(panel.getByRole('button', { name: '저장' }))
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+})

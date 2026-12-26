@@ -6,6 +6,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
+import { toast } from 'sonner'
 
 import { decidesAccess } from '@/api/access-blocked'
 import {
@@ -46,6 +47,8 @@ export function currentSessionUserId(client: QueryClient) {
 export const isScreenAccess = (query: Query) => decidesAccess(query) && query.queryKey[0] !== 'inbox'
 
 export function clearAccountCaches(client: QueryClient) {
+  // 셸을 다시 열면 아직 닫지 않은 알림도 다시 나타난다.
+  toast.dismiss()
   // 호출한 쪽에서 세션 값을 교체하므로 구독 중인 세션 조회는 남겨 둔다.
   client.removeQueries({
     predicate: (query) => query.queryKey[0] !== sessionKey[0] && query.queryKey[0] !== 'public-help',
@@ -141,11 +144,13 @@ export function useSession(enabled = true) {
     if (isInputHeld()) return null
     // 다른 계정의 세션을 이미 확인한 뒤에도 탭 ID는 이전 계정일 수 있다.
     if (session.data?.state === 'full' && currentSessionUserId(client) !== session.data.user.id) return null
-    // 확인에 실패해도 사용 중인 세션의 데이터와 오류 상태, 마지막으로 확인한 시각을 그대로 둔다.
-    // 로그아웃이나 다른 세션 조회로 취소되면 이전 응답을 반영하지 않는다.
-    await client.cancelQueries({ queryKey: sessionKey })
+    // 일반 조회만 취소한다. 같은 계정의 쓰기가 겹치면 진행 중인 확인을 함께 기다린다.
+    const userId = tabUser()
+    await client.cancelQueries({ queryKey: sessionKey, exact: true })
+    if (userId !== tabUser()) return null
+    // 확인 실패가 사용 중인 세션의 데이터와 오류 상태, 마지막으로 확인한 시각을 바꾸지 않게 한다.
     return client.fetchQuery({
-      queryKey: confirmationKey,
+      queryKey: [...confirmationKey, userId],
       staleTime: 0,
       retry: false,
       gcTime: 0,

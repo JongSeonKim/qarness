@@ -6,7 +6,7 @@ import { ProjectEditor } from '@/features/catalog/projects'
 export const Route = createFileRoute('/admin/projects/$projectId')({
   component: function Screen() {
     const {
-      query: { data, dataUpdatedAt },
+      query: { data },
       confirmUserId,
     } = useSession()
     const { projectId } = Route.useParams()
@@ -17,7 +17,6 @@ export const Route = createFileRoute('/admin/projects/$projectId')({
         key={`${data.user.id}:${projectId}`}
         userId={data.user.id}
         projectId={projectId}
-        sessionReadAt={dataUpdatedAt}
         reloadSession={confirmUserId}
       />
     )

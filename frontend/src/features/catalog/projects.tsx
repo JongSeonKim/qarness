@@ -732,12 +732,10 @@ function ProjectNotFound() {
 export function ProjectEditor({
   userId,
   projectId,
-  sessionReadAt,
   reloadSession,
 }: {
   userId: string
   projectId: string
-  sessionReadAt: number
   reloadSession: () => Promise<string | null>
 }) {
   const client = useQueryClient()
@@ -837,7 +835,6 @@ export function ProjectEditor({
                 key={item.id}
                 userId={userId}
                 projectId={item.id}
-                sessionReadAt={sessionReadAt}
                 reloadSession={reloadSession}
                 onDirtyChange={setCategoryDirty}
               />

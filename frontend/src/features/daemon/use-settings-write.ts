@@ -55,7 +55,7 @@ export function useSettingsWrite() {
 
   /** 칩, 현황, 홈이 함께 쓰는 조회를 다시 읽는다. 새로 읽지 못했으면 undefined다. */
   async function reread() {
-    if (switched.current || tabUser() !== userId) return undefined
+    if (stale()) return undefined
     const { queryKey } = environmentQuery(userId)
     const before = client.getQueryState(queryKey)?.dataUpdateCount ?? 0
     await client.invalidateQueries({ queryKey })

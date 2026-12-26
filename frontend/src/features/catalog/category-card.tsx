@@ -4,7 +4,15 @@ import { PencilIcon, Trash2Icon } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { AccountError, isAccessDenied, keepsAccount, needsSessionCheck, noteUnsent } from '@/api/accounts'
+import {
+  AccountError,
+  isAccessDenied,
+  isSessionExpired,
+  keepsAccount,
+  needsSessionCheck,
+  noteUnsent,
+  tabUser,
+} from '@/api/accounts'
 import { createCategory, deleteCategory, renameCategory, tcCategories } from '@/api/catalog'
 import { uncertain } from '@/api/rounds'
 import type { CategoryItem } from '@/api/schema.gen'
@@ -91,14 +99,11 @@ function RowButton({
 export function CategoryCard({
   userId,
   projectId,
-  sessionReadAt,
   reloadSession,
   onDirtyChange,
 }: {
   userId: string
   projectId: string
-  /** 현재 사용자를 마지막으로 읽은 시각. */
-  sessionReadAt: number
   reloadSession: () => Promise<string | null>
   /** 화면을 떠날 때의 확인은 프로젝트 상세가 한 번에 묻는다. */
   onDirtyChange: (dirty: boolean) => void
@@ -117,10 +122,8 @@ export function CategoryCard({
   const [removal, setRemoval] = useState<{ item: CategoryItem; position: number } | null>(null)
   const [removalError, setRemovalError] = useState('')
   const [deleting, setDeleting] = useState(false)
-  const [refusal, setRefusal] = useState<{ error: unknown; readAt: number } | null>(null)
-  // 쓰기가 거절되면 그 뒤에 현재 사용자를 다시 읽을 때까지 관리 조작을 막는다. 목록 조회 성공은 관리 권한을 뜻하지 않는다.
-  const locked = saving || deleting || refusal?.readAt === sessionReadAt
-  const latestReadAt = useRef(sessionReadAt)
+  const [refusal, setRefusal] = useState<unknown>(null)
+  const locked = saving || deleting
   const listRefused = !!refusalNotice(list.error)
   const busy = useRef(false)
   const card = useRef<HTMLElement>(null)
@@ -152,10 +155,6 @@ export function CategoryCard({
     scrolled.current = true
     card.current?.scrollIntoView({ block: 'start' })
   }, [hash, loaded])
-
-  useLayoutEffect(() => {
-    latestReadAt.current = sessionReadAt
-  }, [sessionReadAt])
 
   const editing = draft ? (draft.id ?? '') : null
   useLayoutEffect(() => {
@@ -197,7 +196,7 @@ export function CategoryCard({
   }
 
   function startEdit(next: Draft) {
-    if (busy.current || locked) return
+    if (busy.current) return
     setRefusal(null)
     // 이미 열린 입력은 다시 열지 않고 초점만 보낸다. 다시 열면 입력하던 이름이 사라진다.
     if (draft && draft.id === next.id) input.current?.focus()
@@ -217,8 +216,12 @@ export function CategoryCard({
     finish(draft.id ? { id: draft.id, control: 'rename' } : 'add')
   }
 
+  // 만료 응답이 탭 ID를 지워도 접근을 다시 확인해야 로그인 화면으로 넘어간다.
+  function shouldHandleFailure(error: unknown) {
+    return keepsAccount(userId) || (isSessionExpired(error) && tabUser() === null)
+  }
+
   async function refuse(error: unknown) {
-    const readAt = latestReadAt.current
     const session = await confirmSession(error, userId, reloadSession)
     if (session.state === 'failed') {
       if (removal) setRemovalError(failedMessage)
@@ -229,7 +232,7 @@ export function CategoryCard({
       return
     }
     if (session.state !== 'same') return
-    setRefusal({ error, readAt })
+    setRefusal(error)
     discardOpen()
     pendingFocus.current = 'refusal'
     invalidate()
@@ -276,7 +279,7 @@ export function CategoryCard({
       complete(saved)
       invalidate()
     } catch (error) {
-      if (!keepsAccount(userId) || noteUnsent(error, userId, 'save')) return
+      if (!shouldHandleFailure(error) || noteUnsent(error, userId, 'save')) return
       const code = error instanceof AccountError ? error.code : null
       if (needsSessionCheck(error)) {
         await refuse(error)
@@ -355,7 +358,7 @@ export function CategoryCard({
       done()
       invalidate()
     } catch (error) {
-      if (!keepsAccount(userId)) return
+      if (!shouldHandleFailure(error)) return
       const code = error instanceof AccountError ? error.code : null
       if (needsSessionCheck(error)) {
         await refuse(error)
@@ -494,9 +497,9 @@ export function CategoryCard({
           <div className="flex flex-wrap gap-2">{actions}</div>
         </div>
       )}
-      {(listRefused || refusal) && (
+      {(listRefused || !!refusal) && (
         <div ref={refusalArea} tabIndex={-1} className="outline-none">
-          <CatalogRefusalNotice error={listRefused ? list.error : refusal?.error} />
+          <CatalogRefusalNotice error={listRefused ? list.error : refusal} />
         </div>
       )}
       {listRefused ? null : !list.data ? (
@@ -567,7 +570,7 @@ export function CategoryCard({
                                 id={item.id}
                                 locked={locked}
                                 onClick={() => {
-                                  if (busy.current || locked) return
+                                  if (busy.current) return
                                   setRefusal(null)
                                   setRemovalError('')
                                   setRemoval({ item, position: items.indexOf(item) })

@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import type { CategoryItem, ContractError, CurrentUser, ProjectDetail, ProjectView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { refusal } from '@/test/contract-error'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { forbidWrite, sessions } from '@/test/forbidden-write'
 import { holdResponse } from '@/test/hold-response'
@@ -511,4 +512,21 @@ test.each(
     await input.click(card.getByRole('button', { name: '저장' }))
   }
   await waitFor(() => expect(retry).toHaveBeenCalledOnce())
+})
+
+test.each(['삭제', '이름 변경'])('편집한 입력 없이 분류 %s 중 세션이 만료되면 로그인 화면을 연다', async (action) => {
+  const deleting = action === '삭제'
+  const method = deleting ? http.post : http.put
+  server.use(
+    method(endpoint(base + '/' + order.id + (deleting ? '/delete' : '')), () => {
+      server.use(http.get(endpoint('/me'), () => refusal('SESSION_EXPIRED', 401)))
+      return refusal('SESSION_EXPIRED', 401)
+    }),
+  )
+  const { card, input } = await openCard(() => [order])
+  await input.click(card.getByRole('button', { name: '주문 ' + action }))
+  if (deleting) await input.click(within(screen.getByRole('dialog')).getByRole('button', { name: '삭제' }))
+  else await input.click(card.getByRole('button', { name: '저장' }))
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
