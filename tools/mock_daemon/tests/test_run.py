@@ -35,6 +35,10 @@ _WAKE = {
         .replace('${account_ref}', 'U1')
     )
 }
+_REVIEW = {
+    step['id']: step
+    for step in json.loads(json.dumps(load_fixture('review.json')['steps']).replace('${account_ref}', 'U1'))
+}
 _RECOVERY = {
     step['id']: step
     for step in json.loads(json.dumps(_TASKS['steps']).replace('${account_ref}', _TASKS['samples']['account_ref']))
@@ -995,6 +999,56 @@ class RunTest(unittest.TestCase):
         self.assertEqual(len(new_chunks), expected_chunks)
         self.assertEqual(len([p for p in requests if p['op'] == 'artifacts.finish']), 6)
         self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
+
+    def _run_review(self, answers: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        offered = list(_REVIEW['claim-review']['response']['body']['assignments'])
+
+        def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+            answer = control_response(payload)
+            if payload['op'] == 'tasks.claim' and payload['body']['limit'] and offered:
+                answer['body'] = {'assignments': [offered.pop(0)], 'missing': []}
+            elif payload['op'] == 'artifacts.read':
+                del answer['error']
+                answer.update(answers.pop(0))
+            return 200, answer
+
+        with FakeController() as controller, patch.object(constants, 'EXECUTE_SECONDS', 0):
+            controller.control_handler = handler
+            self._write_profile(controller.origin)
+            stop = threading.Event()
+            thread, errors = self._run_in_thread(stop)
+            self._wait_done(controller, stop)
+            thread.join(timeout=3.0)
+            self.assertEqual(errors, [])
+            with controller._lock:
+                return list(controller.control_requests)
+
+    def test_a_review_reads_every_piece_of_the_evidence_and_reports_the_review_result(self) -> None:
+        whole = _REVIEW['read']['response']['body']
+        data = base64.b64decode(whole['data_base64'])
+        pieces = [
+            whole | {'index': index, 'data_base64': base64.b64encode(part).decode(), 'last': index == 1}
+            for index, part in enumerate((data[:40], data[40:]))
+        ]
+        requests = self._run_review([{'ok': True, 'body': piece} for piece in pieces])
+        reads = [p['body'] for p in requests if p['op'] == 'artifacts.read']
+        first = _REVIEW['read']['request']['body']
+        self.assertEqual(reads, [first, first | {'index': 1}])
+        start = next(p['body'] for p in requests if p['op'] == 'tasks.start')
+        self.assertEqual(start, _REVIEW['start-review']['request']['body'])
+        result = next(p['body'] for p in requests if p['op'] == 'tasks.result')
+        expected = _REVIEW['reviewed']['request']['body']
+        clock = {key: result[key] for key in ('observed_at', 'started_at')}
+        self.assertEqual(result, expected | clock | {'seq': result['seq'], 'stage': 'execute'})
+
+    def test_an_unavailable_read_asks_for_the_same_piece_again(self) -> None:
+        unavailable = {'ok': False, 'error': {'code': 'unavailable', 'retryable': True}}
+        with patch.object(constants, 'FINISH_RETRY_SECONDS', (0.01,)):
+            requests = self._run_review([unavailable, {'ok': True, 'body': _REVIEW['read']['response']['body']}])
+        reads = [p for p in requests if p['op'] == 'artifacts.read']
+        self.assertEqual(len(reads), 2)
+        self.assertEqual(reads[0], reads[1])
+        self.assertEqual(len([p for p in requests if p['op'] == 'tasks.result']), 1)
 
     def test_finish_unavailable_retries_the_same_request_with_the_configured_delays(self) -> None:
         attempts: dict[str, int] = {}

@@ -77,13 +77,13 @@ def _end_report(
 ) -> dict[str, object]:
     spec = task['job_spec']
     started = termination != 'not_started'
-    return _named(task_id, task) | {
+    report = _named(task_id, task) | {
         'seq': task['seq'] + 1,
         'state': outcome.state,
         'stage': stage,
         'producer': producer,
         'observed_at': _now_text(),
-        'role': 'exec',
+        'role': spec.get('role', 'exec'),
         'started_at': task['started_at'] if started else None,
         'termination': termination,
         'reason': outcome.reason,
@@ -93,6 +93,9 @@ def _end_report(
         'applied_config_version': spec['config_version'] if started else None,
         'output': outcome.output,
     }
+    if outcome.evidence_access is not None:
+        report['evidence_access'] = list(outcome.evidence_access)
+    return report
 
 
 @dataclass(frozen=True, slots=True)
@@ -316,6 +319,8 @@ class _Tasks:
     def _finish(self, task_id: str) -> None:
         task = self.assignments.task(task_id)
         outcome = execute(task['job_spec'], read_scene(self.paths))
+        if outcome.evidence_access is not None and not self._read_evidence(task_id):
+            return
         kept: dict[str, object] = {}
         if outcome.files and read_scene(self.paths) == 'file-missing':
             kept['missing_artifact'] = outcome.files[0].artifact_id
@@ -327,6 +332,47 @@ class _Tasks:
             termination='confirmed',
             **kept,
         )
+
+    def _read_evidence(self, task_id: str) -> bool:
+        spec = self.assignments.task(task_id)['job_spec']
+        for evidence_ref in spec['evidence_refs']:
+            if not self._read_artifact(task_id, spec['source_attempt'], evidence_ref):
+                return False
+        return True
+
+    def _read_artifact(self, task_id: str, source: dict[str, object], evidence_ref: str) -> bool:
+        base = _named(task_id, self.assignments.task(task_id)) | {
+            'source_attempt': source,
+            'evidence_ref': evidence_ref,
+        }
+        received = 0
+        index = 0
+        while True:
+            body = base | {'index': index}
+            request_id = _new_request_id('artifacts.read')
+            retry = 0
+            while True:
+                try:
+                    piece = self._send('artifacts.read', body, request_id=request_id)
+                    break
+                except _TransientError as exc:
+                    if exc.code != 'unavailable':
+                        raise
+                    if not self._wait_retry(retry):
+                        return False
+                    retry += 1
+                except _PermanentError as exc:
+                    if exc.code != 'stale_dispatch':
+                        raise
+                    self.assignments.drop(task_id)
+                    return False
+            received += len(base64.b64decode(piece['data_base64']))
+            if piece['last']:
+                break
+            index += 1
+        if received != piece['size_bytes']:
+            raise _PermanentError('invalid_response', 'the evidence size does not match size_bytes')
+        return True
 
     def _finish_stop(self, task_id: str) -> None:
         task = self.assignments.task(task_id)
@@ -693,7 +739,7 @@ class _Tasks:
         state = answer.get('state')
         return state if isinstance(state, str) else None
 
-    def _wait_finish_retry(self, attempt: int) -> bool:
+    def _wait_retry(self, attempt: int) -> bool:
         delays = constants.FINISH_RETRY_SECONDS
         delay = delays[min(attempt, len(delays) - 1)]
         if self.stop_event is not None:
@@ -754,7 +800,7 @@ class _Tasks:
                 except _TransientError as exc:
                     if exc.code != 'unavailable':
                         raise
-                    if not self._wait_finish_retry(retry):
+                    if not self._wait_retry(retry):
                         return False
                     retry += 1
                     continue

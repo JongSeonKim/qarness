@@ -50,6 +50,8 @@ SCENES = (
     'slow',
     'stop-unconfirmed',
     'crash',
+    'review-mismatch',
+    'review-unread',
 )
 DEFAULT_SCENE = 'normal'
 NOT_READY_REASON = 'ledger_unavailable'

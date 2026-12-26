@@ -118,7 +118,13 @@ qarness-mock-daemon --version
   | `slow` | 작업을 3분 동안 실행합니다. 중단하면 첫 단계 결과와 파일만 담은 `canceled/confirmed`를 보고합니다. |
   | `stop-unconfirmed` | 작업을 3분 동안 실행합니다. 중단하면 `canceled/unconfirmed`를 보고하고 60초 뒤 `termination_updates`를 보냅니다. |
   | `crash` | 작업을 시작하고 10초 뒤 새 세션을 열어 `outcome_unknown/unconfirmed`를 보고합니다. 정리되기 전에는 종료를 확인하지 않습니다. |
+  | `review-mismatch` | 검토에서 첫 단계를 `mismatched`, 결과를 `verdict_mismatch`로, 원인을 `tc_defect`로 보고합니다. |
+  | `review-unread` | 검토에서 `confirmed`를 보고하되 증거의 열람을 모두 `unconfirmed`로 적습니다. |
 
+- 검토 작업(`role=review`)은 `evidence_refs`의 증거를 `artifacts.read`로 끝까지 받아 크기를 `size_bytes`와
+  맞춰 본 뒤 `mock-review`의 검토 결과를 보냅니다. `normal`은 모든 단계가 `matched`인 `confirmed`이고,
+  등록된 증거가 없거나 `unavailable_evidence`나 `evidence_issues`가 있으면 `insufficient_evidence`입니다.
+  `artifacts.read`가 `unavailable`로 답하면 같은 조각을 아래와 같은 간격으로 다시 요청합니다.
 - `artifacts.finish`가 `unavailable`로 답하면 같은 요청을 1·2·4·8·16·30초 간격으로 다시
   보내고, `failed`로 답한 파일은 다시 보내지 않습니다.
 
