@@ -1,7 +1,7 @@
 import { queryOptions } from '@tanstack/react-query'
 
 import { withAccessBlocked } from './access-blocked'
-import { consoleRequest } from './accounts'
+import { consoleRequest, consoleWrite } from './accounts'
 import type {
   Approval,
   ApprovalResult,
@@ -42,7 +42,7 @@ export const environmentQuery = (userId: string) =>
 
 // 네 저장 연산은 같은 Idempotency-Key와 본문이면 처음 응답을 돌려준다. 답이 없으면 같은 키로 다시 보낸다.
 function settingsWrite<T>(path: string, method: 'POST' | 'PUT', body: object, key: string) {
-  return consoleRequest<T>(path, method, body, AbortSignal.timeout(environmentTimeout), key)
+  return consoleWrite<T>(path, method, body, AbortSignal.timeout(environmentTimeout), key)
 }
 
 const profilePath = (id: string) => `/me/daemon/profiles/${encodeURIComponent(id)}`

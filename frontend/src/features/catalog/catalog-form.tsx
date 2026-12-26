@@ -4,12 +4,13 @@ import { cn } from 'cn'
 import type { FormEvent, ReactNode, Ref } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { AccountError, noteUnsent } from '@/api/accounts'
+import { AccountError } from '@/api/accounts'
 import { catalogDetailQueryKey, catalogError } from '@/api/catalog'
 import type { ProjectView } from '@/api/schema.gen'
 import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
 import { offlineButton } from '@/domain/offline-button'
+import { useUnsent } from '@/domain/unsent'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { formatShortDateTime } from '@/ui/date-time'
@@ -363,6 +364,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   const navigate = useNavigate()
   const { reloadSession } = useEnvironment()
   const { writeBlocked, blockWrite } = useServerConnection()
+  const unsent = useUnsent(userId)
   const formRef = useRef<HTMLFormElement>(null)
   const compareButton = useRef<HTMLButtonElement>(null)
   const [pending, setPending] = useState(false)
@@ -461,7 +463,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   async function handleSaveFailure(error: unknown) {
     const stale = error instanceof AccountError && error.code === 'STALE_REVISION'
     if (stale) void invalidate()
-    if (!mounted.current || noteUnsent(error, userId, creating ? 'create' : 'save')) return
+    if (!mounted.current || unsent.note(error, creating ? 'create' : 'save')) return
     const session = await confirmSession(error, userId, reloadSession)
     if (session.state === 'left' || !mounted.current) return
     const handled = stale ? beginConflict() : (onError?.(error) ?? false)
@@ -481,6 +483,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
     setPending(true)
     try {
       const detail = await save(form)
+      unsent.dismiss()
       if (mounted.current) setSaved(true)
       await invalidate()
       if (mounted.current && !onSaved?.(detail)) goToList(true)
@@ -505,6 +508,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
     setPending(true)
     try {
       await save(form, latest)
+      unsent.dismiss()
       if (mounted.current) setSaved(true)
       await invalidate()
       if (mounted.current) goToList(true)

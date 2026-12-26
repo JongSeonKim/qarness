@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { type FormEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 
-import { AccountError, keepsAccount, noteUnsent, tabUser } from '@/api/accounts'
+import { AccountError, keepsAccount, tabUser } from '@/api/accounts'
 import { createRound, options, refusedResend, roundKey, uncertain } from '@/api/rounds'
 import type { RoundCreate, RoundCreated, RoundOptions } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
@@ -10,6 +10,7 @@ import { unknownValue } from '@/domain/environment'
 import { confirmSession, connectionNoticeId, useEnvironment } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
 import { noWrite } from '@/domain/round-messages'
+import { useUnsent } from '@/domain/unsent'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { lockedButtonClass } from '@/ui/form'
@@ -99,6 +100,7 @@ function RoundForm({
   const navigate = useNavigate()
   const client = useQueryClient()
   const active = useMountedRef()
+  const unsent = useUnsent(user)
   const [previous, setPrevious] = useState(data)
   const [removed, setRemoved] = useState<string[]>([])
   const [retryWrite, setRetryWrite] = useState<Create | null>(null)
@@ -254,6 +256,7 @@ function RoundForm({
       const result = await createRound(project.id, request.body, request.id)
       // 화면을 떠났으면 실행하지 않는다. 회차는 남아 있어 상세에서 다시 실행할 수 있다.
       if (gone()) return
+      unsent.dismiss()
       setDirty(false)
       void client.invalidateQueries({ queryKey: roundKey(user, project.id) })
       // 덮여 있으면 실행은 보내지지 않고, 회차 상세가 실행하지 못했다고 알린다.
@@ -268,7 +271,7 @@ function RoundForm({
     } catch (error) {
       if (gone()) return
       // 앞서 보낸 요청의 결과를 모르면 아래에서 같은 요청을 다시 보내게 둔다.
-      if (!retryWrite && noteUnsent(error, user, 'create')) return
+      if (!retryWrite && unsent.note(error, 'create')) return
       const session = await confirmSession(error, user, reloadSession)
       if (session.state === 'left' || gone()) return
       let refreshed: Awaited<ReturnType<typeof refresh>> | undefined

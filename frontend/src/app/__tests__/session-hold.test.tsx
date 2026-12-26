@@ -17,7 +17,7 @@ import {
   settleHold,
   tabUser,
 } from '@/api/accounts'
-import type { CurrentUser, LoginResult, RoundOptions } from '@/api/schema.gen'
+import type { CategoryItem, CurrentUser, LoginResult, ProjectDetail, RoundOptions, TargetList } from '@/api/schema.gen'
 import {
   caseDetailResponse,
   caseEditor,
@@ -188,6 +188,15 @@ test.each([
     notice: createFailed,
   },
   {
+    label: 'TC 편집',
+    open: () => openEditor(caseEditor),
+    field: '이름',
+    button: '저장',
+    method: 'put',
+    path: caseEditor.detailPath,
+    notice: saveFailed,
+  },
+  {
     label: 'Tool 편집',
     open: () => openEditor(toolEditor),
     field: '이름',
@@ -201,9 +210,11 @@ test.each([
   const keys: (string | null)[] = []
   server.use(
     toolDetailResponse(),
+    caseDetailResponse(),
     http[form.method](endpoint(form.path), ({ request }) => {
       keys.push(request.headers.get('Idempotency-Key'))
-      return cookie.session ? HttpResponse.json(toolDetailOutput) : refusal('SESSION_EXPIRED', 401)
+      if (!cookie.session) return refusal('SESSION_EXPIRED', 401)
+      return form.label === 'Tool 편집' ? HttpResponse.json(toolDetailOutput) : HttpResponse.json(caseOutput)
     }),
   )
   const { input, router } = await form.open()
@@ -224,6 +235,7 @@ test.each([
   await waitFor(() => expect(screen.getByRole('button', { name: form.button })).not.toHaveAttribute('aria-disabled'))
   await input.click(screen.getByRole('button', { name: form.button }))
   await waitFor(() => expect(router.state.location.pathname).not.toMatch(/new|edit/))
+  await waitFor(() => expect(screen.queryByText(form.notice)).not.toBeInTheDocument())
   expect(keys).toHaveLength(2)
   expect(keys[1]).toBe(keys[0])
   if (form.label === 'TC 만들기') expect(keys[0]).not.toBeNull()
@@ -462,6 +474,111 @@ test('다른 탭의 로그인으로 계정을 바꾼 뒤 늦게 온 재로그인
   expect(writers).toEqual([other.id])
   expect(document.body).not.toHaveTextContent(user.email)
 })
+
+function useProjectEditor() {
+  const cookie = useSession()
+  const target = { name: 'web', url: 'https://example.org', kind: 'none', testAccountRef: null } as const
+  const targets: TargetList = { version: 1, targets: [target] }
+  server.use(
+    http.get(endpoint('/me'), (): Response =>
+      cookie.session
+        ? HttpResponse.json<CurrentUser>({
+            ...(cookie.session === 'own' ? user : other),
+            role: 'admin',
+            isAdmin: true,
+            allProjectsAccess: true,
+            adminCounts: { activeAdminCount: 2 },
+          })
+        : refusal('SESSION_EXPIRED', 401),
+    ),
+    http.get(endpoint('/permissions'), () => HttpResponse.json([])),
+    http.get(endpoint('/users'), () => HttpResponse.json([])),
+    http.get(endpoint(`/projects/${project.id}`), () =>
+      HttpResponse.json<ProjectDetail>({
+        ...project,
+        accounts: [],
+        defaultSutUrls: { web: target.url },
+        sutTargets: targets,
+      }),
+    ),
+  )
+  return { cookie, targets, ...show(`/admin/projects/${project.id}`) }
+}
+
+test.each([
+  { button: '프로젝트 이름 저장', path: '' },
+  { button: '목록 저장', path: '/sut-targets' },
+])('입력을 바꾸지 않고 $button 중 만료되면 바로 로그인 화면을 연다', async ({ button, path }) => {
+  const { cookie, input } = useProjectEditor()
+  server.use(
+    http.post(endpoint(`/projects/${project.id}${path}`), ({ request }) => {
+      expect(request.headers.get('X-QA-User')).toBe(user.id)
+      cookie.session = null
+      return refusal('SESSION_EXPIRED', 401)
+    }),
+  )
+  await input.click(await screen.findByRole('button', { name: button }))
+  expect(await signInHeading()).toBeVisible()
+})
+
+test('다시 로그인하고 분류를 추가하면 저장 실패 안내를 닫고 추가 안내를 남긴다', async () => {
+  const { cookie, input } = useProjectEditor()
+  const added: CategoryItem = { id: item.id, name: '배송', tcCount: 0 }
+  server.use(
+    http.post(endpoint(`/projects/${project.id}/tc-categories`), ({ request }) => {
+      expect(request.headers.get('X-QA-User')).toBe(user.id)
+      if (!cookie.session) return refusal('SESSION_EXPIRED', 401)
+      server.use(http.get(endpoint(`/projects/${project.id}/tc-categories`), () => HttpResponse.json([added])))
+      return HttpResponse.json(added, { status: 201 })
+    }),
+  )
+  await input.click(await screen.findByRole('button', { name: '분류 추가' }))
+  await input.type(screen.getByLabelText('새 분류 이름'), added.name)
+  cookie.session = null
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await signInAgain(input)
+  expect(await screen.findByText(saveFailed)).toBeVisible()
+  await input.click(screen.getByRole('button', { name: '저장' }))
+  await waitFor(() => expect(screen.queryByText(saveFailed)).not.toBeInTheDocument())
+  expect(screen.getByText('‘배송’을 추가했습니다.')).toBeVisible()
+})
+
+test.each(['같은 계정', '다른 계정'])(
+  '덮은 동안 테스트 대상 목록이 저장되면 같은 계정에만 성공을 알린다 · %s',
+  async (account) => {
+    const { cookie, targets, input, queryClient } = useProjectEditor()
+    const saving = holdRequest()
+    const message = '테스트 대상 목록을 저장했습니다.'
+    server.use(
+      http.post(endpoint(`/projects/${project.id}/sut-targets`), async ({ request }) => {
+        expect(request.headers.get('X-QA-User')).toBe(user.id)
+        await saving.waitForRelease()
+        targets.version += 1
+        targets.targets[0]!.name = 'web2'
+        return HttpResponse.json(targets)
+      }),
+    )
+    await input.type(await screen.findByLabelText('대상 이름'), '2')
+    await input.click(screen.getByRole('button', { name: '목록 저장' }))
+    await saving.started
+    cookie.session = null
+    readProjects(queryClient)
+    await cover()
+    saving.release()
+    await waitFor(() => expect(queryClient.isMutating()).toBe(0))
+    expect(screen.queryByText(message)).not.toBeInTheDocument()
+    if (account === '다른 계정') {
+      await input.click(screen.getByRole('button', { name: '다른 계정으로 로그인' }))
+      await signInAsOther(input)
+      await screen.findByLabelText('대상 이름')
+      expect(screen.queryByText(message)).not.toBeInTheDocument()
+      return
+    }
+    await signInAgain(input)
+    await waitFor(() => expect(queryCover()).not.toBeInTheDocument())
+    expect(await screen.findByText(message)).toBeVisible()
+  },
+)
 
 /** 관리자가 테스트 대상까지 넣어 프로젝트를 만들고, 답을 받기 전에 만료된다. */
 async function expireWhileCreatingProject(

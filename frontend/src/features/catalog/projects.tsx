@@ -1,17 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ChevronLeft, Clock, InboxIcon, type LucideIcon, TriangleAlert } from 'lucide-react'
-import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type FormEvent,
+  type MouseEvent,
+  type ReactNode,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { toast } from 'sonner'
 
-import {
-  AccountError,
-  isSessionExpired,
-  keepsAccount,
-  mayFollowUp,
-  noteUnsent,
-  type UnsentAction,
-} from '@/api/accounts'
+import { AccountError, isCovered, isSessionExpired, keepsAccount, mayFollowUp, type UnsentAction } from '@/api/accounts'
 import {
   catalogError,
   createProject,
@@ -27,6 +29,7 @@ import { confirmSession, useEnvironment, useServerConnection } from '@/domain/en
 import { LeaveGuard } from '@/domain/leave-guard'
 import { useLive } from '@/domain/live-context'
 import { offlineButton } from '@/domain/offline-button'
+import { SessionCovered, useUnsent } from '@/domain/unsent'
 import { WriteLink } from '@/domain/write-link'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
@@ -252,6 +255,7 @@ const emptyTarget = { name: '', url: '', kind: 'none', testAccountRef: null } sa
 export function NewProject({ userId }: { userId: string }) {
   const navigate = useNavigate()
   const client = useQueryClient()
+  const unsent = useUnsent(userId)
   const accessOptions = managedProjects(userId)
   const access = useQuery({ ...accessOptions, retry: false })
   const { blocked } = useAccessBlocked(accessOptions.queryKey, access)
@@ -299,10 +303,11 @@ export function NewProject({ userId }: { userId: string }) {
     },
     onSuccess: async (id) => {
       if (id === null || !mounted.current || !keepsAccount(userId)) return
+      unsent.dismiss()
       await navigate({ to: '/admin/projects/$projectId', params: { projectId: id }, ignoreBlocker: true })
     },
     onError: (error) => {
-      noteUnsent(error, userId, sending.current)
+      unsent.note(error, sending.current)
     },
     onSettled: () => {
       submitting.current = false
@@ -462,6 +467,9 @@ function Targets({
   onDirtyChange: (dirty: boolean) => void
 }) {
   const client = useQueryClient()
+  const unsent = useUnsent(userId)
+  const covered = useContext(SessionCovered)
+  const savedNotice = useRef(false)
   const saved = item.sutTargets
   const savedVersion = saved?.version ?? 0
   const savedTargets = saved?.targets ?? []
@@ -518,10 +526,11 @@ function Targets({
       if (!mounted.current) return
       setDraft(null)
       setConflict(null)
-      if (keepsAccount(userId)) toast('테스트 대상 목록을 저장했습니다.')
+      unsent.dismiss()
+      savedNotice.current = true
     },
     onError: (error, body) => {
-      if (noteUnsent(error, userId, 'save')) return
+      if (unsent.note(error, 'save')) return
       if (!(error instanceof AccountError) || error.code !== 'STALE_REVISION') return
       void client.invalidateQueries({ queryKey: projectDetail(userId, item.id).queryKey })
       if (!mounted.current) return
@@ -534,6 +543,12 @@ function Targets({
     },
   })
   const pending = action.isPending
+  // 덮개가 사라질 때까지 알림을 이 화면에만 둔다. 계정이나 접근 권한이 바뀌어 화면이 내려가면 함께 버린다.
+  useEffect(() => {
+    if (!action.isSuccess || !savedNotice.current || covered || isCovered()) return
+    savedNotice.current = false
+    if (keepsAccount(userId)) toast('테스트 대상 목록을 저장했습니다.')
+  }, [action.isSuccess, covered, userId])
   useEffect(() => {
     if (conflict?.status !== 'open') return
     const target = reloadButton.current
@@ -785,6 +800,7 @@ export function ProjectEditor({
 }) {
   const client = useQueryClient()
   const { writeBlocked, blockWrite } = useServerConnection()
+  const unsent = useUnsent(userId)
   const options = projectDetail(userId, projectId)
   const query = useQuery({ ...options, retry: false })
   const { denied, blocked } = useAccessBlocked(options.queryKey, query)
@@ -797,6 +813,7 @@ export function ProjectEditor({
     mutationFn: (name: string) => renameProject(projectId, name).catch(projectFailure(userId, reloadSession)),
     onSuccess: (result, name) => {
       if (!keepsAccount(userId)) return
+      unsent.dismiss()
       // 서버가 다듬은 이름을 보인다. 보낸 뒤 더 고친 입력은 둔다.
       setNameDraft((current) => (current === name ? result.name : current))
       const detailKey = projectDetail(userId, projectId).queryKey
@@ -811,7 +828,7 @@ export function ProjectEditor({
       if (saveName.current) toast('프로젝트 이름을 저장했습니다.')
     },
     onError: (error) => {
-      noteUnsent(error, userId, 'save')
+      unsent.note(error, 'save')
     },
     onSettled: () => {
       submitting.current = false
