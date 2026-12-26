@@ -642,7 +642,7 @@ function CaseForm({
               <div className="self-start">
                 <Popover open={helpOpen} onOpenChange={setHelpOpen}>
                   <PopoverTrigger asChild>
-                    <Button variant="ghost" type="button">
+                    <Button variant="ghost" type="button" className="-ml-px px-0">
                       단독 실행 도움말
                     </Button>
                   </PopoverTrigger>

@@ -102,7 +102,7 @@ test('떠나기 확인은 비교 창을 닫고 Esc 뒤 편집을 유지하며, �
   await input.type(screen.getByLabelText('이름'), ' 수정')
   await input.click(screen.getByRole('button', { name: '저장' }))
   await screen.findByRole('button', { name: '내 수정 버리기' })
-  const compare = screen.getByRole('button', { name: '바뀐 내용 보기' })
+  const compare = screen.getByRole('button', { name: '비교' })
   await input.click(compare)
   const comparison = await screen.findByRole('dialog')
   act(() => {

@@ -7,6 +7,7 @@ import { expect, test } from 'vitest'
 import {
   conflictMessage,
   editName,
+  findConflict,
   holdLatestAfterConflict,
   initialDetail,
   latestDetail,
@@ -45,22 +46,22 @@ test.each(staleTargets)('$kind 편집은 더블클릭의 두 번째 클릭으로
 
   phase = 'rev2'
   await input.click(save)
-  const alert = await screen.findByRole('alert')
+  const alert = await findConflict()
   await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
-  const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+  const overwrite = within(alert).getByRole('button', { name: '덮어쓰기' })
   await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
   phase = 'rev3'
   await input.click(overwrite)
   await waitFor(() => expect(alert).toHaveTextContent(secondConflictMessage))
   await waitFor(() =>
-    expect(within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })).not.toHaveAttribute('aria-disabled'),
+    expect(within(alert).getByRole('button', { name: '덮어쓰기' })).not.toHaveAttribute('aria-disabled'),
   )
-  fireEvent.click(within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' }), { detail: 2 })
+  fireEvent.click(within(alert).getByRole('button', { name: '덮어쓰기' }), { detail: 2 })
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(savedBodies.map((body) => body.expectedRevision)).toEqual([1, 2])
   expect(alert).toHaveTextContent(secondConflictMessage)
   expect(name).toHaveValue('변경한 이름')
-  await input.click(within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' }))
+  await input.click(within(alert).getByRole('button', { name: '덮어쓰기' }))
   await waitFor(() => expect(savedBodies).toHaveLength(3))
   expect(savedBodies.map((body) => body.expectedRevision)).toEqual([1, 2, 3])
   await waitFor(() => expect(router.state.location.pathname).toBe(target.listRoute))
@@ -91,9 +92,9 @@ test.each(staleTargets)(
 
     phase = 'rev2'
     await input.click(save)
-    const alert = await screen.findByRole('alert')
+    const alert = await findConflict()
     await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
-    const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    const overwrite = within(alert).getByRole('button', { name: '덮어쓰기' })
     await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
     overwrite.focus()
     phase = 'rev3'
@@ -101,9 +102,9 @@ test.each(staleTargets)(
     fireEvent.click(overwrite)
     await waitFor(() => expect(alert).toHaveTextContent(secondConflictMessage))
     await waitFor(() =>
-      expect(within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })).not.toHaveAttribute('aria-disabled'),
+      expect(within(alert).getByRole('button', { name: '덮어쓰기' })).not.toHaveAttribute('aria-disabled'),
     )
-    const current = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    const current = within(alert).getByRole('button', { name: '덮어쓰기' })
     fireEvent.keyDown(current, { key: 'Enter', repeat: true })
     fireEvent.click(current)
     await new Promise((resolve) => setTimeout(resolve, 20))
@@ -138,9 +139,9 @@ test.each(staleTargets)(
 
     phase = 'current'
     await input.click(save)
-    const alert = await screen.findByRole('alert')
+    const alert = await findConflict()
     await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
-    const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    const overwrite = within(alert).getByRole('button', { name: '덮어쓰기' })
     await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
     overwrite.focus()
     fireEvent.keyDown(overwrite, { key: 'Enter', repeat: true })
@@ -284,13 +285,13 @@ test.each(staleTargets)(
     const { input, router, name, save } = await editName(target)
 
     await input.click(save)
-    const alert = await screen.findByRole('alert')
+    const alert = await findConflict()
     await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
-    const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    const overwrite = within(alert).getByRole('button', { name: '덮어쓰기' })
     await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
     await input.click(overwrite)
     await readHeld.started
-    const locked = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    const locked = within(alert).getByRole('button', { name: '덮어쓰기' })
     await waitFor(() => expect(locked).toHaveAttribute('aria-disabled', 'true'))
     fireEvent.pointerDown(locked, { pointerId: 1, pointerType: 'mouse', button: 1 })
     firePointerClick(locked, 1, 1)
@@ -420,13 +421,13 @@ test.each(pendingPressCases)(
     const { input, router, name, save } = await editName(target)
 
     await input.click(save)
-    const alert = await screen.findByRole('alert')
+    const alert = await findConflict()
     await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
-    const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    const overwrite = within(alert).getByRole('button', { name: '덮어쓰기' })
     await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
     await input.click(overwrite)
     await put2Held.started
-    const locked = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    const locked = within(alert).getByRole('button', { name: '덮어쓰기' })
     expect(locked).toHaveAttribute('aria-disabled', 'true')
     locked.focus()
     fireEvent.pointerDown(locked, { pointerType: target.pointerType, button: 0, pointerId: 1 })

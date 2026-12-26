@@ -4,7 +4,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
-import { conflictCase, conflictToolDetail, staleNotice, staleRevision, staleTargets } from '@/test/catalog-conflict'
+import { conflictCase, conflictToolDetail, findConflict, staleRevision, staleTargets } from '@/test/catalog-conflict'
 import {
   caseDetailResponse,
   caseEditor,
@@ -196,8 +196,8 @@ test.each(staleTargets)('$kind 편집에서 저장 충돌 뒤에는 저장 단�
   await input.click(name)
   await input.keyboard('{Control>}{Enter}{/Control}')
   await waitFor(() => expect(putRequests).toBe(1))
-  const alert = await screen.findByRole('alert')
-  expect(alert).toHaveTextContent(staleNotice(target.kind))
+  const alert = await findConflict()
+  expect(alert).toHaveTextContent(/먼저 저장했습니다\./)
   const save = screen.getByRole('button', { name: '저장' })
   expect(save).toHaveAttribute('aria-disabled', 'true')
   expect(screen.getByText('Ctrl').closest('[aria-hidden="true"]')).not.toBeNull()

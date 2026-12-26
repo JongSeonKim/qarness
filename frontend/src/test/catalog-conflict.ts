@@ -36,9 +36,8 @@ export const rev2Case: CaseDetail = {
   steps: [{ stepNo: 1, title: '새 단계', bodyMarkdown: '새 단계 내용' }],
 }
 const conflictSavedBy = 'reviewer@example.org'
-export const conflictMessage = `${conflictSavedBy} 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
-export const secondConflictMessage =
-  'second@example.org 님이 12. 15. 14:20에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.'
+export const conflictMessage = `${conflictSavedBy} 님이 12. 15. 14:20에 먼저 저장했습니다.`
+export const secondConflictMessage = 'second@example.org 님이 12. 15. 14:20에 먼저 저장했습니다.'
 const conflictSavedAt = new Date(new Date().getFullYear(), 11, 15, 14, 20).toISOString()
 export const conflictCase: CaseDetail = { ...rev2Case, savedByEmail: conflictSavedBy, savedAt: conflictSavedAt }
 export const conflictToolDetail: ToolDetail = {
@@ -65,8 +64,12 @@ export const staleTargets = [
   },
 ] as const
 
+export function findConflict() {
+  return screen.findByRole('group', { name: /(바뀌었습니다|먼저 저장했습니다)\.$/ })
+}
+
 export function staleNotice(kind: ConflictTarget['kind']) {
-  return kind === 'TC' ? '편집하는 동안 이 TC가 바뀌었습니다' : '편집하는 동안 이 Tool이 바뀌었습니다'
+  return kind === 'TC' ? '편집하는 동안 이 TC가 바뀌었습니다.' : '편집하는 동안 이 Tool이 바뀌었습니다.'
 }
 
 export function initialDetail(target: ConflictTarget) {
@@ -133,8 +136,8 @@ export async function holdLatestAfterConflict(server: ReturnType<typeof setupCat
 
   phase = 'current'
   await input.click(save)
-  const alert = await screen.findByRole('alert')
+  const alert = await findConflict()
   await readHeld.started
-  const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+  const overwrite = within(alert).getByRole('button', { name: '덮어쓰기' })
   return { input, router, name, alert, overwrite, savedBodies, readHeld }
 }
