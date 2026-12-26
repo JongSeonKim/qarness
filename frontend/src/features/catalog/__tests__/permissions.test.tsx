@@ -380,6 +380,54 @@ test('저장 실패를 확인한 뒤 되돌린 체크는 다른 관리자가 뺀
   ])
 })
 
+test('늦게 반영된 역할과 접근 범위는 실패 안내만 지우고 다른 관리자가 되돌린 값을 덮지 않는다', async () => {
+  let member = secondAccess
+  const writes: unknown[] = []
+  server.use(
+    http.get(endpoint('/permissions'), () => HttpResponse.json([selfAccess, member])),
+    http.put(endpoint(`/users/${secondId}/:field`), async ({ request }) => {
+      writes.push(await request.json())
+      return contractError('UNAVAILABLE', 503)
+    }),
+  )
+  const { input, client } = show()
+  const dialog = await openMemberDialog(input, member.email)
+  const role = dialog.getByRole('combobox', { name: '역할' })
+  const saveRole = dialog.getByRole('button', { name: '역할 저장' })
+  const saveAccess = dialog.getByRole('button', { name: '접근 범위 저장' })
+  const queryKey = accessList(adminId).queryKey
+  await chooseRole(input, '관리자')
+  await input.click(saveRole)
+  expect(await dialog.findByRole('alert')).toBeVisible()
+  await input.click(dialog.getByRole('checkbox', { name: '프로젝트 A' }))
+  await input.click(saveAccess)
+  await waitFor(() => expect(dialog.getAllByRole('alert')).toHaveLength(2))
+  await waitFor(() => expect(client.isFetching({ queryKey })).toBe(0))
+
+  member = { ...member, projectIds: [] }
+  await act(() => client.refetchQueries({ queryKey }))
+  await waitFor(() => expect(saveAccess).toHaveAttribute('aria-disabled', 'true'))
+  expect(dialog.getAllByRole('alert')).toHaveLength(1)
+  expect(dialog.queryByRole('status')).toBeNull()
+
+  member = { ...member, role: 'admin' }
+  await act(() => client.refetchQueries({ queryKey }))
+  expect(await dialog.findByText('관리자 · 모든 프로젝트에 접근할 수 있습니다.')).toBeVisible()
+  expect(dialog.queryByRole('alert')).toBeNull()
+  expect(dialog.queryByRole('status')).toBeNull()
+
+  member = secondAccess
+  await act(() => client.refetchQueries({ queryKey }))
+  expect(await dialog.findByRole('checkbox', { name: '프로젝트 A' })).toBeChecked()
+  expect(role).toHaveTextContent('사용자')
+  expect(saveRole).toHaveAttribute('aria-disabled', 'true')
+  const restoredSave = dialog.getByRole('button', { name: '접근 범위 저장' })
+  expect(restoredSave).toHaveAttribute('aria-disabled', 'true')
+  await input.click(saveRole)
+  await input.click(restoredSave)
+  expect(writes).toEqual([{ role: 'admin' }, { projectIds: [], expectedProjectIds: [projectAId] }])
+})
+
 test('접근 범위를 저장해도 앞선 역할 저장을 확인하고 사라진 버튼의 초점을 역할 저장으로 옮긴다', async () => {
   let roleSent = false
   let accessSaved = false
@@ -1285,18 +1333,36 @@ test('권한 역할 저장 중 403 뒤 저장 성공과 같은 데이터 조회 
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
 
-test('대체 담당자가 필요하면 변경한 프로젝트 선택을 유지한다', async () => {
+test('대체 담당자가 필요하면 변경한 선택만 유지하고 앞선 저장 확인 전에 되돌린 체크는 버린다', async () => {
+  let member = secondAccess
+  let attempts = 0
   server.use(
-    http.put('*/api/v1/console/users/:accountId/projects', () => contractError('ROUND_ASSIGNEE_REQUIRED', 409)),
+    http.get(endpoint('/permissions'), (): HttpResponse<ContractError | UserAccess[]> =>
+      attempts === 1 ? contractError('UNAVAILABLE', 503) : HttpResponse.json([selfAccess, member]),
+    ),
+    http.put(endpoint(`/users/${secondId}/projects`), () => {
+      attempts += 1
+      return attempts === 1 ? contractError('UNAVAILABLE', 503) : contractError('ROUND_ASSIGNEE_REQUIRED', 409)
+    }),
   )
-  const { input } = show()
+  const { input, client } = show()
   const dialog = await openMemberDialog(input, secondAccess.email)
-  const checkbox = dialog.getByRole('checkbox', { name: '프로젝트 B' })
-  await input.click(checkbox)
-  const checked = checkbox.getAttribute('aria-checked')
-  await input.click(dialog.getByRole('button', { name: '접근 범위 저장' }))
+  const projectA = dialog.getByRole('checkbox', { name: '프로젝트 A' })
+  const projectB = dialog.getByRole('checkbox', { name: '프로젝트 B' })
+  const save = dialog.getByRole('button', { name: '접근 범위 저장' })
+  await input.click(projectA)
+  await input.click(save)
+  expect(await dialog.findByRole('alert')).toBeVisible()
+  await input.click(projectA)
+  await input.click(projectB)
+  await input.click(save)
   expect(await dialog.findByRole('alert')).toHaveTextContent(/대체 담당자를 먼저 지정/)
-  expect(checkbox).toHaveAttribute('aria-checked', checked)
+  expect(projectB).toBeChecked()
+
+  member = { ...member, projectIds: [] }
+  await act(() => client.refetchQueries({ queryKey: accessList(adminId).queryKey }))
+  await waitFor(() => expect(projectA).not.toBeChecked())
+  expect(projectB).toBeChecked()
 })
 
 test.each([

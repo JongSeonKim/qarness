@@ -1,5 +1,5 @@
-import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type QueryCacheNotifyEvent, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import { AccountError, isSessionExpired, tabUser } from '@/api/accounts'
 import { accessList, catalogError, projectList, saveAccess, saveRole } from '@/api/catalog'
@@ -45,6 +45,15 @@ const accessConflict = '다른 관리자가 먼저 바꿔서 저장하지 않았
 function hasUnknownProjects(projects: ProjectView[], ids: Iterable<string>) {
   const known = new Set(projects.map(({ id }) => id))
   return [...ids].some((id) => !known.has(id))
+}
+
+function sameProjects(ids: Set<string>, projectIds: string[]) {
+  return ids.size === projectIds.length && projectIds.every((id) => ids.has(id))
+}
+
+function remainingChanges(changes: Map<string, boolean>, ids: Set<string>) {
+  const remaining = new Map([...changes].filter(([id, checked]) => ids.has(id) !== checked))
+  return remaining.size === changes.size ? changes : remaining
 }
 
 type PermissionChange = Partial<Pick<UserAccess, 'role' | 'projectIds'>>
@@ -95,58 +104,62 @@ function PermissionEditor({
   }
 
   const addedProjectIds = [...projectChanges].filter(([, checked]) => checked).map(([id]) => id)
-  const accessChanged = selected.size !== member.projectIds.length || member.projectIds.some((id) => !selected.has(id))
+  const accessChanged = !sameProjects(selected, member.projectIds)
   const accessUnavailable = !!accessReadError || (!accessChanged && !accessError)
   const unknownProjects = hasUnknownProjects(projects, [...member.projectIds, ...addedProjectIds])
 
-  const reloadOwnRole = useCallback(
-    async (nextRole: UserAccess['role']) => {
-      if (member.id === currentUserId && nextRole === 'user') {
-        await Promise.all([
-          reloadSession(),
-          queryClient.invalidateQueries({ queryKey: projectList(currentUserId).queryKey }),
-        ])
-      }
-    },
-    [currentUserId, member.id, queryClient, reloadSession],
-  )
+  async function reloadOwnRole(nextRole: UserAccess['role']) {
+    if (member.id === currentUserId && nextRole === 'user') {
+      await Promise.all([
+        reloadSession(),
+        queryClient.invalidateQueries({ queryKey: projectList(currentUserId).queryKey }),
+      ])
+    }
+  }
+
+  const onMemberList = useEffectEvent((event: QueryCacheNotifyEvent) => {
+    if (event.type !== 'updated' || tabUser() !== currentUserId) return
+    // 자기 역할을 늦게 낮춘 경우에도 목록 대신 세션에서 실제 역할을 확인한다.
+    if (event.action.type === 'error' && isForbidden(event.action.error)) {
+      const attempted = pending.current.role ?? (roleError && roleDraft)
+      if (attempted) void reloadOwnRole(attempted)
+      return
+    }
+    if (event.action.type !== 'success' || event.action.manual) return
+    const { queryKey } = accessList(currentUserId)
+    const latest = queryClient.getQueryData(queryKey)?.find(({ id }) => id === member.id)
+    if (!latest) return
+
+    // 초안은 매번 최신 목록과 비교하고, 저장 성공은 실패 뒤 처음 받은 목록으로만 확인한다.
+    const sent = pending.current
+    pending.current = {}
+    const roleConfirmed = sent.role === latest.role
+    if (roleDraft === latest.role) setRoleDraft(null)
+    if (roleConfirmed || roleDraft === latest.role) setRoleError('')
+    if (roleConfirmed) {
+      setRoleSaved(true)
+      void reloadOwnRole(latest.role)
+    }
+
+    const ids = new Set(latest.projectIds)
+    const changes = remainingChanges(projectChanges, ids)
+    if (changes !== projectChanges) setProjectChanges(changes)
+    if (sent.projectIds && sameProjects(ids, sent.projectIds)) {
+      setAccessError('')
+      setAccessSaved(true)
+    } else if (!sent.projectIds && changes.size === 0) {
+      setAccessError((current) => (current === accessConflict ? current : ''))
+    }
+  })
 
   useLayoutEffect(() => {
     const cache = queryClient.getQueryCache()
     const { queryKey } = accessList(currentUserId)
     const query = cache.find({ queryKey })
     return cache.subscribe((event) => {
-      if (event.type !== 'updated' || event.query !== query) return
-      const sent = pending.current
-      if ((!sent.role && !sent.projectIds) || tabUser() !== currentUserId) return
-      // 자기 역할을 낮췄으면 권한 목록을 읽지 못하므로 세션에서 실제 역할을 확인한다.
-      if (event.action.type === 'error' && isForbidden(event.action.error) && sent.role) {
-        void reloadOwnRole(sent.role)
-        return
-      }
-      // 다른 저장이 캐시에 쓴 값은 건너뛰고, 재연결을 포함해 처음 받은 목록으로만 판정한다.
-      if (event.action.type !== 'success' || event.action.manual) return
-      pending.current = {}
-      const latest = queryClient.getQueryData(queryKey)?.find(({ id }) => id === member.id)
-      if (!latest) return
-      if (sent.role) {
-        setRoleDraft((current) => (current === latest.role ? null : current))
-        if (sent.role === latest.role) {
-          setRoleError('')
-          setRoleSaved(true)
-          void reloadOwnRole(sent.role)
-        }
-      }
-      if (sent.projectIds) {
-        const ids = new Set(latest.projectIds)
-        setProjectChanges((current) => new Map([...current].filter(([id, checked]) => ids.has(id) !== checked)))
-        if (ids.size === sent.projectIds.length && sent.projectIds.every((id) => ids.has(id))) {
-          setAccessError('')
-          setAccessSaved(true)
-        }
-      }
+      if (event.query === query) onMemberList(event)
     })
-  }, [queryClient, currentUserId, member.id, reloadOwnRole])
+  }, [queryClient, currentUserId])
 
   useLayoutEffect(() => {
     if (roleSaved && member.role === 'admin' && document.activeElement === document.body) {
@@ -223,10 +236,13 @@ function PermissionEditor({
 
   async function submitAccess(retryButton?: HTMLButtonElement) {
     if (savingRef.current || (!retryButton && (accessUnavailable || blockWrite()))) return
-    if (!retryButton) delete pending.current.projectIds
+    if (!retryButton) {
+      delete pending.current.projectIds
+      setProjectChanges(remainingChanges(projectChanges, new Set(member.projectIds)))
+      setAccessError('')
+    }
     savingRef.current = true
     setSavingType('access')
-    if (!retryButton) setAccessError('')
     setAccessSaved(false)
     const nextProjectIds = projects.filter(({ id }) => selected.has(id)).map(({ id }) => id)
     try {
