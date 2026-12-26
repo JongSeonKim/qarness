@@ -333,6 +333,7 @@ function CaseForm({
   }
 
   async function save(_form: FormData, latest?: CaseDetail) {
+    stepEditor.current?.dismissUndo()
     const input = readInput()
     if (initial) {
       const keptStepNos = latest && new Set(latest.steps.map((step) => step.stepNo))
@@ -539,6 +540,7 @@ function CaseForm({
               initialSteps={initial?.steps}
               draftSteps={draft?.input.steps}
               locked={saving}
+              withheld={withheld}
               onDirtyChange={setStepsDirty}
             />
           </div>

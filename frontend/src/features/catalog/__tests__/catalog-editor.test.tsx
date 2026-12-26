@@ -904,7 +904,7 @@ test.each([
     await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
     await input.click(await screen.findByRole('option', { name: '결제' }))
     await input.keyboard('{Escape}')
-    if (path !== caseEditor.path) await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+    if (path !== caseEditor.path) await input.click(screen.getByRole('button', { name: '단계 추가' }))
     await input.clear(screen.getByLabelText('제목'))
     await input.type(screen.getByLabelText('제목'), '입력하던 단계')
     await input.click(screen.getByRole('button', { name: '단독 실행 도움말' }))

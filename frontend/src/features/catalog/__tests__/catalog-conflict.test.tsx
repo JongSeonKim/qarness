@@ -614,6 +614,12 @@ test.each(discardReadCases)(
     const name = screen.getByLabelText('이름')
     await input.clear(name)
     await input.type(name, '버릴 이름')
+    if (target.kind === 'TC') {
+      await input.click(screen.getByRole('button', { name: '단계 추가' }))
+      await input.type(screen.getByLabelText('제목'), '버릴 단계')
+      await input.click(screen.getByRole('button', { name: 'S1 삭제' }))
+      await screen.findByRole('button', { name: '되돌리기' })
+    }
     phase = 'conflict'
     await input.click(screen.getByRole('button', { name: '저장' }))
     const alert = await screen.findByRole('alert')
@@ -652,6 +658,8 @@ test.each(discardReadCases)(
     expect(screen.getByLabelText('이름')).toHaveValue(latestName)
     if (target.kind === 'TC') {
       expect(screen.getByLabelText('개요')).toHaveValue(conflictCase.outlineMarkdown)
+      expect(screen.getByLabelText('제목')).toHaveValue(conflictCase.steps[0]?.title)
+      await waitFor(() => expect(screen.queryByRole('button', { name: '되돌리기' })).not.toBeInTheDocument())
     } else {
       expect(screen.getByLabelText('용도')).toHaveValue(conflictToolDetail.purpose)
       expect(screen.getByLabelText('사용법')).toHaveValue(conflictToolDetail.bodyMarkdown)

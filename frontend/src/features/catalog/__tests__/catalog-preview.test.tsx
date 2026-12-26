@@ -242,7 +242,7 @@ test('다른 단계를 고르면 본문은 편집으로 시작하고 순서만 �
   const { input } = await openEditor(caseEditor)
   await input.click(screen.getByRole('tab', { name: 'S1 본문 미리 보기' }))
   expect(screen.getByRole('tabpanel', { name: 'S1 본문 미리 보기' })).toBeVisible()
-  await input.click(screen.getByRole('button', { name: 'S1 아래로' }))
+  await input.click(screen.getByRole('button', { name: 'S1 아래로 이동' }))
   expect(screen.getByRole('tab', { name: 'S2 본문 미리 보기' })).toHaveAttribute('aria-selected', 'true')
   expect(screen.getByRole('tabpanel', { name: 'S2 본문 미리 보기' })).toBeVisible()
   await input.click(screen.getByRole('button', { name: '둘째 단계' }))
