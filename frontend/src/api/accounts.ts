@@ -1,4 +1,4 @@
-import { dropEarlyRead, takeEarlyRead } from './early-reads'
+import { dropEarlyRead, knownSessionKey, takeEarlyRead } from './early-reads'
 import type {
   ChangeOwnPassword,
   ChangeTemporaryPassword,
@@ -15,8 +15,6 @@ import type {
 } from './schema.gen'
 
 const tabUserKey = 'qarness-web:tab-user'
-/** 이 브라우저에서 마지막으로 확인한 일반 세션의 계정이다. `index.html`이 프로젝트를 먼저 읽을 때도 쓴다. */
-const knownSessionKey = 'qarness-web:session-user'
 const logins = new BroadcastChannel('qarness-web:login')
 /**
  * 이 페이지에서 저장한 ID를 지웠는지다.
@@ -388,7 +386,8 @@ export async function consoleFile(path: string, signal: AbortSignal) {
 export async function login(input: Login) {
   const sentIn = generation
   const result = await consoleRequest<LoginResult>('/login', 'POST', input)
-  // 이 탭이 늦은 답을 버려도 다른 탭과 공유하는 쿠키는 이미 바뀌었다.
+  // 이 탭이 늦은 답을 버려도 다른 탭과 공유하는 쿠키는 이미 바뀌었다. 막 여는 탭은 알림을 받지 못해 저장한 계정으로 안다.
+  noteSession(result.mustChangePassword ? null : result.userId)
   logins.postMessage(result.userId)
   if (sentIn !== generation) {
     lateLogin?.(result.userId)

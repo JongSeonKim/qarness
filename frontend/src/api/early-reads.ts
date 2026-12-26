@@ -2,8 +2,11 @@
 interface EarlyRead {
   /** `X-QA-User`로 보낸 계정이다. `/me`는 계정을 알아내는 조회라 null이다. */
   user: string | null
-  sentAt: number
+  /** 보낼 때 이 브라우저에 남아 있던 `knownSessionKey`의 계정이다. */
+  known: string | null
+  /** 본문까지 다 받은 답이다. */
   response: Promise<Response>
+  /** 보낸 지 10초가 지나면 스스로 끊는다. */
   cancel: AbortController
 }
 
@@ -14,18 +17,15 @@ declare global {
   }
 }
 
-/** 이보다 오래전에 보낸 조회의 답은 쓰지 않는다. */
-const freshFor = 10_000
+/** 이 브라우저에서 마지막으로 확인한 일반 세션의 계정이다. `index.html`도 쓴다. */
+export const knownSessionKey = 'qarness-web:session-user'
 
-function remove(path: string) {
+/** 먼저 보낸 조회를 쓰지 않고 버린다. 세션의 답을 쓰지 못하면 같은 때 읽은 프로젝트도 쓰지 않는다. */
+export function dropEarlyRead(path: string) {
   const read = window.earlyReads?.[path]
   if (read) delete window.earlyReads![path]
-  return read
-}
-
-/** 먼저 보낸 조회를 쓰지 않고 버린다. */
-export function dropEarlyRead(path: string) {
-  remove(path)?.cancel.abort()
+  read?.cancel.abort()
+  if (path === '/me') dropEarlyRead('/projects')
 }
 
 /**
@@ -34,18 +34,22 @@ export function dropEarlyRead(path: string) {
  * 없으면 기다리지 않고 바로 null을 주어, 부른 쪽이 같은 순간에 요청을 보내게 한다.
  */
 export function takeEarlyRead(path: string, user: string | null, signal: AbortSignal | undefined) {
-  const read = remove(path)
+  const read = window.earlyReads?.[path]
   if (!read) return null
-  if (read.user !== user || performance.now() - read.sentAt > freshFor) {
-    read.cancel.abort()
+  // 보낸 뒤 다른 탭에서 로그인하거나 로그아웃했으면 이전 계정의 답이다.
+  const usable = () =>
+    !read.cancel.signal.aborted && read.user === user && read.known === localStorage.getItem(knownSessionKey)
+  if (signal?.aborted || !usable()) {
+    dropEarlyRead(path)
     return null
   }
-  // 새로 보낸 조회처럼, 본문을 다 읽을 때까지 `signal`로 끊을 수 있다.
-  const stop = () => read.cancel.abort(signal?.reason)
-  if (signal?.aborted) stop()
-  signal?.addEventListener('abort', stop, { once: true })
-  return read.response.then(
-    (response) => (response.ok || user === null ? response : null),
-    () => null,
-  )
+  delete window.earlyReads![path]
+  signal?.addEventListener('abort', () => read.cancel.abort(), { once: true })
+  return read.response
+    .catch(() => null)
+    .then((response) => {
+      if (response && usable() && (response.ok || user === null)) return response
+      dropEarlyRead(path)
+      return null
+    })
 }
