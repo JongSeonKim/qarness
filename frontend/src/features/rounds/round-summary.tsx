@@ -46,13 +46,8 @@ export function RoundSummaryLines({ row, grid }: { row: RoundView; grid: boolean
           </Button>
         )}
       </div>
-      {/* 범례를 펼친 채 보기를 바꿔도 목록 높이가 밀리지 않게 자리를 유지한다. */}
-      {open && (
-        <ul
-          id={id}
-          aria-label="범례"
-          className={`text-muted-foreground flex flex-wrap gap-x-2.5 gap-y-1 text-xs ${grid ? '' : 'invisible'}`}
-        >
+      {grid && open && (
+        <ul id={id} aria-label="범례" className="text-muted-foreground flex flex-wrap gap-x-2.5 gap-y-1 text-xs">
           {legend.map(([kind, label]) => (
             <li key={kind} className="inline-flex items-center gap-1">
               <span className={`inline-grid size-5 place-items-center rounded border ${cellShapes[kind].tone}`}>
