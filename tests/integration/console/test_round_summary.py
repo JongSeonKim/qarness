@@ -217,6 +217,9 @@ async def test_the_view_query_table(
         run_id = str(await db.scalar(select(run_model.Run.id)))
     real = {'roundId': world.round_id, 'runId': run_id}
     params = {name: real.get(name, value) for name, value in query.items()}
+    if valid and 'roundNo' in params:
+        # The table's number stands for a round that exists; this project has only its first.
+        params['roundNo'] = '1'
 
     response = await person.client.get(
         f'{API}/projects/{project}/execution-view', params=params, headers=person.headers
