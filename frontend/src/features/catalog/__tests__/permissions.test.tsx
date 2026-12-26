@@ -265,45 +265,84 @@ test('두 번째 행에서 역할과 접근 범위를 따로 저장하면 그 �
   expect(writes.filter((write) => write.path.includes(adminId))).toHaveLength(0)
 })
 
-test('역할 저장 응답을 잃어도 목록에서 적용을 확인하면 저장 성공으로 처리한다', async () => {
-  let member = secondAccess
+test('역할 저장과 후속 조회에 답이 없어도 실패를 알리고 창을 닫을 수 있다', async ({ onTestFinished }) => {
+  const writeStarted = holdResponse()
+  const write = holdResponse()
+  const readStarted = holdResponse()
+  const read = holdResponse()
+  const deadline = new AbortController()
+  let reread = false
   server.use(
-    http.get(endpoint('/permissions'), () => HttpResponse.json([selfAccess, member])),
-    http.put(endpoint(`/users/${secondId}/role`), () => {
-      member = { ...member, role: 'admin' }
+    http.get(endpoint('/permissions'), async () => {
+      if (reread) {
+        readStarted.release()
+        await read.pending
+      }
+      return HttpResponse.json([selfAccess, secondAccess])
+    }),
+    http.put(endpoint(`/users/${secondId}/role`), async () => {
+      reread = true
+      writeStarted.release()
+      await write.pending
       return contractError('UNAVAILABLE', 503)
     }),
   )
   const { input } = show()
   const dialog = await openMemberDialog(input, secondAccess.email)
   await chooseRole(input, '관리자')
-  const save = dialog.getByRole('button', { name: '역할 저장' })
-  await input.click(save)
-  expect(await dialog.findByRole('status')).toHaveTextContent('역할을 저장했습니다.')
-  expect(dialog.queryByRole('alert')).not.toBeInTheDocument()
-  expect(save).toHaveFocus()
-  expect(save).toHaveAttribute('aria-disabled', 'true')
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+  onTestFinished(() => {
+    timeout.mockRestore()
+    write.release()
+    read.release()
+  })
+  await input.click(dialog.getByRole('button', { name: '역할 저장' }))
+  await writeStarted.pending
+  deadline.abort(new DOMException('', 'TimeoutError'))
+  await readStarted.pending
+
+  expect(await dialog.findByRole('alert')).toBeVisible()
+  expect(dialog.getByRole('button', { name: '닫기' })).toBeEnabled()
+  await input.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '권한 설정' })).not.toBeInTheDocument())
 })
 
-test('접근 범위 저장 응답을 잃어도 목록에서 적용을 확인하면 저장 성공으로 처리한다', async () => {
+test('늦게 읽은 접근 범위가 보낸 값과 같으면 새 선택과 초점을 지키며 저장 성공으로 바꾼다', async () => {
+  const read = holdResponse()
   let member = { ...secondAccess, projectIds: [projectBId] }
+  let reread = false
   server.use(
-    http.get(endpoint('/permissions'), () => HttpResponse.json([selfAccess, member])),
+    http.get(endpoint('/permissions'), async () => {
+      if (reread) await read.pending
+      return HttpResponse.json([selfAccess, member])
+    }),
     http.put(endpoint(`/users/${secondId}/projects`), async ({ request }) => {
       const { projectIds } = (await request.json()) as ProjectAssignments
       member = { ...member, projectIds: [...projectIds].reverse() }
+      reread = true
       return contractError('UNAVAILABLE', 503)
     }),
   )
   const { input } = show()
   const dialog = await openMemberDialog(input, secondAccess.email)
-  await input.click(dialog.getByRole('checkbox', { name: '프로젝트 A' }))
+  const projectA = dialog.getByRole('checkbox', { name: '프로젝트 A' })
+  await input.click(projectA)
   const save = dialog.getByRole('button', { name: '접근 범위 저장' })
-  await input.click(save)
+  try {
+    await input.click(save)
+    expect(await dialog.findByRole('alert')).toBeVisible()
+    expect(save).toHaveFocus()
+    // 처음 보낸 값과 달리 체크를 다시 뺀다. 목록을 읽기 전 화면의 기준과 같은 값이다.
+    await input.click(projectA)
+    expect(projectA).not.toBeChecked()
+  } finally {
+    read.release()
+  }
   expect(await dialog.findByRole('status')).toHaveTextContent('프로젝트 접근 범위를 저장했습니다.')
   expect(dialog.queryByRole('alert')).not.toBeInTheDocument()
-  expect(save).toHaveFocus()
-  expect(save).toHaveAttribute('aria-disabled', 'true')
+  expect(projectA).not.toBeChecked()
+  expect(projectA).toHaveFocus()
+  expect(save).toHaveAttribute('aria-disabled', 'false')
 })
 
 test('역할 저장이 성공한 뒤 목록 재조회가 실패해도 표와 창에 새 역할이 보이고 역할 선택이 풀려 있다', async () => {
