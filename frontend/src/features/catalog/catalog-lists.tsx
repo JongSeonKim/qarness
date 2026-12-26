@@ -9,7 +9,7 @@ import { formatDate, formatDateTime } from '@/ui/date-time'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
 import { type LatestRuns, LatestRunValue } from './latest-run'
-import type { RevisionSearch } from './revision-search'
+import type { RevisionSearch, ToolListSearch } from './revision-search'
 
 export const catalogListTitleId = 'catalog-list-title'
 
@@ -125,11 +125,13 @@ export function CaseListTable({
 
 export function ToolListTable({
   items,
+  search,
   project,
   linkRefs,
   onOpen,
 }: {
   items: ToolListItem[]
+  search: ToolListSearch
   project: ProjectView
   linkRefs: RefObject<Map<string, HTMLAnchorElement>>
   onOpen: (id: string) => void
@@ -158,7 +160,7 @@ export function ToolListTable({
                 <Link
                   to="/tools/$toolId"
                   params={{ toolId: tool.id }}
-                  search={{ project: project.key }}
+                  search={{ q: search.q, project: project.key }}
                   ref={(node) => {
                     if (node) linkRefs.current.set(tool.id, node)
                     else linkRefs.current.delete(tool.id)

@@ -10,7 +10,7 @@ import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
 
 import { refusalNotice } from './catalog-refusal'
-import { revisionSearch } from './revision-search'
+import { revisionSearch, toolListSearch } from './revision-search'
 
 export type CatalogKind = 'tc' | 'tool'
 
@@ -90,7 +90,7 @@ export function CatalogListLink({
           {label}
         </Link>
       ) : (
-        <Link to="/tools" search={{ project }}>
+        <Link to="/tools" search={(prev) => ({ ...toolListSearch(prev), project })} state={{ catalogFocus: itemId }}>
           {label}
         </Link>
       )}

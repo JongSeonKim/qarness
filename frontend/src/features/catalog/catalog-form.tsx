@@ -29,7 +29,7 @@ import { StickyFormHeader } from '@/ui/sticky-form-header'
 
 import type { CatalogKind } from './catalog-notice'
 import { isCatalogAccessDenied } from './catalog-refusal'
-import { revisionSearch } from './revision-search'
+import { revisionSearch, toolListSearch } from './revision-search'
 
 interface CatalogSavedDetail {
   savedByEmail: string
@@ -394,14 +394,21 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
 
   /** 저장한 뒤의 이동은 `ignoreBlocker`로 확인 창 없이 보낸다. */
   function goToList(ignoreBlocker = false) {
+    const state = { catalogFocus: itemId }
     if (kind === 'tc')
       void navigate({
         to: '/tcs',
         search: (prev) => ({ ...revisionSearch(prev), project: project.key }),
-        state: { catalogFocus: itemId },
+        state,
         ignoreBlocker,
       })
-    else void navigate({ to: '/tools', search: { project: project.key }, ignoreBlocker })
+    else
+      void navigate({
+        to: '/tools',
+        search: (prev) => ({ ...toolListSearch(prev), project: project.key }),
+        state,
+        ignoreBlocker,
+      })
   }
 
   function readConflict(mode: 'start' | 'retry') {
@@ -518,7 +525,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
       void navigate({
         to: '/tools/$toolId',
         params: { toolId: itemId },
-        search: { project: project.key },
+        search: (prev) => ({ ...toolListSearch(prev), project: project.key }),
         ignoreBlocker: true,
       })
     }

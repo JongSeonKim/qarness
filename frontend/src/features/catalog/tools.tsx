@@ -32,7 +32,17 @@ const focusErrorIds: Record<ToolFocusTarget, string> = {
   body: 'tool-body-error',
 }
 
-function ToolForm({ userId, project, current }: { userId: string; project: ProjectView; current?: ToolDetail }) {
+function ToolForm({
+  userId,
+  project,
+  current,
+  withheld = false,
+}: {
+  userId: string
+  project: ProjectView
+  current?: ToolDetail
+  withheld?: boolean
+}) {
   // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
   const [initial] = useState(current)
   const [name, setName] = useState(initial?.name ?? '')
@@ -44,6 +54,7 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
   const focusSequence = useRef(0)
   const [errors, setErrors] = useState<FieldErrors>({})
   const [browserOpen, setBrowserOpen] = useState(false)
+  if (withheld && browserOpen) setBrowserOpen(false)
   const nameInput = useRef<HTMLInputElement>(null)
   const purposeInput = useRef<HTMLTextAreaElement>(null)
   const browserTrigger = useRef<HTMLButtonElement>(null)
@@ -128,6 +139,7 @@ function ToolForm({ userId, project, current }: { userId: string; project: Proje
   return (
     <CatalogForm<ToolDetail>
       dirty={dirty}
+      withheld={withheld}
       title={initial ? `${initial.name} 편집` : '새 Tool'}
       kind="tool"
       userId={userId}
@@ -280,12 +292,15 @@ function ToolEditQuery({ userId, project, itemId }: { userId: string; project: P
       queryKey={options.queryKey}
       query={selected}
       item={selected.data}
+      keepInput
       renderMissing={(error) =>
         selected.data === undefined && isMissingCatalogItem(error) ? (
           <CatalogMissingDetailNotice kind="tool" project={project.key} itemId={itemId} />
         ) : null
       }
-      renderForm={(tool) => <ToolForm key={tool.id} userId={userId} project={project} current={tool} />}
+      renderForm={(tool, withheld) => (
+        <ToolForm key={tool.id} userId={userId} project={project} current={tool} withheld={withheld} />
+      )}
     />
   )
 }
