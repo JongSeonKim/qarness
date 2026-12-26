@@ -993,20 +993,36 @@ test.each([401, 403, 429])(
   },
 )
 
-test('일부가 이미 있던 TC 추가는 추가한 수와 있던 수를 토스트로 알린다', async () => {
+test('TC 추가 결과는 추가한 수와 있던 수를 알리고 다른 회차로 가면 닫힌다', async () => {
+  const next = runRound({ roundId: projectB.id, roundNo: 13, name: '다음 배포', cases: [detailCase] })
   server.use(
-    views(),
+    http.get(path + '/execution-view', ({ request }) => {
+      const params = new URL(request.url).searchParams
+      const selected = params.get('roundId') === next.roundId || params.get('search') === '13' ? next : row
+      return HttpResponse.json<ExecutionView>({
+        ...streamPosition,
+        canWriteRounds: true,
+        screen: params.get('screen') === 'S6' ? 'S6' : 'S4',
+        rounds: [{ ...selected, cases: [detailCase] }],
+      })
+    }),
     http.get(path + '/round-options', () => HttpResponse.json(data)),
     http.post(endpoint('/rounds/' + row.roundId + '/cases'), () =>
       HttpResponse.json({ added: [projectB.id], existing: [tc.tcId] }),
     ),
   )
-  const { input } = show('/rounds/12')
+  const { input, router } = show('/rounds/12')
   await input.click(await screen.findByRole('button', { name: 'TC 추가' }))
   const dialog = within(await screen.findByRole('dialog'))
   await input.click(await dialog.findByRole('checkbox', { name: /QA-002/ }))
   await input.click(dialog.getByRole('button', { name: 'TC 추가' }))
-  expect(await screen.findByText('TC 1개를 추가했습니다. 1개는 이미 있습니다.')).toBeVisible()
+  const result = await screen.findByText('TC 1개를 추가했습니다. 1개는 이미 있습니다.')
+  expect(result).toBeVisible()
+  act(() => void toast('별도 알림'))
+  await act(() => router.navigate({ to: '/rounds/$no', params: { no: '13' }, search: { project: 'QA' } }))
+  expect(await screen.findByRole('heading', { name: '다음 배포' })).toBeVisible()
+  await waitFor(() => expect(result).not.toBeInTheDocument())
+  expect(screen.getByText('별도 알림')).toBeVisible()
 })
 
 test('명단 충돌은 최신 담당자를 보여 주고 다시 저장해야 반영한다', async () => {
@@ -1030,7 +1046,7 @@ test('명단 충돌은 최신 담당자를 보여 주고 다시 저장해야 반
       return HttpResponse.json({ roundId: row.roundId, assignees: [next, ...team], assigneeVersion: 3, version: 3 })
     }),
   )
-  const { input } = show('/rounds/12')
+  const { input, router } = show('/rounds/12')
   await input.click(await screen.findByRole('button', { name: '담당자 변경' }))
   const dialog = within(await screen.findByRole('dialog'))
   const me = user.email + ' (나)'
@@ -1045,8 +1061,11 @@ test('명단 충돌은 최신 담당자를 보여 주고 다시 저장해야 반
   expect(dialog.getByRole('button', { name: '저장' })).toHaveAttribute('aria-disabled', 'true')
   await input.click(dialog.getByRole('checkbox', { name: me }))
   await input.click(dialog.getByRole('button', { name: '저장' }))
-  await screen.findByText('회차 담당자를 변경했습니다.')
+  const result = await screen.findByText('회차 담당자를 변경했습니다.')
   expect(bodies[1]).toEqual({ expectedAssigneeVersion: 2, assigneeIds: [next.userId, user.id] })
+  await act(() => router.navigate({ to: '/rounds', search: { project: 'QA' } }))
+  expect(await screen.findByRole('link', { name: '12회차 · 배포' })).toBeVisible()
+  await waitFor(() => expect(result).not.toBeInTheDocument())
 })
 
 test('확정된 회차는 쓰기 권한보다 확정 사유를 먼저 설명한다', async () => {

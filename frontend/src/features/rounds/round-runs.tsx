@@ -338,8 +338,8 @@ export function RoundRuns({
     >
       <header className="@container flex flex-col gap-2 border-b px-4 py-2">
         {/* 선택 도구줄은 이 줄 안에 나타나 고르고 풀 때 아래 목록이 움직이지 않는다.
-            열은 보기 전환, 목록 제목, 선택 버튼, 이유·접수 결과, 「TC 추가」다. */}
-        <div className="grid min-h-9 grid-cols-[auto_auto_auto_1fr_auto] items-center gap-y-1">
+            목록 제목에 초점이 오면 도구줄에 초점선을 그린다. */}
+        <div className="has-[>h2:focus]:outline-ring grid min-h-9 grid-cols-[auto_auto_auto_1fr_auto] items-center gap-y-1 has-[>h2:focus]:outline-2 has-[>h2:focus]:outline-offset-2">
           <div className="col-[1] row-[1] mr-2">
             <ViewToggle
               view={viewMode}
@@ -349,11 +349,7 @@ export function RoundRuns({
               }}
             />
           </div>
-          <h2
-            ref={heading}
-            tabIndex={-1}
-            className="sr-only col-[2] row-[1] text-sm leading-5 font-semibold focus:not-sr-only focus:mr-2!"
-          >
+          <h2 ref={heading} tabIndex={-1} className="sr-only col-[2] row-[1]">
             TC 목록
           </h2>
           {barShown && (
