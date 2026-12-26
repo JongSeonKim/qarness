@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react'
 import { AccountError } from '@/api/accounts'
 import { catalogDetailQuery, catalogError, testCases, tools } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
+import { caseHistory } from '@/api/rounds'
 import type { CaseDetail, CatalogItem, ProjectView, StepView, ToolDetail, ToolListItem } from '@/api/schema.gen'
 import { CategoryBadges } from '@/domain/category-tags'
 import { DefinitionDiff } from '@/domain/definition-diff'
@@ -92,6 +93,7 @@ function CaseDetailQuery({
 }) {
   const options = catalogDetailQuery(userId, project.id, 'tc', caseId, revision)
   const selected = useQuery({ ...options, retry: false })
+  const related = useCaseRelated(userId, project.id, caseId, revision)
   useEffect(() => {
     if (selected.isError) clearRevisionTransition(revisionTransitionRef)
   }, [revisionTransitionRef, selected.isError])
@@ -111,6 +113,7 @@ function CaseDetailQuery({
           userId={userId}
           project={project}
           definition={current}
+          related={related}
           revisionExplicit={revision !== undefined}
           from={from}
           to={to}
@@ -119,6 +122,34 @@ function CaseDetailQuery({
       )}
     />
   )
+}
+
+/**
+ * TC 상세에 딸린 조회다. TC ID만 있으면 되므로 상세를 기다리지 않고 함께 읽는다.
+ * 상세를 그리기 전에는 결과를 쓰지 않아, 먼저 실패해도 화면은 상세의 답을 따른다.
+ */
+function useCaseRelated(userId: string, projectId: string, caseId: string, revision: number | undefined) {
+  const cases = useQuery({ ...testCases(userId, projectId), retry: false })
+  const toolList = useQuery({ ...tools(userId, projectId), retry: false })
+  const proposals = useQuery({
+    ...proposalList(userId, projectId, { tab: 'pending', targetId: caseId }),
+    retry: false,
+  })
+  const historyConfig = caseHistory(userId, projectId, caseId)
+  const history = { config: historyConfig, query: useQuery(historyConfig) }
+  // 저장 버전을 바꿔 열면 상세와 함께 다시 읽는다.
+  const openedRevision = useRef(revision)
+  const refetches = [cases.refetch, toolList.refetch, proposals.refetch, history.query.refetch]
+  const refetchRef = useRef(refetches)
+  useEffect(() => {
+    refetchRef.current = refetches
+  })
+  useEffect(() => {
+    if (openedRevision.current === revision) return
+    openedRevision.current = revision
+    for (const refetch of refetchRef.current) void refetch({ cancelRefetch: false })
+  }, [revision])
+  return { cases, toolList, proposals, history }
 }
 
 export function ToolDetailPage({
@@ -485,6 +516,7 @@ function CaseDetail({
   userId,
   project,
   definition,
+  related: { cases, toolList, proposals, history },
   revisionExplicit,
   from,
   to,
@@ -493,17 +525,12 @@ function CaseDetail({
   userId: string
   project: ProjectView
   definition: CaseDetail
+  related: ReturnType<typeof useCaseRelated>
   revisionExplicit: boolean
   from: number | undefined
   to: number | undefined
   revisionTransitionRef: RevisionTransitionRef
 }) {
-  const cases = useQuery({ ...testCases(userId, project.id), retry: false })
-  const toolList = useQuery({ ...tools(userId, project.id), retry: false })
-  const proposals = useQuery({
-    ...proposalList(userId, project.id, { tab: 'pending', targetId: definition.id }),
-    retry: false,
-  })
   const currentRevision = resolveCurrentRevision(
     cases.isError ? undefined : cases.data?.find((item) => item.id === definition.id)?.revision,
     definition.revision,
@@ -571,7 +598,13 @@ function CaseDetail({
       </SectionCard>
       <CaseBodyCard definition={definition} />
       {compareCard}
-      <CaseHistoryCard userId={userId} project={project} tcId={definition.id} tcKey={definition.key} />
+      <CaseHistoryCard
+        userId={userId}
+        project={project}
+        tcId={definition.id}
+        tcKey={definition.key}
+        history={history}
+      />
     </DetailFrame>
   )
 }

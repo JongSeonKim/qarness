@@ -7,7 +7,7 @@ import { toast } from 'sonner'
 import { beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 
 import type { ContractError, ExecutionView, RoundCreated, RoundOptions, RoundView } from '@/api/schema.gen'
-import { endpoint, item, project, projectB, setupCatalogServer, show, user } from '@/test/catalog-page'
+import { endpoint, project, projectB, setupCatalogServer, show, user } from '@/test/catalog-page'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { returnToTab, roundChanged, streamPosition, streams } from '@/test/event-source'
@@ -245,21 +245,11 @@ test('다른 프로젝트로 떠나면 늦은 생성 결과가 새 목록을 바
   expect(router.state.location.pathname).toBe('/rounds')
 })
 
-test('주소로 열 때 번호가 정확히 맞는 회차에서 TC가 없는 상태와 현재 이메일을 표시한다', async () => {
+test('주소로 열 때 번호로 한 번에 읽고 TC가 없는 상태와 현재 이메일을 표시한다', async () => {
   const calls: string[] = []
   server.use(
     http.get(path + '/execution-view', ({ request }) => {
-      const query = new URL(request.url).searchParams
-      if (query.get('screen') === 'S4') {
-        calls.push(query.get('search') ?? '')
-        return HttpResponse.json<ExecutionView>({
-          ...streamPosition,
-          canWriteRounds: true,
-          screen: 'S4',
-          rounds: [{ ...row, roundNo: 112, roundId: item.id }, row],
-        })
-      }
-      calls.push(query.get('roundId') ?? '')
+      calls.push(new URL(request.url).search)
       return HttpResponse.json<ExecutionView>({
         ...streamPosition,
         canWriteRounds: true,
@@ -270,7 +260,7 @@ test('주소로 열 때 번호가 정확히 맞는 회차에서 TC가 없는 상
   )
   const { input } = show('/rounds/12')
   expect(await screen.findByText('회차에 추가된 TC가 없습니다.')).toBeVisible()
-  expect(calls.slice(-2)).toEqual(['12', row.roundId])
+  expect(new Set(calls)).toEqual(new Set(['?screen=S6&roundNo=12']))
   await input.click(screen.getByText('회차 정보 · SUT 주소'))
   expect(screen.getByText('owner@example.org')).toBeVisible()
   expect(screen.getByText(user.email)).toBeVisible()
@@ -1024,7 +1014,7 @@ test('TC 추가 결과는 추가한 수와 있던 수를 알리고 다른 회차
   server.use(
     http.get(path + '/execution-view', ({ request }) => {
       const params = new URL(request.url).searchParams
-      const selected = params.get('roundId') === next.roundId || params.get('search') === '13' ? next : row
+      const selected = params.get('roundId') === next.roundId || params.get('roundNo') === '13' ? next : row
       return HttpResponse.json<ExecutionView>({
         ...streamPosition,
         canWriteRounds: true,
@@ -1332,3 +1322,16 @@ test.each(sessionsWithExpiry.flatMap((session) => ['TC 추가', '담당자 변�
     await check('저장 요청이 거절되었습니다. 다시 시도하세요.')
   },
 )
+
+test('서버가 받는 범위를 넘는 회차 번호는 읽지 않고 찾을 수 없다고 알린다', async () => {
+  let reads = 0
+  server.use(
+    http.get(path + '/execution-view', () => {
+      reads += 1
+      return refusal('UNAVAILABLE', 503)
+    }),
+  )
+  show('/rounds/2147483648')
+  expect(await screen.findByText('프로젝트 또는 회차를 찾을 수 없습니다.')).toBeVisible()
+  expect(reads).toBe(0)
+})

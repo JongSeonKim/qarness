@@ -23,7 +23,7 @@ import type {
 import { makeRouter } from '@/app/router'
 import { caseRunHandlers } from '@/test/case-runs'
 import { environmentHandler, workloadHandler } from '@/test/environment'
-import { holdResponse } from '@/test/hold-response'
+import { holdRequest, holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 import { waitForProjects } from '@/test/wait-for-projects'
 
@@ -248,7 +248,7 @@ test('이전 rev는 그 버전 정의와 현재 버전 아님 배지를 보이�
   await waitForProjects(older.queryClient, user.id)
   expect(await screen.findByRole('heading', { name: '이전 취소 절차', level: 1 })).toBeVisible()
   expect(await screen.findByText('현재 버전 아님')).toBeVisible()
-  expect(screen.getByText('이전 주문')).toBeVisible()
+  expect(within(screen.getByRole('list', { name: '분류' })).getByText('이전 주문')).toBeVisible()
   const time = screen.getByText('12. 14. 15:30')
   expect(time.tagName).toBe('TIME')
   expect(time).toHaveAttribute('dateTime', savedAt)
@@ -1488,5 +1488,40 @@ test.each([
     expect(await screen.findByRole('heading', { name: heading, level: 1 })).toBeVisible()
     expect(await screen.findByRole('heading', { name: field, level: 3 })).toBeVisible()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  },
+)
+
+test.each([
+  { status: 404, code: 'NOT_FOUND', notice: 'TC를 찾을 수 없습니다' },
+  { status: 403, code: 'FORBIDDEN', notice: '접근 권한이 없습니다.' },
+] as const)(
+  '딸린 조회의 $status가 먼저 와도 상세의 답이 오기 전에는 화면이 그대로다',
+  async ({ status, code, notice }) => {
+    const detail = holdRequest()
+    const answered: string[] = []
+    const refuse = () => HttpResponse.json<ContractError>({ code, reason: code, retryable: false }, { status })
+    const root = `/projects/${project.id}`
+    server.use(
+      ...['test-cases', 'tools', 'proposals', `test-cases/${caseId}/runs`].map((path) =>
+        http.get(endpoint(`${root}/${path}`), () => {
+          answered.push(path)
+          return refuse()
+        }),
+      ),
+      http.get(endpoint(`${root}/test-cases/${caseId}`), async () => {
+        await detail.waitForRelease()
+        return refuse()
+      }),
+    )
+    show(`/tcs/${caseId}?project=${project.key}`)
+    await detail.started
+    await waitFor(() => expect(new Set(answered).size).toBe(4))
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)))
+    expect(screen.getByText('불러오는 중')).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByText(notice)).not.toBeInTheDocument()
+
+    detail.release()
+    expect(await screen.findByText(notice)).toBeVisible()
   },
 )

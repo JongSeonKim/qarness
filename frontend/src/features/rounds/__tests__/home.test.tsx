@@ -199,3 +199,26 @@ test.each([403, 503])('홈은 다시 시도에 %i 뒤 버튼이 사라지면 화
     expect(screen.getByRole('heading', { name: '홈', level: 1 })).toHaveFocus()
   }
 })
+
+test('홈 조회는 회차 목록을 기다리지 않고 함께 나가며, 홈을 보일 때 다시 읽지 않는다', async () => {
+  const lists = holdResponse()
+  let reads = 0
+  ready(() => {
+    reads += 1
+    return {}
+  })
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/execution-view`), async ({ request }) => {
+      if (new URL(request.url).searchParams.get('screen') !== 'S4') return
+      await lists.pending
+    }),
+  )
+  show('/')
+
+  await waitFor(() => expect(reads).toBe(1))
+  expect(screen.getByText('시작 상태를 확인하는 중')).toBeVisible()
+
+  lists.release()
+  expect(await card('내 처리할 일 0건')).toBeVisible()
+  expect(reads).toBe(1)
+})

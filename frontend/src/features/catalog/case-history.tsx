@@ -1,8 +1,8 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { type RefObject, useEffect, useRef } from 'react'
 
-import { caseHistory, shownRuns, showOlderRuns } from '@/api/rounds'
+import { type CaseHistory, type caseHistory, shownRuns, showOlderRuns } from '@/api/rounds'
 import type { Attempt, ProjectView, RunHistory } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { ActionLine, StateMark, VerdictMark } from '@/domain/attempt-marks'
@@ -192,20 +192,26 @@ function HistoryRows({
   )
 }
 
+/** 실행 이력의 조회다. TC 상세를 기다리지 않고 함께 읽도록 카드 밖에서 부른다. */
+export interface CaseHistoryRead {
+  config: ReturnType<typeof caseHistory>
+  query: UseQueryResult<CaseHistory>
+}
+
 /** TC의 모든 회차·시도다. 열어 둔 저장 버전과 관계없이 같고, 고정값은 실행 당시의 것이다. */
 export function CaseHistoryCard({
   userId,
   project,
   tcId,
   tcKey,
+  history: { config, query },
 }: {
   userId: string
   project: ProjectView
   tcId: string
   tcKey: string
+  history: CaseHistoryRead
 }) {
-  const config = caseHistory(userId, project.id, tcId)
-  const query = useQuery(config)
   const { blocked } = useAccessBlocked(config.queryKey, query)
   useFollowProject(blocked ? null : project.id, query.data, query.isFetchedAfterMount)
   const data = blocked ? undefined : query.data
