@@ -121,10 +121,10 @@ const sessionQuery = queryOptions<SessionData>({
 })
 
 /** 조회가 권한으로 거절됐다. 화면을 옮기며 다시 읽지 않은 세션의 역할을 확인한다. */
-export function recheckSession(client: QueryClient) {
+export function recheckSession(client: QueryClient, { cancelRefetch = false } = {}) {
   // 쓰기 앞뒤의 확인이 돌고 있으면 그 답이 세션을 바꾼다. 새로 읽으면 그 확인이 취소된다.
   if (client.isFetching({ queryKey: confirmationKey })) return
-  void client.refetchQueries({ queryKey: sessionKey, exact: true }, { cancelRefetch: false })
+  void client.refetchQueries({ queryKey: sessionKey, exact: true }, { cancelRefetch })
 }
 
 function readWithTimeout({ signal, client }: { signal: AbortSignal; client: QueryClient }) {

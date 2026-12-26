@@ -183,7 +183,8 @@ export function ProjectProvider({ user, children }: { user: CurrentUser; childre
     const lost = listed.current?.some((before) => !projects.some((item) => item.id === before.id))
     listed.current = projects
     if (!lost) return
-    recheckSession(client)
+    // 접근이 빠지기 전에 보낸 세션 조회의 답은 쓰지 않는다.
+    recheckSession(client, { cancelRefetch: true })
     void client.resetQueries({ queryKey: ['workload', user.id] })
   }, [client, projects, user.id])
 

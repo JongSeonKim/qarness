@@ -23,6 +23,7 @@ import { makeRouter } from '@/app/router'
 import { caseRunHandlers } from '@/test/case-runs'
 import { connectedEnvironment, environmentHandler, noWorkload, workloadHandler } from '@/test/environment'
 import { helpHtml } from '@/test/help-html'
+import { holdRequest } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 import { setViewportWidth } from '@/test/setup'
 import { waitForProjects } from '@/test/wait-for-projects'
@@ -846,6 +847,7 @@ test('화면을 옮겨 조회가 권한으로 거절되면 바로 세션을 다�
 
 test('접근을 잃은 프로젝트의 조회가 거절되면 바로 프로젝트 목록과 작업 합계, 세션을 다시 읽는다', async () => {
   let listed = [projectA, projectB]
+  const held = holdRequest()
   server.use(
     http.get(endpoint('/projects'), () => HttpResponse.json(listed)),
     http.get(endpoint('/me'), () => HttpResponse.json({ ...member, accessibleProjects: listed })),
@@ -861,6 +863,25 @@ test('접근을 잃은 프로젝트의 조회가 거절되면 바로 프로젝�
   expect(await screen.findByRole('button', { name: `${projectA.name} · 프로젝트 선택` })).toBeVisible()
   expect(await screen.findByRole('button', { name: /^실행 환경 · .*실행 중 1$/ })).toBeVisible()
 
+  // 탭으로 돌아오며 보낸 세션 조회는 회수되기 전의 답을 늦게 받는다.
+  const before = { ...member, accessibleProjects: listed }
+  server.use(
+    http.get(
+      endpoint('/me'),
+      async () => {
+        await held.waitForRelease()
+        return HttpResponse.json(before)
+      },
+      { once: true },
+    ),
+  )
+  act(() => {
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+  })
+  focusManager.setFocused(undefined)
+  await held.started
+
   listed = [projectB]
   server.use(
     http.get(endpoint(`/projects/${projectA.id}/test-cases`), () =>
@@ -871,6 +892,10 @@ test('접근을 잃은 프로젝트의 조회가 거절되면 바로 프로젝�
   expect(await screen.findByRole('button', { name: `${projectB.name} · 프로젝트 선택` })).toBeVisible()
   expect(await screen.findByRole('heading', { name: '이 프로젝트에 TC가 없습니다.' })).toBeVisible()
   await waitFor(() => expect(screen.queryByRole('button', { name: /실행 중 1/ })).not.toBeInTheDocument())
+  await act(async () => {
+    held.release()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  })
   await openMenu(input, '계정 설정')
   expect(await screen.findByText(projectB.name, { selector: 'main *' })).toBeVisible()
 })
