@@ -17,6 +17,7 @@ export const Route = createFileRoute('/')({
       <StartChecklist
         key={data.user.id}
         user={data.user}
+        selectedProjectId={project?.id}
         home={project ? <HomeDashboard key={project.id} user={data.user.id} project={project} /> : <Refusal />}
       />
     )

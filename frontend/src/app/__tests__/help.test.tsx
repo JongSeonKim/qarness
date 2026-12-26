@@ -20,8 +20,8 @@ import { setViewportWidth } from '@/test/setup'
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const requestId = '00000000-0000-4000-8000-000000000012'
 const pairingPath = endpoint(`/daemon/pairings/${requestId}`)
-const firstAdminCommand = 'qarness users create --role admin --email admin@example.invalid'
-const passwordResetCommand = 'qarness users reset-password --email admin@example.invalid'
+const firstAdminCommand = 'qarness users create --role admin --email owner@example.org'
+const passwordResetCommand = 'qarness users reset-password --email owner@example.org'
 const admin: CurrentUser = {
   id: '11111111-1111-4111-8111-111111111111',
   email: 'owner@example.org',
