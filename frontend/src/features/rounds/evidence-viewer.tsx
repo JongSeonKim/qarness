@@ -1,12 +1,22 @@
 // 증거 창이다. 원본은 한 번 받아 보기와 내려받기에 함께 쓰고, 창을 닫으면 요청을 취소하고 객체 주소를 해제한다.
-import { X } from 'lucide-react'
-import { type MouseEvent, type RefObject, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
+import { Download, X } from 'lucide-react'
+import {
+  type MouseEvent,
+  type RefObject,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 
 import { AccountError } from '@/api/accounts'
 import { evidenceFile } from '@/api/rounds'
 import type { Evidence, Step } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from '@/ui/dialog'
+import { IconButton } from '@/ui/icon-button'
 
 import { fileLabel, isImage } from './evidence-rules'
 
@@ -102,6 +112,8 @@ export function EvidenceViewer({
     setOriginal(!original)
   }
 
+  const downloadReason = useId()
+
   function retry() {
     body.current?.focus()
     setBroken(false)
@@ -147,19 +159,28 @@ export function EvidenceViewer({
                 {original ? '창에 맞춤' : '원래 크기'}
               </Button>
             )}
-            {url ? (
-              <Button asChild variant="outline" size="sm">
-                <a href={url} download={file.name}>
-                  내려받기
-                </a>
-              </Button>
-            ) : (
-              <Button type="button" variant="outline" size="sm" disabled>
-                내려받기
-              </Button>
-            )}
+            <IconButton
+              asChild
+              label="내려받기"
+              variant="outline"
+              size="icon"
+              blocked={!url}
+              aria-describedby={url ? undefined : downloadReason}
+            >
+              <a
+                href={url ?? undefined}
+                download={file.name}
+                role={url ? undefined : 'button'}
+                tabIndex={url ? undefined : 0}
+                onKeyDown={(event) => {
+                  if (!url && event.key === ' ') event.preventDefault()
+                }}
+              >
+                <Download aria-hidden="true" />
+              </a>
+            </IconButton>
             <DialogClose asChild>
-              <Button ref={closeButton} type="button" variant="ghost" size="icon-sm" aria-label="닫기">
+              <Button ref={closeButton} type="button" variant="ghost" size="icon" aria-label="닫기">
                 <X aria-hidden="true" />
               </Button>
             </DialogClose>
@@ -182,13 +203,17 @@ export function EvidenceViewer({
               role="alert"
               className="text-foreground flex h-full min-h-40 flex-col items-center justify-center gap-3 p-4"
             >
-              <p>증거 파일을 열지 못했습니다.</p>
+              <p id={downloadReason}>증거 파일을 열지 못했습니다.</p>
               <Button ref={retryButton} type="button" variant="outline" size="sm" onClick={retry}>
                 다시 시도
               </Button>
             </div>
           ) : load.status !== 'ready' ? (
-            <p role="status" className="text-muted-foreground flex h-full min-h-40 items-center justify-center p-4">
+            <p
+              id={downloadReason}
+              role="status"
+              className="text-muted-foreground flex h-full min-h-40 items-center justify-center p-4"
+            >
               불러오는 중
             </p>
           ) : image ? (

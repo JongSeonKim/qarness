@@ -777,7 +777,7 @@ test('분류는 10개까지 고르고 한도에서는 고른 분류를 빼는 �
 })
 
 test.each([
-  { role: '관리자', isAdmin: true, guidance: '원하는 분류가 없으면 프로젝트 설정(새 탭)에서 추가하세요.', links: 1 },
+  { role: '관리자', isAdmin: true, guidance: '원하는 분류가 없으면 프로젝트 설정에서 추가하세요.', links: 1 },
   { role: '일반', isAdmin: false, guidance: '원하는 분류가 없으면 관리자에게 요청하세요.', links: 0 },
 ] as const)('$role 사용자에게 맞는 분류 추가 안내를 열린 목록에 보인다', async ({ isAdmin, guidance, links }) => {
   server.use(
@@ -904,7 +904,7 @@ test.each([
     await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
     await input.click(await screen.findByRole('option', { name: '결제' }))
     await input.keyboard('{Escape}')
-    if (path !== caseEditor.path) await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+    if (path !== caseEditor.path) await input.click(screen.getByRole('button', { name: '단계 추가' }))
     await input.clear(screen.getByLabelText('제목'))
     await input.type(screen.getByLabelText('제목'), '입력하던 단계')
     await input.click(screen.getByRole('button', { name: '단독 실행 도움말' }))

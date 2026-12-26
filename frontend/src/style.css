@@ -253,6 +253,10 @@
   @apply border-border bg-card flex w-full max-w-[1200px] flex-col gap-1.5 rounded-[10px] border p-4;
 }
 
+.help-command-copy {
+  @apply flex-row items-center justify-between gap-2;
+}
+
 .help-command-name {
   @apply text-sm leading-5 font-medium;
 }

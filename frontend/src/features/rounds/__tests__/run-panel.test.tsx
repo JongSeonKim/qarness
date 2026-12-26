@@ -1835,7 +1835,7 @@ describe('증거 창', () => {
     await page.input.click(await screen.findByRole('button', { name: '1단계 텍스트' }))
     const shown = await viewer()
     const retry = await within(shown).findByRole('button', { name: '다시 시도' })
-    expect(within(shown).getByRole('button', { name: '내려받기' })).toBeDisabled()
+    expect(within(shown).getByRole('button', { name: '내려받기' })).toHaveAttribute('aria-disabled', 'true')
 
     retried = true
     await page.input.click(retry)

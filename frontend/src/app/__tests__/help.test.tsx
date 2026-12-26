@@ -438,7 +438,7 @@ test('두 관리자 주제에서 정확한 단일 명령을 복사하고 성공 
   const firstCopy = await screen.findByRole('button', { name: '명령 복사, 첫 관리자' })
   await input.click(firstCopy)
   await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(firstAdminCommand))
-  expect(await screen.findByRole('status')).toHaveTextContent('명령을 복사했습니다.')
+  expect(await screen.findByRole('status')).toHaveTextContent('복사됨')
   expect(
     screen.getByText('컨트롤러가 실행되는 서버에서 명령을 실행한 뒤, 표시되지 않는 프롬프트에 암호를 입력하세요.'),
   ).toBeVisible()
@@ -448,7 +448,7 @@ test('두 관리자 주제에서 정확한 단일 명령을 복사하고 성공 
   const resetCopy = await screen.findByRole('button', { name: '명령 복사, 관리자 암호 복구' })
   await input.click(resetCopy)
   expect(writeText).toHaveBeenLastCalledWith(passwordResetCommand)
-  expect(await screen.findByRole('status')).toHaveTextContent('명령을 복사했습니다.')
+  expect(await screen.findByRole('status')).toHaveTextContent('복사됨')
   expect(screen.getByText('발급된 임시 암호로 로그인하면 암호를 바꿔야 합니다.')).toBeVisible()
   expect(
     screen.getByText('출력이 기록되지 않는 개인 터미널에서 암호를 재설정하세요. 기존 세션은 종료됩니다.'),
@@ -713,7 +713,7 @@ test('복사가 진행되는 동안 주제를 바꾸면 늦은 결과가 새 주
     await Promise.resolve()
   })
   expect(screen.getByRole('status')).toBeEmptyDOMElement()
-  expect(screen.queryByText('명령을 복사했습니다.')).not.toBeInTheDocument()
+  expect(screen.queryByText('복사됨')).not.toBeInTheDocument()
 })
 
 test.each([
