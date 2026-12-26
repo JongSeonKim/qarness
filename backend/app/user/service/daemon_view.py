@@ -112,17 +112,29 @@ def _stored_report(row: DaemonObservation) -> HeartbeatReport:
     )
 
 
-async def read_environment_facts(db: AsyncSession, owner_id: UUID, *, now: datetime) -> daemon_domain.EnvironmentFacts:
+async def read_environment_facts(
+    db: AsyncSession, owner_id: UUID, *, now: datetime, read_snapshot: bool = False
+) -> daemon_domain.EnvironmentFacts:
     """Collect what the owner's environment screens are judged from, with the connection computed at ``now``."""
-    owner = await daemon_crud.read_owner(db, owner_id)
-    if owner is None:
-        raise ContractFailureError('UNAVAILABLE')
-    registrations = await daemon_crud.list_registrations(db, owner_id)
+    if read_snapshot:
+        snapshot = await daemon_crud.read_environment_snapshot(db, owner_id)
+        if snapshot is None:
+            raise ContractFailureError('UNAVAILABLE')
+        owner, registrations, session, observation = snapshot
+    else:
+        owner = await daemon_crud.read_owner(db, owner_id)
+        if owner is None:
+            raise ContractFailureError('UNAVAILABLE')
+        registrations = await daemon_crud.list_registrations(db, owner_id)
+        session = observation = None
+        if registrations:
+            session = await daemon_crud.read_session(db, owner_id, registrations[0].epoch)
+            observation = await daemon_crud.read_observation(db, owner_id, registrations[0].epoch)
     return daemon_domain.EnvironmentFacts(
         last_epoch=owner.last_epoch,
         view_version=owner.view_version,
         setup_completed_at=owner.setup_completed_at,
-        device=await _current_device(db, registrations[0], now) if registrations else None,
+        device=await _current_device(db, registrations[0], session, observation, now) if registrations else None,
         history=tuple(
             daemon_domain.DeviceRecord(
                 generation=registration.epoch,
@@ -144,10 +156,12 @@ async def read_environment_facts(db: AsyncSession, owner_id: UUID, *, now: datet
 
 
 async def _current_device(
-    db: AsyncSession, registration: DaemonRegistration, now: datetime
+    db: AsyncSession,
+    registration: DaemonRegistration,
+    session: DaemonSession | None,
+    observation: DaemonObservation | None,
+    now: datetime,
 ) -> daemon_domain.CurrentDevice:
-    session = await daemon_crud.read_session(db, registration.owner_id, registration.epoch)
-    observation = await daemon_crud.read_observation(db, registration.owner_id, registration.epoch)
     awaiting_kind: daemon_domain.PairingKind | None = None
     if daemon_domain.awaiting_first_hello(
         retired_at=registration.retired_at,

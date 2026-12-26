@@ -89,7 +89,7 @@ def requires_read(*permissions: str, admin: bool = False) -> Callable[[Request, 
         if request.method in _READ_METHODS:
             _refuse_other_tab_user(request, actor.account.id)
         if permissions or admin:
-            await sessions.require_permission(db, actor, *permissions, admin=admin)
+            await sessions.require_permission(db, actor, *permissions, admin=admin, read_snapshot=True)
         return actor
 
     return authorized_reader

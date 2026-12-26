@@ -160,7 +160,10 @@ async def test_each_work_rule_runs_once_when_a_generation_is_replaced(
     await owner.exchange(request)
 
     assert work == [(rule, 2) for rule in _RULES]
-    history = {row['generation']: row for row in (await owner.view())['history']}
+    view = await owner.view()
+    assert view['deviceId'] == 'D3'
+    assert [row['generation'] for row in view['history']] == [2, 1]
+    history = {row['generation']: row for row in view['history']}
     assert (history[1]['stoppedTc'], history[1]['stoppedReview']) == (2, 1)
     assert (history[2]['stoppedTc'], history[2]['stoppedReview']) == (0, 0)
 

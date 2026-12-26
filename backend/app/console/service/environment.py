@@ -34,7 +34,7 @@ async def read_environment(
     db: AsyncSession, actor_id: UUID, *, review_dispatch_enabled: bool
 ) -> schema.EnvironmentView:
     now = daemon_control.now_utc()
-    facts = await daemon_view.read_environment_facts(db, actor_id, now=now)
+    facts = await daemon_view.read_environment_facts(db, actor_id, now=now, read_snapshot=True)
     return environment_view(
         facts,
         await _stopped_work(db, actor_id),
