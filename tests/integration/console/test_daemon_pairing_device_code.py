@@ -14,7 +14,7 @@ from sqlalchemy import func, select
 
 from backend.app.system.model import Audit
 from backend.app.user.model import DaemonOwner, DaemonPairing, DaemonRegistration
-from backend.app.user.service import add_human
+from backend.app.user.service import add_human, daemon_control
 from backend.app.user.service import daemon as user_daemon
 from tests.support.console_accounts import (
     API,
@@ -452,8 +452,8 @@ async def test_resume_registration_follows_the_contract_example(
             assert await db.scalar(select(func.count()).select_from(Audit)) == 2
             events = list(await db.scalars(select(Audit.event).order_by(Audit.at)))
             assert events == ['daemon_approved', 'daemon_approved']
-            assert await user_daemon.resolve_control_credential(db, old_token) is None
-            assert await user_daemon.resolve_control_credential(db, new_token) is not None
+            assert await daemon_control.resolve_control_credential(db, old_token) is None
+            assert await daemon_control.resolve_control_credential(db, new_token) is not None
 
         expired_step = example_step('registration-resume.json', 'resume-expired')
         clock[0] = _at(expired_step['at'])

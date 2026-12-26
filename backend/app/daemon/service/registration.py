@@ -8,6 +8,7 @@ from backend.app.review.service import device_work as review_work
 from backend.app.system.service import audit
 from backend.app.system.service import instance as instance_service
 from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import daemon_control
 from backend.app.user.service.daemon import (
     AuthorizationRedirect,
     DeviceAuthorization,
@@ -44,7 +45,7 @@ async def _instance_id(db: AsyncSession) -> str:
 async def prepare(
     factory: SessionFactory, request: PrepareRequest, ip: str, *, credential: str | None
 ) -> PreparedPairing | Refusal:
-    now = user_daemon.now_utc()
+    now = daemon_control.now_utc()
     known = request.known_registration
     async with request_transaction(factory) as db:
         instance_id = await _instance_id(db)
@@ -153,7 +154,7 @@ async def start_device(
     verification_uri: str,
 ) -> DeviceAuthorization | Refusal:
     async with request_transaction(factory) as db:
-        refusal = await user_daemon.check_auth_rate_limit(db, now=user_daemon.now_utc(), ip=ip)
+        refusal = await user_daemon.check_auth_rate_limit(db, now=daemon_control.now_utc(), ip=ip)
         if refusal is not None:
             return refusal
         return await user_daemon.start_device_code(
@@ -162,7 +163,7 @@ async def start_device(
 
 
 async def reject_device(factory: SessionFactory, *, ip: str) -> Refusal:
-    now = user_daemon.now_utc()
+    now = daemon_control.now_utc()
     async with request_transaction(factory) as db:
         refusal = await user_daemon.check_auth_rate_limit(db, now=now, ip=ip)
         if refusal is not None:

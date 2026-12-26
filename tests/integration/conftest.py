@@ -8,8 +8,7 @@ from pwdlib import PasswordHash
 from pwdlib.hashers.argon2 import Argon2Hasher
 from pydantic import SecretStr
 
-from backend.app.user.service import add_human, bootstrap, passwords
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import add_human, bootstrap, daemon_control, passwords
 from backend.core import entry_gate, registrar
 from tests.support import console_accounts
 from tests.support.console_accounts import ADMIN_EMAIL, ORIGIN, PASSWORD
@@ -66,5 +65,5 @@ async def administrator(
 def clock(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
     """Freeze the daemon service clock; a test moves it by assigning ``clock[0]``."""
     now = [START]
-    monkeypatch.setattr(user_daemon, 'now_utc', lambda: now[0])
+    monkeypatch.setattr(daemon_control, 'now_utc', lambda: now[0])
     return now

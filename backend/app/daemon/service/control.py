@@ -46,7 +46,7 @@ from backend.app.daemon.service import artifact_finish
 from backend.app.execution.service import device_work as execution_work
 from backend.app.execution.service import launches as execution_launches
 from backend.app.execution.service import results as execution_results
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import daemon_control
 from backend.app.user.service.daemon import Refusal
 from backend.common.daemon_contract import (
     SERVER_CAPABILITIES,
@@ -75,7 +75,7 @@ if TYPE_CHECKING:
     from mypy_boto3_s3 import S3Client
 
     from backend.app.daemon.domain.control import ControlOutcome, ControlTransport
-    from backend.app.user.service.daemon import LockedControlCredential
+    from backend.app.user.service.daemon_control import LockedControlCredential
     from backend.common.control_connections import CancelNotice, WakeTarget
     from backend.common.recent_requests import RecentRequests
     from backend.core.evidence_uploads import EvidenceUploads
@@ -184,7 +184,7 @@ def _ok_reply(
 
 
 def _check_credential(
-    credential: user_daemon.ControlCredential,
+    credential: daemon_control.ControlCredential,
     envelope: RawControlEnvelope,
     *,
     now: datetime,
@@ -206,11 +206,11 @@ def _validated_request(envelope: RawControlEnvelope) -> ParsedControlRequest | N
 
 async def authenticate_websocket(
     factory: SessionFactory, *, token: object
-) -> user_daemon.ControlCredential | ControlPlainError:
+) -> daemon_control.ControlCredential | ControlPlainError:
     """Reject a control WebSocket upgrade before accepting the connection."""
-    now = user_daemon.now_utc()
+    now = daemon_control.now_utc()
     async with request_transaction(factory) as db:
-        credential = await user_daemon.resolve_control_credential(db, token)
+        credential = await daemon_control.resolve_control_credential(db, token)
         if credential is None:
             return ControlPlainError(401, 'auth_expired', False)
         if fault := credential.fault(now):
@@ -231,7 +231,7 @@ async def _handle_envelope(
     *,
     envelope: RawControlEnvelope,
     token: object,
-    credential: user_daemon.ControlCredential,
+    credential: daemon_control.ControlCredential,
     memory: RecentRequests,
     now: datetime,
     server: _Server,
@@ -272,7 +272,7 @@ async def _handle_http_message(
     server: _Server,
 ) -> ControlOutcome:
     async with request_transaction(factory) as db:
-        credential = await user_daemon.resolve_control_credential(db, token)
+        credential = await daemon_control.resolve_control_credential(db, token)
         if credential is None:
             return ControlPlainError(401, 'auth_expired', False)
         try:
@@ -309,7 +309,7 @@ async def _handle_ws_message(
     except EnvelopeParseError:
         return ControlClose(1008)
     async with request_transaction(factory) as db:
-        credential = await user_daemon.resolve_control_credential(db, token)
+        credential = await daemon_control.resolve_control_credential(db, token)
         if credential is None:
             return ControlClose(1008)
         outcome = await _handle_envelope(
@@ -346,7 +346,9 @@ async def handle_message(
 
     async def prepare(memory: AdmittedRequests) -> ControlOutcome | _FinishReadyError:
         try:
-            return await handle(factory, token=token, raw=raw, memory=memory, now=user_daemon.now_utc(), server=server)
+            return await handle(
+                factory, token=token, raw=raw, memory=memory, now=daemon_control.now_utc(), server=server
+            )
         except _FinishReadyError as deferred:
             return deferred
 
@@ -389,10 +391,10 @@ async def close_session(
     # The connection is already gone, so nobody is left to answer: a failure only leaves the signal to go stale.
     try:
         async with request_transaction(factory) as db:
-            owner_id = await user_daemon.close_control_session(db, token=token, session_id=session_id)
+            owner_id = await daemon_control.close_control_session(db, token=token, session_id=session_id)
             if owner_id is not None:
                 await environment.publish_view(
-                    db, owner_id, now=user_daemon.now_utc(), review_dispatch_enabled=review_dispatch_enabled
+                    db, owner_id, now=daemon_control.now_utc(), review_dispatch_enabled=review_dispatch_enabled
                 )
     except Exception as exc:
         log.warning('A closed control connection was not recorded: {}', type(exc).__name__)
@@ -406,7 +408,7 @@ async def _handle_hello(
     memory: RecentRequests,
     review_dispatch_enabled: bool,
 ) -> ControlOutcome:
-    locked = await user_daemon.lock_control_credential(
+    locked = await daemon_control.lock_control_credential(
         db,
         token=token,
         device_id=envelope.device_id,
@@ -417,7 +419,7 @@ async def _handle_hello(
     if isinstance(locked, Refusal):
         return _error_reply(envelope, locked.code)
     if not protocol_version_supported(envelope.protocol_version):
-        await user_daemon.mark_protocol_update_required(db, locked)
+        await daemon_control.mark_protocol_update_required(db, locked)
         await environment.publish_view(
             db, locked.owner_id, now=locked.now, review_dispatch_enabled=review_dispatch_enabled
         )
@@ -430,7 +432,7 @@ async def _handle_hello(
     assert isinstance(hello, HelloBody)
     body_raw = envelope.raw['body']
     digest = control_body_hash(body_raw)
-    current = await user_daemon.read_control_session(db, locked.owner_id, locked.epoch)
+    current = await daemon_control.read_control_session(db, locked.owner_id, locked.epoch)
     if (
         current is not None
         and current.closed_at is None
@@ -440,8 +442,8 @@ async def _handle_hello(
     offered = [capability for capability in SERVER_CAPABILITIES if capability in hello.capabilities]
     compatible = 'exec' in offered
     reason = None if compatible else 'capability_missing'
-    session_id = user_daemon.new_session_secret()
-    await user_daemon.start_control_session(
+    session_id = daemon_control.new_session_secret()
+    await daemon_control.start_control_session(
         db,
         locked,
         session_id=session_id,
@@ -471,9 +473,9 @@ async def _admit(
     owner_id: UUID,
     epoch: int,
     memory: RecentRequests,
-) -> user_daemon.SessionSnapshot | ControlReply:
+) -> daemon_control.SessionSnapshot | ControlReply:
     """The current session when a request may be acted on, and otherwise the refusal to answer with."""
-    session = await user_daemon.read_control_session(db, owner_id, epoch)
+    session = await daemon_control.read_control_session(db, owner_id, epoch)
     # A closed WebSocket does not end the session: the daemon may carry on over HTTPS until it negotiates again.
     if session is None or request.session_id is None or session.session_id != request.session_id:
         return _error_reply(envelope, 'stale_session', session_id=request.session_id)
@@ -493,7 +495,7 @@ async def _handle_operation(
     *,
     envelope: RawControlEnvelope,
     token: object,
-    credential: user_daemon.ControlCredential,
+    credential: daemon_control.ControlCredential,
     memory: RecentRequests,
     server: _Server,
 ) -> ControlOutcome:
@@ -540,7 +542,7 @@ async def _handle_task(
 ) -> ControlOutcome:
     # What is done with offers is serialized with everything else done for the person, so the locks come before any
     # check.
-    locked = await user_daemon.lock_control_credential(
+    locked = await daemon_control.lock_control_credential(
         db, token=token, device_id=envelope.device_id, device_epoch=envelope.device_epoch
     )
     if locked is None:
@@ -581,7 +583,7 @@ async def _handle_artifact_task(
     *,
     envelope: RawControlEnvelope,
     locked: LockedControlCredential,
-    session: user_daemon.SessionSnapshot,
+    session: daemon_control.SessionSnapshot,
     body: ControlMessage,
     uploads: EvidenceUploads,
 ) -> ControlOutcome:
@@ -631,7 +633,7 @@ async def _handle_claim(
     *,
     envelope: RawControlEnvelope,
     locked: LockedControlCredential,
-    session: user_daemon.SessionSnapshot,
+    session: daemon_control.SessionSnapshot,
     claim: ClaimBody,
     review_dispatch_enabled: bool,
     person_tc_limit: int,
@@ -680,7 +682,7 @@ async def _handle_start(
     *,
     envelope: RawControlEnvelope,
     locked: LockedControlCredential,
-    session: user_daemon.SessionSnapshot,
+    session: daemon_control.SessionSnapshot,
     start: StartBody,
 ) -> ControlOutcome:
     outcome = await task_launches.start(
@@ -704,7 +706,7 @@ async def _handle_reconcile(
     *,
     envelope: RawControlEnvelope,
     locked: LockedControlCredential,
-    session: user_daemon.SessionSnapshot,
+    session: daemon_control.SessionSnapshot,
     held: ReconcileBody,
 ) -> ControlOutcome:
     candidates = [
@@ -730,7 +732,7 @@ async def _handle_reconcile(
         updates=updates,
         now=locked.now,
     )
-    await user_daemon.mark_reconciled(db, locked.owner_id, locked.epoch, now=locked.now)
+    await daemon_control.mark_reconciled(db, locked.owner_id, locked.epoch, now=locked.now)
     body: dict[str, object] = {
         'decisions': [
             {
@@ -765,7 +767,7 @@ async def _handle_progress(
     *,
     envelope: RawControlEnvelope,
     locked: LockedControlCredential,
-    session: user_daemon.SessionSnapshot,
+    session: daemon_control.SessionSnapshot,
     progress: ProgressBody,
 ) -> ControlOutcome:
     outcome = await task_launches.report_progress(
@@ -814,7 +816,7 @@ async def _handle_result(
     *,
     envelope: RawControlEnvelope,
     locked: LockedControlCredential,
-    session: user_daemon.SessionSnapshot,
+    session: daemon_control.SessionSnapshot,
     result: ResultBody,
 ) -> ControlOutcome:
     body_raw = envelope.raw['body']
@@ -861,7 +863,7 @@ async def _handle_heartbeat(
     heartbeat: HeartbeatBody,
     review_dispatch_enabled: bool,
 ) -> ControlOutcome:
-    receipt = await user_daemon.record_heartbeat(
+    receipt = await daemon_control.record_heartbeat(
         db,
         token=token,
         device_id=envelope.device_id,

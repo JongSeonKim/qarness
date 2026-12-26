@@ -46,6 +46,8 @@ import { catalogRefusalCode, catalogRefusals } from './catalog-refusal'
 import { CategoryCard, type CategoryCardHandle } from './category-card'
 import { ProjectAccessCard } from './project-access-card'
 
+const targetsChanged = '다른 곳에서 테스트 대상 목록을 바꿨습니다.'
+
 /** 세션을 확인하지 못한 경우에는 권한 안내 대신 저장 실패를 보인다. */
 function projectFailure(userId: string, reloadSession: () => Promise<string | null>) {
   return async (error: Error): Promise<never> => {
@@ -92,9 +94,9 @@ function TargetAddresses({ project }: { project: ManagedProject }) {
 function useProjectRetry(query: Pick<UseQueryResult, 'refetch'>) {
   const container = useRef<HTMLDivElement>(null)
   function retry(event: MouseEvent<HTMLButtonElement>) {
+    container.current?.focus()
     if (event.detail > 1) return
     void query.refetch({ cancelRefetch: false })
-    container.current?.focus()
   }
   return { container, retry }
 }
@@ -130,7 +132,15 @@ export function Projects({ userId }: { userId: string }) {
         role="alert"
         titleClassName="text-danger-foreground"
         action={
-          <Button variant="outline" type="button" onClick={retry}>
+          <Button
+            variant="outline"
+            type="button"
+            onMouseDown={(event) => {
+              // 두 번째 누름과 조회 화면 전환이 겹쳐도 사라질 버튼에 초점을 주지 않는다.
+              if (event.button === 0 && event.detail > 1) event.preventDefault()
+            }}
+            onClick={retry}
+          >
             다시 시도
           </Button>
         }
@@ -284,6 +294,8 @@ export function NewProject({ userId }: { userId: string }) {
   })
   const pending = action.isPending
   const targetsDeferred = action.isSuccess && action.data === null
+  const targetsConflict =
+    created !== null && action.error instanceof AccountError && action.error.code === 'STALE_REVISION'
   // 만료로 거절된 쓰기는 다시 로그인한 뒤에 알린다.
   const failure = isSessionExpired(action.error) ? '' : catalogError(action.error)
   const keyError =
@@ -323,7 +335,7 @@ export function NewProject({ userId }: { userId: string }) {
             onChange={(event) => setDirty(hasInput(new FormData(event.currentTarget)))}
             onSubmit={(event) => {
               event.preventDefault()
-              if (blockWrite() || submitting.current || pending) return
+              if (blockWrite() || submitting.current || pending || targetsConflict) return
               submitting.current = true
               action.mutate(new FormData(event.currentTarget))
             }}
@@ -363,25 +375,39 @@ export function NewProject({ userId }: { userId: string }) {
               <div className="flex flex-col gap-3 pt-3">
                 <label>
                   대상 이름
-                  <Input name="target" defaultValue="default" pattern="[a-z][a-z0-9_]*" required readOnly={pending} />
+                  <Input
+                    name="target"
+                    defaultValue="default"
+                    pattern="[a-z][a-z0-9_]*"
+                    required
+                    readOnly={pending || targetsConflict}
+                  />
                 </label>
                 <label>
                   SUT 주소
-                  <Input name="url" type="url" placeholder="https://test.example.org" readOnly={pending} />
+                  <Input
+                    name="url"
+                    type="url"
+                    placeholder="https://test.example.org"
+                    readOnly={pending || targetsConflict}
+                  />
                 </label>
               </div>
             </fieldset>
             {(targetsDeferred || (action.isError && !keyError && (created !== null || failure !== ''))) && (
               <p role="alert">
-                {created ? '프로젝트를 만들었습니다. 테스트 대상만 다시 저장할 수 있습니다. ' : ''}
-                {action.isError && failure}
+                {created &&
+                  (targetsConflict
+                    ? '프로젝트를 만들었습니다. '
+                    : '프로젝트를 만들었습니다. 테스트 대상만 다시 저장할 수 있습니다. ')}
+                {action.isError && (targetsConflict ? targetsChanged : failure)}
               </p>
             )}
             <div className="flex items-center gap-3">
               <Button
-                aria-disabled={pending || undefined}
+                aria-disabled={pending || targetsConflict || undefined}
                 className={lockedButtonClass}
-                {...(writeBlocked && !pending ? offlineButton() : undefined)}
+                {...(writeBlocked && !pending && !targetsConflict ? offlineButton() : undefined)}
               >
                 {created ? '테스트 대상 저장' : '만들기'}
               </Button>
@@ -594,8 +620,7 @@ function Targets({
             저장 충돌
           </AlertTitle>
           <AlertDescription id="targets-conflict-body" className="[overflow-wrap:anywhere]">
-            다른 곳에서 테스트 대상 목록을 바꿨습니다. 최신 목록을 불러오면 이 화면에서 입력한 변경 사항이 모두
-            사라집니다.
+            {targetsChanged} 최신 목록을 불러오면 이 화면에서 입력한 변경 사항이 모두 사라집니다.
           </AlertDescription>
           {conflict.status === 'error' && <p className="[overflow-wrap:anywhere]">최신 목록을 불러오지 못했습니다.</p>}
           <div className="flex min-w-0 flex-wrap items-center gap-2">

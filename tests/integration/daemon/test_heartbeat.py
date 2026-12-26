@@ -17,7 +17,7 @@ from sqlalchemy import select, text
 from backend.app.console.model.changes import Change
 from backend.app.console.service import environment as console_environment
 from backend.app.user.model import DaemonObservation, DaemonOwner, DaemonRegistration, DaemonSession
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import daemon_control
 from tests.support.console_accounts import API, ORIGIN, issue_session_headers
 from tests.support.daemon_control import WebSocketClient, request_payload
 
@@ -457,7 +457,7 @@ async def test_closing_does_not_touch_a_registration_that_ended_while_it_waited(
 
     async def close() -> UUID | None:
         async with isolated_db.begin() as db:
-            return await user_daemon.close_control_session(db, token=_TOKEN, session_id='served')
+            return await daemon_control.close_control_session(db, token=_TOKEN, session_id='served')
 
     async with isolated_db.begin() as holder:
         await holder.get_one(DaemonOwner, registered, with_for_update=True)

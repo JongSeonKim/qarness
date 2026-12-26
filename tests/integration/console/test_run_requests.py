@@ -27,8 +27,7 @@ from backend.app.guide.service import guides
 from backend.app.review.service import provider_use as review_provider_use
 from backend.app.system.model import RequestReplay
 from backend.app.user.model import AccountProject, DaemonOwner, DaemonRegistration
-from backend.app.user.service import accounts, add_human
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import accounts, add_human, daemon_view
 from tests.support.console_accounts import API, ORIGIN, assert_contract_error, issue_session_headers
 from tests.support.console_execution import PROFILES, SUT, World, build_world, save_again, set_builtin
 from tests.support.console_execution import app as app
@@ -662,8 +661,8 @@ async def _choose_other(db: AsyncSession, world: World) -> None:
 async def _disable_provider(db: AsyncSession, world: World) -> None:
     owner = world.person.owner_id
     await accounts.lock_accounts(db, [owner])
-    await user_daemon.lock_view(db, owner)
-    await user_daemon.save_provider_setting(db, owner, user_daemon.ProviderSetting('claude', 1, False))
+    await daemon_view.lock_view(db, owner)
+    await daemon_view.save_provider_setting(db, owner, daemon_view.ProviderSetting('claude', 1, False))
 
 
 @pytest.mark.fresh_db
@@ -707,7 +706,7 @@ async def test_acceptance_waits_for_a_provider_being_switched_off(person: Person
 async def _change_pc(db: AsyncSession, world: World) -> None:
     owner = world.person.owner_id
     await accounts.lock_accounts(db, [owner])
-    await user_daemon.lock_view(db, owner)
+    await daemon_view.lock_view(db, owner)
     await _replace_pc(db, owner)
     await db.flush()
 

@@ -2,7 +2,7 @@
 // 화면은 어느 프로젝트를 보는지 알리고(`follow`), 상태를 구독한다.
 import { onlineManager, type Query, type QueryClient } from '@tanstack/react-query'
 
-import { isUnreachable } from '@/api/accounts'
+import { isUnreachable, SessionErrorDuringEdit } from '@/api/accounts'
 import { discardRounds } from '@/api/rounds'
 import { openStream, type ResetReason, type StreamChange } from '@/api/stream'
 import { cancelWorkloadReads } from '@/api/workload'
@@ -344,7 +344,11 @@ export function createLiveConnection(client: QueryClient, user: string) {
     const failed = client
       .getQueryCache()
       .findAll({ type: 'active' })
-      .some((query) => failedToReach(query) && (query.state.errorUpdatedAt >= since || !query.state.errorUpdatedAt))
+      .some(
+        (query) =>
+          query.state.error instanceof SessionErrorDuringEdit ||
+          (failedToReach(query) && (query.state.errorUpdatedAt >= since || !query.state.errorUpdatedAt)),
+      )
     if (!reached || failed) return drop()
     phase = 'live'
     failures = 0

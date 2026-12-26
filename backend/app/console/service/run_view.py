@@ -20,8 +20,7 @@ from backend.app.console.schema.runs import (
     StopView,
 )
 from backend.app.execution.service import dispatch, runs
-from backend.app.user.service import accounts
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import accounts, daemon_view
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
@@ -45,7 +44,7 @@ class _Reading:
     """What every attempt of one response is said from."""
 
     emails: dict[UUID, str]
-    links: dict[UUID, user_daemon.Link]
+    links: dict[UUID, daemon_view.Link]
 
 
 def _attempt(item: runs.Attempt, reading: _Reading) -> Attempt:
@@ -167,7 +166,7 @@ async def _detail(
 
 async def _reading(db: AsyncSession, items: list[runs.Attempt], emails: dict[UUID, str], *, now: datetime) -> _Reading:
     followed = {item.requester_id for item in items if item.status in runs.OPEN_STATUSES}
-    return _Reading(emails, await user_daemon.read_links(db, followed, now=now) if followed else {})
+    return _Reading(emails, await daemon_view.read_links(db, followed, now=now) if followed else {})
 
 
 async def summaries(
@@ -179,7 +178,7 @@ async def summaries(
     """
     groups = await runs.latest_run_groups(db, finalized)
     followed = {group.requester_id for found in groups.values() for group in found if group.requester_id is not None}
-    links = await user_daemon.read_links(db, followed, now=now) if followed else {}
+    links = await daemon_view.read_links(db, followed, now=now) if followed else {}
     connections = {owner: link.connection for owner, link in links.items()}
     said = {}
     for round_id, frozen in finalized.items():

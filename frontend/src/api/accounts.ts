@@ -33,13 +33,19 @@ function noteSession(full: boolean) {
   else localStorage.removeItem(knownSessionKey)
 }
 
-/** 다른 탭의 로그인만 받는다. 세션 조회 결과는 다시 알리지 않는다. */
+let lateLogin: ((userId: string) => void) | null = null
+
+/** 다른 탭의 로그인과 이 탭이 버린 늦은 로그인은 세션을 다시 확인한다. */
 export function onLogin(listener: (userId: string) => void) {
   const changed = (event: MessageEvent<unknown>) => {
     if (typeof event.data === 'string' && event.data) listener(event.data)
   }
+  lateLogin = listener
   logins.addEventListener('message', changed)
-  return () => logins.removeEventListener('message', changed)
+  return () => {
+    if (lateLogin === listener) lateLogin = null
+    logins.removeEventListener('message', changed)
+  }
 }
 
 export function tabUser() {
@@ -72,7 +78,7 @@ interface Hold {
   readonly resumed: Promise<boolean>
   settle: (resumed: boolean) => void
   /** 만료로 거절됐거나 덮여 있어 보내지 않은 쓰기다. 덮개를 걷은 뒤에 알린다. */
-  unsent: { action: UnsentAction; id: string } | null
+  unsent: Map<string, UnsentAction>
 }
 export type UnsentAction = 'save' | 'create'
 let hold: Hold | null = null
@@ -86,7 +92,8 @@ function holdInput(userId: string) {
     const resumed = new Promise<boolean>((resolve) => {
       settle = resolve
     })
-    hold = { userId, phase: 'waiting', resumed, settle, unsent: isCovered() ? hold!.unsent : null }
+    const unsent = isCovered() ? hold!.unsent : new Map<string, UnsentAction>()
+    hold = { userId, phase: 'waiting', resumed, settle, unsent }
   }
   // 덮기 전에 보낸 조회의 답은 쓰지 않는다. 다시 로그인한 뒤 새로 보낸다.
   for (const [read, sender] of openReads) if (sender === userId) read.abort(hold)
@@ -153,16 +160,16 @@ export function onUnsent(listener: () => void) {
  */
 export function noteUnsent(error: unknown, userId: string, action: UnsentAction, id: string) {
   if (hold?.userId !== userId || !keepsAccount(userId) || !isSessionExpired(error)) return false
-  hold.unsent = { action, id }
+  hold.unsent.set(id, action)
   if (!isCovered()) unsentNoted?.()
   return true
 }
 
 /** 맡아 둔 쓰기를 한 번만 돌려준다. */
 export function takeUnsent() {
-  const action = hold?.unsent ?? null
-  if (hold) hold.unsent = null
-  return action
+  const unsent = hold?.unsent
+  if (hold) hold.unsent = new Map()
+  return unsent
 }
 
 async function waitForLogin(waiting: Hold, signal: AbortSignal | undefined) {
@@ -228,6 +235,9 @@ export class AccountError extends Error {
     this.answered = answered
   }
 }
+
+/** 저장이나 이동으로 입력 보호가 풀려도 이 응답을 받았을 때의 판단을 유지한다. */
+export class SessionErrorDuringEdit extends AccountError {}
 
 /** 서버에 닿지 못한 실패다. 권한 거절처럼 서버가 답한 오류는 아니다. */
 export function isUnreachable(error: unknown) {
@@ -374,7 +384,10 @@ export async function login(input: Login) {
   const result = await consoleRequest<LoginResult>('/login', 'POST', input)
   // 이 탭이 늦은 답을 버려도 다른 탭과 공유하는 쿠키는 이미 바뀌었다.
   logins.postMessage(result.userId)
-  if (sentIn !== generation) return null
+  if (sentIn !== generation) {
+    lateLogin?.(result.userId)
+    return null
+  }
   setTabUser(result.userId)
   return result
 }

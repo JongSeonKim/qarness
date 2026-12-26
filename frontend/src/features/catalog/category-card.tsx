@@ -149,7 +149,9 @@ export function CategoryCard({
   const [refusal, setRefusal] = useState<unknown>(null)
   const locked = saving || deleting
   const listRefused = isCatalogAccessDenied(list.error)
+  const showRefusal = listRefused || !!refusal
   const busy = useRef(false)
+  const removalCheck = useRef<{ dismissed: boolean } | null>(null)
   const card = useRef<HTMLElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
@@ -243,6 +245,7 @@ export function CategoryCard({
 
   function startEdit(next: Draft) {
     if (busy.current) return
+    removalCheck.current = null
     setRemovalError(null)
     setRefusal(null)
     // 이미 열린 입력은 다시 열지 않고 초점만 보낸다. 다시 열면 입력하던 이름이 사라진다.
@@ -374,13 +377,14 @@ export function CategoryCard({
   }
 
   /** 삭제한 자리의 다음 행, 마지막이었으면 앞 행으로 초점을 옮긴다. */
-  function afterRemoval(removedId: string, position: number): FocusTarget {
-    const rest = items.filter((item) => item.id !== removedId)
+  function afterRemoval(removedId: string, position: number, categories = items): FocusTarget {
+    const rest = categories.filter((item) => item.id !== removedId)
     const next = rest[Math.min(position, rest.length - 1)]
     return next ? { id: next.id, control: 'delete' } : 'add'
   }
 
   function closeRemoval(target: FocusTarget) {
+    if (removalCheck.current) removalCheck.current.dismissed = true
     pendingFocus.current = target
     setRemoval(null)
     setRemovalError(null)
@@ -389,17 +393,21 @@ export function CategoryCard({
   async function remove() {
     if (blockDialogWrite() || !removal || busy.current) return
     const { item, position } = removal
+    removalCheck.current = null
     busy.current = true
     setDeleting(true)
     setRemovalError(null)
-    const done = () => {
+    const done = (target: FocusTarget, dismissed = false) => {
       if (draft?.id === item.id) setDraft(null)
-      const target = afterRemoval(item.id, position)
-      if (closedForLeave.current) {
+      if (closedForLeave.current || dismissed) {
         afterLeaveRemoval.current = target
         const focused = document.activeElement
         const row = focusElement({ id: item.id, control: 'delete' })?.closest('tr')
-        if (focused === document.body || row?.contains(focused)) pendingFocus.current = target
+        if (focused === document.body || row?.contains(focused)) {
+          const element = focusElement(target)
+          if (element) element.focus()
+          else pendingFocus.current = target
+        }
       } else closeRemoval(target)
     }
     try {
@@ -412,35 +420,41 @@ export function CategoryCard({
         `${quoted(item.name)}${particle(item.name, '을')} 삭제했습니다.` +
           (result.removedCount ? ` TC ${result.removedCount}개에서 이 분류가 빠졌습니다.` : ''),
       )
-      done()
+      done(afterRemoval(item.id, position))
       invalidate()
     } catch (error) {
       if (!shouldHandleFailure(error)) return
       const code = error instanceof AccountError ? error.code : null
       if (needsSessionCheck(error)) {
         await refuse(error)
-      } else if (code === 'STALE_REVISION') {
-        const latest = (await reload())?.find((other) => other.id === item.id)
-        invalidate()
-        if (!latest) {
-          setRemovalError({ id: item.id, message: failedMessage })
-        } else {
-          // 새 값은 다시 확인받기 전에는 보내지 않는다.
-          setRemoval((current) => (current ? { item: latest, position } : null))
-          setRemovalError({ id: item.id, message: '분류가 바뀌었습니다. 다시 확인해 주세요.' })
-        }
       } else if (code === 'CATEGORY_DELETED' || code === 'NOT_FOUND') {
         toast(deletedNotice)
-        done()
+        done(afterRemoval(item.id, position))
         invalidate()
-      } else if (uncertain(error)) {
-        const rows = await reload()
-        invalidate()
-        if (rows && !rows.some((other) => other.id === item.id)) {
-          // 몇 개에서 빠졌는지는 응답에만 있어 알리지 않는다.
-          toast(`${quoted(item.name)}${particle(item.name, '을')} 삭제했습니다.`)
-          done()
-        } else setRemovalError({ id: item.id, message: failedMessage })
+      } else if (code === 'STALE_REVISION' || uncertain(error)) {
+        setRemovalError({ id: item.id, message: failedMessage })
+        // 창을 닫아도 삭제는 확인한다. 다른 편집을 시작하면 옛 결과로 창을 바꾸지 않는다.
+        const check = { dismissed: false }
+        removalCheck.current = check
+        void reload().then((rows) => {
+          if (!card.current || !keepsAccount(userId) || removalCheck.current !== check) return
+          removalCheck.current = null
+          invalidate()
+          if (!rows) return
+          const latest = rows.find((other) => other.id === item.id)
+          if (code === 'STALE_REVISION' && latest && !check.dismissed) {
+            // 새 값은 다시 확인받기 전에는 보내지 않는다.
+            setRemoval((current) => (current ? { item: latest, position } : null))
+            setRemovalError({ id: item.id, message: '분류가 바뀌었습니다. 다시 확인해 주세요.' })
+          } else if (!latest && (code !== 'STALE_REVISION' || check.dismissed || closedForLeave.current)) {
+            toast(
+              code === 'STALE_REVISION'
+                ? deletedNotice
+                : `${quoted(item.name)}${particle(item.name, '을')} 삭제했습니다.`,
+            )
+            done(afterRemoval(item.id, position, sortCategories(rows)), check.dismissed)
+          }
+        })
       } else {
         setRemovalError({ id: item.id, message: failedMessage })
         if (isAccessDenied(error)) invalidate()
@@ -556,24 +570,23 @@ export function CategoryCard({
           <div className="flex flex-wrap gap-2">{actions}</div>
         </div>
       )}
-      {(listRefused || !!refusal) && (
+      {showRefusal && (
         <div ref={refusalArea} tabIndex={-1} className="outline-none">
           <CatalogRefusalNotice error={listRefused ? list.error : refusal} />
         </div>
       )}
+      {!showRefusal && list.isError && !list.isFetching && !(loaded && writeBlocked) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm leading-5">
+            분류를 불러오지 못했습니다.
+          </p>
+          <Button type="button" variant="outline" onClick={() => void list.refetch()}>
+            다시 시도
+          </Button>
+        </div>
+      )}
       {listRefused ? null : !list.data ? (
-        list.isError && !list.isFetching ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <p role="alert" className="text-sm leading-5">
-              분류를 불러오지 못했습니다.
-            </p>
-            <Button type="button" variant="outline" onClick={() => void list.refetch()}>
-              다시 시도
-            </Button>
-          </div>
-        ) : (
-          <p role="status">분류를 불러오는 중</p>
-        )
+        (!list.isError || list.isFetching) && <p role="status">분류를 불러오는 중</p>
       ) : items.length === 0 ? (
         <div className="text-sm leading-5">
           <p>아직 분류가 없습니다.</p>
@@ -635,6 +648,7 @@ export function CategoryCard({
                                 locked={locked}
                                 onClick={() => {
                                   if (busy.current) return
+                                  removalCheck.current = null
                                   setRefusal(null)
                                   closedForLeave.current = false
                                   afterLeaveRemoval.current = null

@@ -34,8 +34,7 @@ from backend.app.console.schema.runs import Cleanup, StopView
 from backend.app.console.service import inbox, project_access, run_requests, run_view, stream
 from backend.app.execution.service import rounds, runs
 from backend.app.system.service import audit, replay
-from backend.app.user.service import accounts, sessions
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import accounts, daemon_control, sessions
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.core.conf import settings
 from backend.database.db import SessionFactory, request_transaction
@@ -115,7 +114,7 @@ async def _home(db: AsyncSession, actor: sessions.Principal, project_id: UUID, *
 
     The two sets of rounds are chosen apart, so that old open rounds are not hidden behind ended ones.
     """
-    now = user_daemon.now_utc()
+    now = daemon_control.now_utc()
     recent = await rounds.recent_ids(db, project_id, _RECENT_ROUNDS)
     unfinished, open_count = await rounds.in_progress_ids(db, project_id, _OPEN_ROUNDS)
     rows = await rounds.read(db, project_id, '', None, ids={*recent, *unfinished})
@@ -143,7 +142,7 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
         return await _home(db, actor, project_id, writable=writable)
     rows = await rounds.read(db, project_id, query.search or '', query.round_id)
     # One moment for the whole response, so that the counts and the attempts read every PC the same way.
-    now = user_daemon.now_utc()
+    now = daemon_control.now_utc()
     counted = await run_view.summaries(db, {row.round_id: row.phase == 'finalized' for row in rows}, now=now)
     if query.filter:
         rows = [row for row in rows if counted[row.round_id][0] == query.filter]

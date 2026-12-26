@@ -17,8 +17,7 @@ from backend.app.console.domain import stream as stream_rules
 from backend.app.console.schema import inbox as schema
 from backend.app.console.service import page_cursor, project_access, stream
 from backend.app.execution.service import rounds, runs
-from backend.app.user.service import daemon as user_daemon
-from backend.app.user.service import sessions
+from backend.app.user.service import daemon_control, sessions
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import SessionFactory, request_transaction
 
@@ -194,7 +193,7 @@ async def read(
 ) -> schema.InboxView:
     await project_access.project_for(db, actor, project_id)
     owner = actor.account.id
-    now = user_daemon.now_utc()
+    now = daemon_control.now_utc()
     # A key answers only the account, project and tab it was issued for.
     context = msgspec.json.encode(['qarness-web/inbox-cursor/v1', instance_id, owner, project_id, query.tab])
     after = None
@@ -252,7 +251,7 @@ async def change(
             raise ContractFailureError(answer)
         if kind not in rules.SHOWN_KINDS:
             raise ContractFailureError('NOT_FOUND')
-        now = user_daemon.now_utc()
+        now = daemon_control.now_utc()
         if answer == 'changed':
             await inbox_crud.write_state(db, item_id, owner, field, now if wanted else None)
         row = await inbox_crud.find_listed(db, project_id, owner, item_id)
