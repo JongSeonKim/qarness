@@ -27,6 +27,8 @@ class Ran:
     job_id: UUID
     assignment_no: int
     run_id: UUID
+    case_id: UUID
+    round_id: UUID
     requester_id: UUID
     launch_id: UUID
     cli_version: str | None
@@ -50,6 +52,8 @@ class Report:
 @dataclass(frozen=True, slots=True)
 class Judged:
     run_id: UUID
+    case_id: UUID
+    round_id: UUID
     requester_id: UUID
     seal_hash: bytes
 
@@ -68,6 +72,8 @@ def ran_of(found: Any) -> Ran:
         job_id=found.job_id,
         assignment_no=found.no,
         run_id=found.run_id,
+        case_id=found.case_id,
+        round_id=found.round_id,
         requester_id=found.requester_id,
         launch_id=found.launch_id,
         cli_version=found.cli_version,
@@ -142,7 +148,9 @@ async def _conclude(db: AsyncSession, ran: Ran, judgment: rules.Judgment, *, now
             reason=evidence.mask_text(judgment.verdict_reason or ''),
             now=now,
         )
-        return Taken(version, ended=True, judged=Judged(ran.run_id, ran.requester_id, seal_hash))
+        return Taken(
+            version, ended=True, judged=Judged(ran.run_id, ran.case_id, ran.round_id, ran.requester_id, seal_hash)
+        )
     assert judgment.cause is not None
     human_stop = judgment.cause == 'human_stop'
     version = await launches_crud.abort_run(

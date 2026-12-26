@@ -353,7 +353,7 @@ async def test_what_the_pc_said_and_was_sent_is_not_shown(person: Person, projec
         assert response.status_code == 200, response.text
         sent = response.text
         assert 'sk-live-4f9a' not in sent
-        assert job.spec_fingerprint not in sent
+        assert job.spec_fingerprint is not None and job.spec_fingerprint not in sent
         # The specification carries the step bodies, which neither screen shows.
         assert 'The form is shown.' in json.dumps(job.spec)
         assert 'The form is shown.' not in sent

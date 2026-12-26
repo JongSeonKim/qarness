@@ -128,10 +128,10 @@ async def while_round_held[T](
         return await sending
 
 
-async def review_attempts(isolated_db: Factory) -> list[tuple[str, str | None, bool, bytes]]:
+async def review_attempts(isolated_db: Factory) -> list[tuple[str, str | None, int, bytes]]:
     async with isolated_db() as db:
         rows = await db.scalars(select(ReviewAttempt))
-        return [(row.state, row.end_reason, row.initial, row.seal_hash) for row in rows]
+        return [(row.state, row.end_reason, row.no, row.seal_hash) for row in rows]
 
 
 async def seal_records(isolated_db: Factory) -> list[tuple[list[dict[str, object]], bytes]]:

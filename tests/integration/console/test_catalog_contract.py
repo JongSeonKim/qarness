@@ -35,6 +35,7 @@ from tests.support.console_accounts import (
     client_for_console,
     issue_session_headers,
 )
+from tests.support.stored_reviews import store_review
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -336,13 +337,17 @@ async def _proposal(
         author = uuid4()
         db.add(Account(id=author, kind='author', owner_id=owner))
         await db.flush()
+    review_attempt = None
+    if submitter == 'review_agent':
+        review_attempt = await store_review(db, UUID(setup.project_id), UUID(setup.case_id), owner)
     proposal = Proposal(
         id=uuid4(),
         project_id=UUID(setup.project_id),
         proposal_key=f'P-{number}',
         author_id=author,
         submitter_kind=submitter,
-        origin_round_id=uuid4() if submitter == 'review_agent' else None,
+        origin_round_id=review_attempt.round_id if review_attempt else None,
+        review_attempt_id=review_attempt.id if review_attempt else None,
         entity=entity,
         operation=operation,
         target_id=UUID(target) if target else None,

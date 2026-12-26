@@ -24,6 +24,7 @@ from backend.app.system.model import Audit, RequestReplay
 from backend.app.user.model import Account, AccountPermission, AccountProject, WebSession
 from backend.app.user.service import add_human, sessions
 from tests.support.console_accounts import API, assert_contract_error, client_for_console, issue_session_headers
+from tests.support.stored_reviews import store_review
 
 if TYPE_CHECKING:
     import httpx
@@ -120,13 +121,18 @@ async def _seed_proposal(
     target, target_key = existing_target or (
         await _asset(db, actors, entity, head) if head is not None else (None, None)
     )
+    review_attempt = None
+    if review:
+        assert entity == 'tc' and operation == 'update' and target is not None
+        review_attempt = await store_review(db, actors.project, target, actors.author)
     proposal = Proposal(
         id=uuid4(),
         project_id=actors.project,
         proposal_key=proposal_key,
         author_id=actors.personal,
         submitter_kind='review_agent' if review else 'author_agent',
-        origin_round_id=uuid4() if review else None,
+        origin_round_id=review_attempt.round_id if review_attempt else None,
+        review_attempt_id=review_attempt.id if review_attempt else None,
         entity=entity,
         operation=operation,
         target_id=target,
@@ -301,7 +307,10 @@ async def test_proposal_access(
 ) -> None:
     headers = await issue_session_headers(isolated_db, project_actors.writer) | {'Idempotency-Key': 'first-decision'}
     async with isolated_db.begin() as db:
-        proposal = await _seed_proposal(db, project_actors, review=access == 'not_recipient')
+        if access == 'not_recipient':
+            proposal = await _seed_proposal(db, project_actors, 'tc', 'update', 1, 1, review=True)
+        else:
+            proposal = await _seed_proposal(db, project_actors)
         await _restrict(db, project_actors, access, headers['Cookie'].partition('=')[2])
     if access == 'wrong_origin':
         headers['Origin'] = 'https://other.example.org'

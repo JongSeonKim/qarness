@@ -135,7 +135,7 @@ async def bump_run(db: AsyncSession, run_id: UUID) -> int:
 
 async def unstarted(
     db: AsyncSession, owner_id: UUID, generation: int
-) -> Sequence[Row[UUID, UUID, int, dict[str, object], UUID]]:
+) -> Sequence[Row[UUID, UUID, int, dict[str, object] | None, UUID]]:
     return (
         await db.execute(
             select(Job.id, Job.run_id, Assignment.no, Job.spec, Round.project_id)

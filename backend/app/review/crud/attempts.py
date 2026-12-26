@@ -1,6 +1,5 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
 
 from backend.app.review.model.attempts import ReviewAttempt
@@ -16,6 +15,8 @@ async def insert_initial(
     db: AsyncSession,
     attempt_id: UUID,
     run_id: UUID,
+    case_id: UUID,
+    round_id: UUID,
     requester_id: UUID,
     seal_hash: bytes,
     *,
@@ -28,13 +29,15 @@ async def insert_initial(
         .values(
             id=attempt_id,
             run_id=run_id,
+            case_id=case_id,
+            round_id=round_id,
             requester_id=requester_id,
             seal_hash=seal_hash,
-            initial=True,
+            no=1,
             state=state,
             end_reason=end_reason,
             created_at=at,
             ended_at=at,
         )
-        .on_conflict_do_nothing(index_elements=['run_id'], index_where=text('initial'))
+        .on_conflict_do_nothing(index_elements=['run_id', 'no'])
     )
