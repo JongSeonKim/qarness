@@ -50,6 +50,7 @@ from tests.support.evidence_uploads import (
     file_data,
     finish_upload,
     key_body,
+    observe_waiters,
     put_chunks,
     result_with,
     status_upload,
@@ -1227,3 +1228,50 @@ async def test_cancelled_begins_release_their_temp_slots(
     fifth = await begin_upload(person, given, 's2-2', file_data(given, 's2-2'), upload_id='UP5')
     assert fifth['ok'] is True, fifth
     assert fifth['body'] == {'artifact_id': 's2-2', 'upload_id': 'UP5', 'state': 'uploading'}
+
+
+async def test_queued_finishes_retry_a_failed_put_then_reuse_the_registered_file(
+    person: Person, project: UUID, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Release the slot after a storage error and recheck a queued replay before reading its file."""
+    _, given = await granted_run(person, project)
+    artifact_id = 's1-1'
+    assert (await send_control(person, 'tasks.result', result_with(given, [artifact_id])))['ok'] is True
+    data = file_data(given, artifact_id)
+    assert (await begin_upload(person, given, artifact_id, data))['ok'] is True
+    await put_chunks(person, given, artifact_id, data)
+    slot = app.state.evidence_uploads.finish_slot
+    waiting = observe_waiters(slot, monkeypatch)
+    started = threading.Event()
+    release = threading.Event()
+    original = storage.put_object
+    puts = 0
+
+    def fail_first(client: S3Client, bucket: str, key: str, raw: bytes) -> None:
+        nonlocal puts
+        puts += 1
+        if puts == 1:
+            started.set()
+            release.wait(10)
+            raise OSError('storage unavailable')
+        original(client, bucket, key, raw)
+
+    monkeypatch.setattr(storage, 'put_object', fail_first)
+    async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+        failed = group.create_task(finish_upload(person, given, artifact_id, upload_id='UP1'))
+        try:
+            assert await asyncio.to_thread(started.wait, 5)
+            retry = group.create_task(finish_upload(person, given, artifact_id, upload_id='UP1'))
+            await waiting.get()
+            replay = group.create_task(finish_upload(person, given, artifact_id, upload_id='UP1'))
+            await waiting.get()
+            assert puts == 1
+            assert (await status_upload(person, given, artifact_id))['ok'] is True
+        finally:
+            release.set()
+
+    assert failed.result()['error'] == {'code': 'unavailable', 'retryable': True}
+    assert retry.result()['body']['state'] == 'complete'
+    assert replay.result()['body'] == retry.result()['body']
+    assert puts == 2
+    assert not slot.locked()

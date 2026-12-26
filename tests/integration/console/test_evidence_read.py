@@ -29,7 +29,7 @@ from tests.support.console_execution import (
     project as project,
 )
 from tests.support.contract_tables import EVIDENCE
-from tests.support.evidence_uploads import evidence_rows, file_data, result_with, upload_file
+from tests.support.evidence_uploads import evidence_rows, file_data, observe_waiters, result_with, upload_file
 from tests.support.execution_reports import granted_run
 
 if TYPE_CHECKING:
@@ -39,6 +39,7 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
     from mypy_boto3_s3 import S3Client
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+    from starlette.types import Message, Receive, Scope, Send
 
     from tests.support.daemon_person import Person
 
@@ -310,3 +311,47 @@ async def test_a_cancelled_read_holds_its_slot_until_the_thread_ends(
 
     assert refused is not None
     assert refused.status_code == 503
+
+
+async def test_downloads_wait_in_order_until_send_ends_or_is_cancelled(
+    person: Person, project: UUID, isolated_db: Factory, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stalled send holds one slot, while the other serves queued readers in arrival order."""
+    _, given, evidence, data = await _served(person, project, isolated_db)
+    url = _url(given['attempt_id'], evidence['id'])
+    waiting = observe_waiters(app.state.evidence_download_slots, monkeypatch)
+    sending: asyncio.Queue[int] = asyncio.Queue()
+    resume = [asyncio.Event() for _ in range(4)]
+
+    async def download(index: int) -> bytes:
+        async def slow_client(scope: Scope, receive: Receive, send: Send) -> None:
+            async def pause_body(message: Message) -> None:
+                if message['type'] == 'http.response.body' and message.get('body'):
+                    sending.put_nowait(index)
+                    await resume[index].wait()
+                await send(message)
+
+            await app(scope, receive, pause_body)
+
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=slow_client), base_url=ORIGIN) as client:
+            return (await client.get(url, headers=person.headers)).content
+
+    async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+        slow = group.create_task(download(0))
+        assert await sending.get() == 0
+        cancelled = group.create_task(download(1))
+        assert await sending.get() == 1
+        first = group.create_task(download(2))
+        await waiting.get()
+        second = group.create_task(download(3))
+        await waiting.get()
+        assert cast('Any', async_engine.sync_engine.pool).checkedout() == 0
+        cancelled.cancel()
+        assert await sending.get() == 2
+        resume[2].set()
+        assert await first == data
+        assert await sending.get() == 3
+        resume[3].set()
+        assert await second == data
+        resume[0].set()
+        assert await slow == data

@@ -1,8 +1,11 @@
+import asyncio
+
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
+from fastapi.responses import StreamingResponse
 
 from backend.app.console.api.responses import CATALOG_ERRORS
 from backend.app.console.schema.rounds import (
@@ -38,6 +41,9 @@ from backend.common.http import IdempotencyKey, RequestId
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
 from backend.middleware.concurrency_limit_middleware import ExternalIoRoute
 
+if TYPE_CHECKING:
+    from collections.abc import AsyncIterator
+
 router = APIRouter(dependencies=[Depends(require_human_credential)], responses=CATALOG_ERRORS)
 
 
@@ -63,9 +69,25 @@ async def execution_view(
     return await rounds.view(db, actor, project_id, query)
 
 
+async def _download_slot(request: Request) -> AsyncIterator[None]:
+    """Wait before authorization and hold the slot through the last ASGI send."""
+    async with request.app.state.evidence_download_slots:
+        yield
+
+
+async def _verified_chunks(content: bytes) -> AsyncIterator[memoryview]:
+    # Give the transport a chance to apply backpressure before buffering the whole file.
+    view = memoryview(content)
+    chunk_size = 64 * 1024
+    for start in range(0, len(view), chunk_size):
+        yield view[start : start + chunk_size]
+        # ASGI send can return immediately. Let the loop process disconnects and drain writes.
+        await asyncio.sleep(0)
+
+
 @router.get(
     '/runs/{run_id}/evidence/{evidence_id}',
-    dependencies=[Depends(ExternalIoRoute())],
+    dependencies=[Depends(ExternalIoRoute()), Depends(_download_slot)],
     response_class=Response,
     responses={
         200: {
@@ -97,10 +119,11 @@ async def read_evidence(
         storage_client=request.app.state.evidence_upload_client,
         bucket=request.app.state.evidence_bucket,
     )
-    return Response(
-        content=file.content,
+    return StreamingResponse(
+        content=_verified_chunks(file.content),
         media_type=file.content_type,
         headers={
+            'Content-Length': str(len(file.content)),
             'Content-Disposition': f'attachment; filename="{file.name}"',
             'X-Content-Type-Options': 'nosniff',
             'Cache-Control': 'private, no-store',
