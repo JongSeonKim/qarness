@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { type FormEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 
-import { AccountError, tabUser } from '@/api/accounts'
+import { AccountError, keepsAccount, noteUnsent, tabUser } from '@/api/accounts'
 import { createRound, options, refusedResend, roundKey, uncertain } from '@/api/rounds'
 import type { RoundCreate, RoundCreated, RoundOptions } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
@@ -243,6 +243,8 @@ function RoundForm({
     updateRunState(client, user, created.roundId, { selected: run.tcIds })
     void sendAndPresent(client, user, request, reloadSession)
   }
+  /** 화면을 떠났거나 계정이 바뀌었다. 입력을 지키며 다시 로그인하기를 기다리는 동안은 아니다. */
+  const gone = () => !active.current || !keepsAccount(user)
   async function send(request: Create) {
     setRetryWrite(null)
     submitting.current = true
@@ -251,9 +253,10 @@ function RoundForm({
     try {
       const result = await createRound(project.id, request.body, request.id)
       // 화면을 떠났으면 실행하지 않는다. 회차는 남아 있어 상세에서 다시 실행할 수 있다.
-      if (!active.current || tabUser() !== user) return
+      if (gone()) return
       setDirty(false)
       void client.invalidateQueries({ queryKey: roundKey(user, project.id) })
+      // 덮여 있으면 실행은 보내지지 않고, 회차 상세가 실행하지 못했다고 알린다.
       if (request.run) requestRun(result, request.run)
       await navigate({
         to: '/rounds/$no',
@@ -263,7 +266,9 @@ function RoundForm({
         ignoreBlocker: true,
       })
     } catch (error) {
-      if (!active.current || tabUser() !== user) return
+      if (gone()) return
+      // 앞서 보낸 요청의 결과를 모르면 아래에서 같은 요청을 다시 보내게 둔다.
+      if (!retryWrite && noteUnsent(error, user, 'create')) return
       let refreshed: Awaited<ReturnType<typeof refresh>> | undefined
       if (retryWrite && refusedResend(error)) {
         setRetryWrite(request)

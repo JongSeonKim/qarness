@@ -3,6 +3,7 @@ import { SlidersHorizontalIcon } from 'lucide-react'
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
+import { noteUnsent } from '@/api/accounts'
 import { archiveProfile, createProfile, updateProfile } from '@/api/daemon'
 import type { EnvironmentView, ProfileValue, SavedProfile, UnsetProfile } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
@@ -115,7 +116,7 @@ export function ProfileEditor({
   route: ReturnType<typeof useSheetRoute>
   onSaved: (profileId: string) => void
 }) {
-  const { disconnected, beforeSave } = useEnvironment()
+  const { userId, disconnected, beforeSave } = useEnvironment()
   const { send, reread, stale } = useSettingsWrite()
   const id = useId()
   const formId = `${id}-form`
@@ -240,6 +241,7 @@ export function ProfileEditor({
 
   /** 거절을 사용자가 할 일로 바꾼다. 입력은 버리지 않는다. */
   async function refuse(error: unknown) {
+    if (noteUnsent(error, userId, 'save')) return
     const code = refusalCode(error)
     const reload = code !== null && code !== 'PROFILE_NAME_TAKEN' && code !== 'WRONG_OWNER'
     const next = reload ? await reread() : undefined

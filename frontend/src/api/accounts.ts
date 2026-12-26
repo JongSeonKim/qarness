@@ -20,7 +20,7 @@ const knownSessionKey = 'qarness-web:session-reviewed'
  * `unannounced`는 쓰기가 만료로 거절돼 지웠고 세션을 다시 읽으라고 아직 알리지 않은 것이다.
  */
 let cleared: false | 'announced' | 'unannounced' = false
-/** 이 탭의 계정을 새로 정한 횟수다. 그 전에 보낸 요청의 만료 응답은 지금 계정에 적용하지 않는다. */
+/** 이 탭의 계정을 새로 정하거나 버린 횟수다. 그 전에 보낸 요청의 만료와 로그인 응답은 지금 계정에 적용하지 않는다. */
 let generation = 0
 
 export function mayRestoreSession() {
@@ -32,11 +32,146 @@ function noteSession(full: boolean) {
   else localStorage.removeItem(knownSessionKey)
 }
 
+/** 다른 탭이 일반 세션을 읽었음을 알린다. 이 탭이 만료를 알고 지운 표시가 다시 생긴 때다. */
+export function onSessionKnown(listener: () => void) {
+  const changed = (event: StorageEvent) => {
+    if (event.key === knownSessionKey && event.newValue === 'true') listener()
+  }
+  window.addEventListener('storage', changed)
+  return () => window.removeEventListener('storage', changed)
+}
+
 export function tabUser() {
   return sessionStorage.getItem(tabUserKey)
 }
 
+/** 만료된 뒤에도 화면을 두어 지킬 입력과 그 입력을 쓴 계정이다. 저장하지 않은 입력이 있는 화면마다 하나씩 둔다. */
+const protectedInputs = new Map<symbol, string | null>()
+
+/** 이 화면에 저장하지 않은 입력이 있음을 알린다. 돌려준 함수를 부르면 거둔다. */
+export function protectInput() {
+  const token = Symbol('input')
+  protectedInputs.set(token, tabUser())
+  return () => void protectedInputs.delete(token)
+}
+
+/** 입력을 지키느라 화면을 덮은 것이다. */
+interface Hold {
+  readonly userId: string
+  /**
+   * `waiting`은 같은 계정의 로그인을 기다리는 동안이다. 조회는 보내지 않고 기다린다.
+   * `confirming`은 그 계정의 지금 권한을 확인하는 동안이고, `lifted`는 덮개를 걷은 뒤다.
+   */
+  phase: 'waiting' | 'confirming' | 'lifted'
+  /** 같은 계정으로 다시 로그인했으면 true, 입력을 버렸으면 false다. */
+  readonly resumed: Promise<boolean>
+  settle: (resumed: boolean) => void
+  /** 만료로 거절됐거나 덮여 있어 보내지 않은 쓰기다. 덮개를 걷은 뒤에 알린다. */
+  unsent: UnsentAction | null
+}
+export type UnsentAction = 'save' | 'create'
+let hold: Hold | null = null
+
+/** 답을 기다리는 조회와 그 조회를 보낸 계정이다. */
+const openReads = new Map<AbortController, string>()
+
+function holdInput(userId: string) {
+  if (!isInputHeld()) {
+    let settle!: Hold['settle']
+    const resumed = new Promise<boolean>((resolve) => {
+      settle = resolve
+    })
+    hold = { userId, phase: 'waiting', resumed, settle, unsent: isCovered() ? hold!.unsent : null }
+  }
+  // 덮기 전에 보낸 조회의 답은 쓰지 않는다. 다시 로그인한 뒤 새로 보낸다.
+  for (const [read, sender] of openReads) if (sender === userId) read.abort(hold)
+}
+
+/** 화면을 덮고 다시 로그인하기를 기다린다. */
+export function isInputHeld() {
+  return hold?.phase === 'waiting'
+}
+
+/** 화면이 덮여 있다. 쓰기를 보내지 않는다. */
+export function isCovered() {
+  return hold !== null && hold.phase !== 'lifted'
+}
+
+/** 이 탭의 계정이 `userId`다. 그 계정의 입력을 지키며 다시 로그인하기를 기다리는 동안도 그렇다. */
+export function keepsAccount(userId: string) {
+  return tabUser() === userId || (isInputHeld() && hold?.userId === userId)
+}
+
+/** 앞선 쓰기에 이어 보내도 되는지다. 시작한 계정이 이 탭의 계정이고 화면이 덮여 있지 않아야 한다. */
+export function mayFollowUp(userId: string) {
+  return tabUser() === userId && !isCovered()
+}
+
+/** 기다림을 끝낸다. 기다리던 계정으로 로그인했으면 멈춘 조회를 보내고, 아니면 모두 거절하고 덮개를 버린다. */
+export function settleHold(userId: string | null) {
+  if (!hold || !isCovered()) return
+  const resumed = hold.userId === userId
+  hold.settle(resumed)
+  if (resumed) {
+    hold.phase = 'confirming'
+    return
+  }
+  hold = null
+  generation += 1
+}
+
+/** 지금 확인할 덮개다. */
+export function currentCover(): object | null {
+  return hold?.phase === 'confirming' ? hold : null
+}
+
+/** 권한을 확인한 덮개를 걷는다. 확인하는 사이 다시 만료됐으면 걷지 않고 false를 준다. */
+export function liftCover(cover: object | null) {
+  if (!cover || cover !== currentCover()) return false
+  hold!.phase = 'lifted'
+  return true
+}
+
+let unsentNoted: (() => void) | null = null
+
+/** 덮개를 걷은 뒤에야 거절된 쓰기를 맡았음을 알린다. */
+export function onUnsent(listener: () => void) {
+  unsentNoted = listener
+  return () => {
+    if (unsentNoted === listener) unsentNoted = null
+  }
+}
+
+/**
+ * `userId`의 쓰기가 만료로 거절됐으면 맡아 둔다. 맡았으면 화면은 따로 알리지 않는다. 그사이 다른 계정의 화면을
+ * 덮었으면 맡지 않는다.
+ */
+export function noteUnsent(error: unknown, userId: string, action: UnsentAction) {
+  if (hold?.userId !== userId || !keepsAccount(userId) || !isSessionExpired(error)) return false
+  hold.unsent = action
+  if (!isCovered()) unsentNoted?.()
+  return true
+}
+
+/** 맡아 둔 쓰기를 한 번만 돌려준다. */
+export function takeUnsent() {
+  const action = hold?.unsent ?? null
+  if (hold) hold.unsent = null
+  return action
+}
+
+async function waitForLogin(waiting: Hold, signal: AbortSignal | undefined) {
+  signal?.throwIfAborted()
+  const cancelled = new Promise<never>((_, reject) => {
+    signal?.addEventListener('abort', () => reject(signal.reason as Error), { once: true })
+  })
+  const resumed = await Promise.race([waiting.resumed, cancelled])
+  // 그사이 다른 계정이 로그인했으면 그 계정으로 보내지 않는다.
+  if (!resumed || tabUser() !== waiting.userId) throw new AccountError('SESSION_EXPIRED', 0, 401)
+}
+
 export function resetTabUserPage() {
+  settleHold(null)
   cleared = false
   generation += 1
 }
@@ -54,13 +189,18 @@ function forgetTabUser(mark: typeof cleared) {
 }
 
 function adoptTabUser(userId: string) {
-  if (tabUser() !== null || cleared) return
+  if (tabUser() !== null) return
+  // 입력을 지키는 동안 다른 탭에서 같은 계정이 로그인하면 이어 쓴다.
+  if (cleared && !(isInputHeld() && hold?.userId === userId)) return
   setTabUser(userId)
 }
 
+/** 로그아웃의 답을 기다리는 동안이다. */
+let signingOut: Promise<void> | null = null
+
 let readRefused: (() => void) | null = null
 
-/** 이 탭의 계정으로 조회할 수 없음을 알린다. 받은 쪽이 개인 데이터를 지우고 세션을 다시 읽는다. */
+/** 이 탭의 계정으로 조회할 수 없음을 알린다. 받은 쪽이 세션을 다시 읽고, 지킬 입력이 없으면 개인 데이터를 지운다. */
 export function onReadRefused(listener: () => void) {
   readRefused = listener
   return () => {
@@ -101,27 +241,35 @@ export function isAccessDenied(error: unknown) {
   return error instanceof AccountError && accessDeniedCodes.has(error.code)
 }
 
+export function isSessionExpired(error: unknown) {
+  return error instanceof AccountError && error.code === 'SESSION_EXPIRED'
+}
+
 export function isSessionFailure(error: unknown) {
   return (
     error instanceof AccountError && (error.code === 'SESSION_EXPIRED' || error.code === 'PASSWORD_CHANGE_REQUIRED')
   )
 }
 
-async function send(
+async function send<T>(
+  parse: (response: Response) => Promise<T>,
   path: string,
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE',
   body?: object,
   signal?: AbortSignal,
   idempotencyKey?: string,
-): Promise<Response> {
+): Promise<T> {
+  // `GET /me`는 지금 세션의 계정을 알아내는 요청이라 ID 없이 보낸다.
+  const identify = method === 'GET' && path === '/me'
+  const read = method === 'GET' && !identify
+  if (read && hold && isInputHeld()) await waitForLogin(hold, signal)
+  // 덮은 동안에는 쓰기를 보내지 않는다. 만료로 거절된 것과 같게 다룬다.
+  if (method !== 'GET' && path !== '/login' && isCovered()) throw new AccountError('SESSION_EXPIRED', 0, 401)
   const headers = new Headers()
   if (body) headers.set('Content-Type', 'application/json')
   if (idempotencyKey) headers.set('Idempotency-Key', idempotencyKey)
   const user = tabUser()
   const sentIn = generation
-  // `GET /me`는 지금 세션의 계정을 알아내는 요청이라 ID 없이 보낸다.
-  const identify = method === 'GET' && path === '/me'
-  const read = method === 'GET' && !identify
   // ID를 지운 뒤 화면이 바뀌기 전에 나간 조회가 새 계정의 값을 받지 않게 보내지 않는다.
   if (read && !user) {
     if (cleared === 'unannounced') {
@@ -132,19 +280,30 @@ async function send(
   }
   if (user && !identify) headers.set('X-QA-User', user)
 
-  const response = await fetch(new URL('/api/v1/console' + path, window.location.origin), {
-    credentials: 'same-origin',
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-    signal,
-  })
-  if (!response.ok) {
+  /** 화면을 덮으면 끊는다. */
+  const covering = new AbortController()
+  if (read && user) openReads.set(covering, user)
+  try {
+    const response = await fetch(new URL('/api/v1/console' + path, window.location.origin), {
+      credentials: 'same-origin',
+      method,
+      headers,
+      body: body ? JSON.stringify(body) : undefined,
+      signal: read ? AbortSignal.any([covering.signal, ...(signal ? [signal] : [])]) : signal,
+    })
+    if (response.ok) return await parse(response)
+
     const error = (await response.json().catch(() => null)) as ContractError | null
+    const expired = error?.code === 'SESSION_EXPIRED'
+    // 로그아웃을 눌렀으면 만료로 다루지 않고 그 답을 기다린다. 로그아웃하지 못했을 때만 만료로 처리한다.
+    if (expired && signingOut && path !== '/session') await signingOut
     const current = sentIn === generation && user === tabUser()
-    if (error?.code === 'SESSION_EXPIRED' && !signal?.aborted && current) {
-      forgetTabUser(user !== null && (method === 'GET' ? 'announced' : 'unannounced'))
-      if (read) readRefused?.()
+    if (expired && !signal?.aborted && current) {
+      const held = user !== null && [...protectedInputs.values()].includes(user)
+      forgetTabUser(user !== null && (method === 'GET' || held ? 'announced' : 'unannounced'))
+      if (held) holdInput(user)
+      // 세션 조회의 거절은 그 조회를 부른 쪽이 처리한다.
+      if (read || (held && !identify)) readRefused?.()
     }
     throw new AccountError(
       error?.code ?? 'UNAVAILABLE',
@@ -152,8 +311,13 @@ async function send(
       response.status,
       typeof error?.code === 'string',
     )
+  } catch (error) {
+    if (!covering.signal.aborted) throw error
+  } finally {
+    openReads.delete(covering)
   }
-  return response
+  await waitForLogin(covering.signal.reason as Hold, signal)
+  return send(parse, path, method, body, signal, idempotencyKey)
 }
 
 export async function consoleRequest<T>(
@@ -163,25 +327,42 @@ export async function consoleRequest<T>(
   signal?: AbortSignal,
   idempotencyKey?: string,
 ): Promise<T> {
-  const response = await send(path, method, body, signal, idempotencyKey)
-  return (response.status === 204 ? undefined : await response.json()) as T
+  return send(
+    async (response) => (response.status === 204 ? undefined : await response.json()) as T,
+    path,
+    method,
+    body,
+    signal,
+    idempotencyKey,
+  )
 }
 
 /** 파일 원본을 읽는다. 세션과 실패는 JSON 조회와 같게 처리한다. */
 export async function consoleFile(path: string, signal: AbortSignal) {
-  const response = await send(path, 'GET', undefined, signal)
-  return response.blob()
+  return send((response) => response.blob(), path, 'GET', undefined, signal)
 }
 
+/** 로그인한다. 답을 기다리는 사이 이 탭의 계정이 바뀌었거나 입력을 버렸으면 늦은 답을 버리고 `null`을 준다. */
 export async function login(input: Login) {
+  const sentIn = generation
   const result = await consoleRequest<LoginResult>('/login', 'POST', input)
+  if (sentIn !== generation) return null
   setTabUser(result.userId)
   return result
 }
 
 export async function logout() {
-  await consoleRequest<void>('/session', 'DELETE')
-  forgetTabUser('announced')
+  let answered!: () => void
+  signingOut = new Promise((resolve) => {
+    answered = resolve
+  })
+  try {
+    await consoleRequest<void>('/session', 'DELETE')
+    forgetTabUser('announced')
+  } finally {
+    signingOut = null
+    answered()
+  }
 }
 
 export async function me(signal: AbortSignal) {

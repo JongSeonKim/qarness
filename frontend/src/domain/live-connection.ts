@@ -107,6 +107,8 @@ export function createLiveConnection(client: QueryClient, user: string) {
   let phase: Phase = 'connecting'
   let state: LiveState = { lost: false, reconnecting: false, lostAsOf: 0, ready: false }
   let running = false
+  /** 다시 로그인하기를 기다린다. 신호 연결을 열지 않는다. */
+  let paused = false
   /** 연 연결의 프로젝트다. 개인 신호만 받으면 null, 연 적이 없으면 undefined다. */
   let project: string | null | undefined
   let close: (() => void) | null = null
@@ -297,7 +299,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
 
   function schedule(now: boolean) {
     clearTimeout(reopening)
-    if (!onlineManager.isOnline()) return
+    if (paused || !onlineManager.isOnline()) return
     // 바로 여는 것은 간격의 차례에 넣지 않는다.
     const seconds = now ? 0 : reopenSeconds[Math.min(failures++, reopenSeconds.length - 1)]!
     reopening = setTimeout(connect, seconds * 1000)
@@ -447,7 +449,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
 
   /** 구독하는 화면이 바뀌었다. 같은 범위면 연결을 둔다. */
   function reconcile() {
-    if (!running) return
+    if (!running || paused) return
     const follow = wanted()
     const next = follow?.project ?? null
     if (next === project) return
@@ -510,6 +512,16 @@ export function createLiveConnection(client: QueryClient, user: string) {
       if (!onlineManager.isOnline()) drop()
       queueMicrotask(reconcile)
     },
+    /** 세션이 끝난 동안 연결과 다시 열기를 멈춘다. */
+    pause() {
+      paused = true
+      disconnect()
+    },
+    /** 다시 로그인했다. 바로 다시 열고 열린 화면을 모두 읽는다. */
+    resume() {
+      paused = false
+      if (running) drop({ now: true })
+    },
     stop() {
       running = false
       disconnect()
@@ -528,7 +540,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
     },
     /** 화면의 조회가 서버에 닿지 않았다. */
     unreachable() {
-      if (running && !isLost()) drop()
+      if (running && !paused && !isLost()) drop()
     },
     mute: highlights.mute,
     takeFlash: highlights.takeFlash,

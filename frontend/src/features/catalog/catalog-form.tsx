@@ -4,9 +4,10 @@ import { cn } from 'cn'
 import type { FormEvent, ReactNode, Ref } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { AccountError } from '@/api/accounts'
+import { AccountError, noteUnsent } from '@/api/accounts'
 import { catalogDetailQueryKey, catalogError } from '@/api/catalog'
 import type { ProjectView } from '@/api/schema.gen'
+import { confirmSession, useEnvironment } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
@@ -355,6 +356,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
 }) {
   const client = useQueryClient()
   const navigate = useNavigate()
+  const { reloadSession } = useEnvironment()
   const formRef = useRef<HTMLFormElement>(null)
   const compareButton = useRef<HTMLButtonElement>(null)
   const [pending, setPending] = useState(false)
@@ -446,7 +448,8 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   function handleSaveFailure(error: unknown) {
     const stale = error instanceof AccountError && error.code === 'STALE_REVISION'
     if (stale) void invalidate()
-    if (!mounted.current) return
+    if (!mounted.current || noteUnsent(error, userId, creating ? 'create' : 'save')) return
+    confirmSession(error, userId, reloadSession)
     const handled = stale ? beginConflict() : (onError?.(error) ?? false)
     if (!handled) {
       setActionError(error)

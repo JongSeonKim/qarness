@@ -3,7 +3,14 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { ChevronLeft, Clock, InboxIcon, type LucideIcon, Search, TriangleAlert } from 'lucide-react'
 import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 
-import { AccountError } from '@/api/accounts'
+import {
+  AccountError,
+  isSessionExpired,
+  keepsAccount,
+  mayFollowUp,
+  noteUnsent,
+  type UnsentAction,
+} from '@/api/accounts'
 import {
   catalogError,
   createProject,
@@ -15,6 +22,7 @@ import {
 } from '@/api/catalog'
 import type { ManagedProject, ProjectDetail, TargetInput } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
+import { confirmSession, useEnvironment } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
@@ -23,6 +31,7 @@ import { formText, lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
+import { useMountedRef } from '@/ui/use-mounted-ref'
 
 import { CategoryCard } from './category-card'
 
@@ -236,16 +245,23 @@ export function NewProject({ userId }: { userId: string }) {
   const [dirty, setDirty] = useState(false)
   const container = useRef<HTMLDivElement>(null)
   const submitting = useRef(false)
+  const mounted = useMountedRef()
+  const { reloadSession } = useEnvironment()
+  /** 지금 보내는 쓰기다. */
+  const sending = useRef<UnsentAction>('create')
   const action = useMutation({
     mutationFn: async (form: FormData) => {
       let id = created
       if (id === null) {
         id = (await createProject({ name: formText(form, 'name'), key: formText(form, 'key') })).id
         setCreated(id)
+        sending.current = 'save'
         void client.invalidateQueries({ queryKey: projectList(userId).queryKey })
       }
       const url = formText(form, 'url').trim()
       if (url) {
+        // 만드는 사이 계정이 바뀌었거나 화면이 덮였으면 이어 보내지 않는다.
+        if (!mayFollowUp(userId)) throw new AccountError('SESSION_EXPIRED', 0, 401)
         await saveTargets(id, {
           expectedVersion: 0,
           targets: [{ name: formText(form, 'target'), url, kind: 'none' }],
@@ -255,13 +271,19 @@ export function NewProject({ userId }: { userId: string }) {
       return id
     },
     onSuccess: async (id) => {
+      if (!mounted.current || !keepsAccount(userId)) return
       await navigate({ to: '/admin/projects/$projectId', params: { projectId: id }, ignoreBlocker: true })
+    },
+    onError: (error) => {
+      if (!noteUnsent(error, userId, sending.current)) confirmSession(error, userId, reloadSession)
     },
     onSettled: () => {
       submitting.current = false
     },
   })
   const pending = action.isPending
+  // 만료로 거절된 쓰기는 다시 로그인한 뒤에 알린다.
+  const failure = isSessionExpired(action.error) ? '' : catalogError(action.error)
   const refusal = refusalNotice(access.error)
   const accessError = access.isError && !refusal
   const showForm = !blocked && access.data !== undefined
@@ -336,10 +358,10 @@ export function NewProject({ userId }: { userId: string }) {
                 </label>
               </div>
             </fieldset>
-            {action.isError && (
+            {action.isError && (created !== null || failure !== '') && (
               <p role="alert">
                 {created ? '프로젝트를 만들었습니다. 테스트 대상만 다시 저장할 수 있습니다. ' : ''}
-                {catalogError(action.error)}
+                {failure}
               </p>
             )}
             <div className="flex items-center gap-3">
@@ -395,6 +417,7 @@ function Targets({
   const [draft, setDraft] = useState<TargetsDraft | null>(null)
   const [conflict, setConflict] = useState<TargetsConflict | null>(null)
   const [accountOpen, setAccountOpen] = useState<number | null>(null)
+  const { reloadSession } = useEnvironment()
   const submitting = useRef(false)
   const reloading = useRef(false)
   const mounted = useRef(true)
@@ -440,6 +463,8 @@ function Targets({
       setConflict(null)
     },
     onError: (error, body) => {
+      if (noteUnsent(error, userId, 'save')) return
+      confirmSession(error, userId, reloadSession)
       if (!(error instanceof AccountError) || error.code !== 'STALE_REVISION') return
       void client.invalidateQueries({ queryKey: projectDetail(userId, item.id).queryKey })
       if (!mounted.current) return
@@ -671,7 +696,9 @@ function Targets({
           테스트 대상 저장
         </Button>
       </div>
-      {action.isError && !staleError && <p role="alert">{catalogError(action.error)}</p>}
+      {action.isError && !staleError && !isSessionExpired(action.error) && (
+        <p role="alert">{catalogError(action.error)}</p>
+      )}
       {action.isSuccess && !conflictLocked && <p role="status">테스트 대상을 저장했습니다.</p>}
     </form>
   )
@@ -720,6 +747,9 @@ export function ProjectEditor({
       })
       void client.invalidateQueries({ queryKey: detailKey })
       void client.invalidateQueries({ queryKey: projectList(userId).queryKey })
+    },
+    onError: (error) => {
+      if (!noteUnsent(error, userId, 'save')) confirmSession(error, userId, reloadSession)
     },
   })
   const failed = query.isError
@@ -780,7 +810,9 @@ export function ProjectEditor({
                   </Button>
                 </div>
               </form>
-              {mutation.isError && <p role="alert">{catalogError(mutation.error)}</p>}
+              {mutation.isError && !isSessionExpired(mutation.error) && (
+                <p role="alert">{catalogError(mutation.error)}</p>
+              )}
               <dl className="rounded-lg border bg-white p-4">
                 <dt>TC 번호 앞글자</dt>
                 <dd className="font-semibold">{item.key}</dd>

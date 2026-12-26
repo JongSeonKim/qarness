@@ -321,6 +321,66 @@ test('만들고 실행에서 접수가 거절되면 회차를 다시 만들지 �
   expect(sent).toHaveLength(1)
 })
 
+test.each(['덮은 동안', '권한을 확인하는 동안'])(
+  '만들고 실행하다 만료되고 %s 회차가 만들어지면 실행을 보내지 않고 상세에서 알린다',
+  async (when) => {
+    let signedIn = true
+    const creating = holdRequest()
+    const access = holdRequest()
+    serve()
+    server.use(
+      http.get(path + '/round-options', () => HttpResponse.json(options)),
+      http.post(path + '/rounds', async () => {
+        await creating.waitForRelease()
+        return HttpResponse.json(created, { status: 201 })
+      }),
+      http.get(endpoint('/me'), () => (signedIn ? undefined : refusal('SESSION_EXPIRED', 401))),
+      http.get(endpoint('/projects'), () => (signedIn ? undefined : refusal('SESSION_EXPIRED', 401))),
+      http.post(endpoint('/login'), () => {
+        signedIn = true
+        return HttpResponse.json<LoginResult>({ userId: user.id, mustChangePassword: false })
+      }),
+    )
+    const sent = receive()
+    const page = show('/rounds/new?project=QA')
+    await page.input.type(await screen.findByRole('textbox', { name: 'SUT 버전' }), 'v1')
+    await page.input.click(screen.getByRole('checkbox', { name: /QA-001/ }))
+    const run = screen.getByRole('button', { name: '만들고 실행 (1)' })
+    await waitFor(() => expect(run).toHaveAttribute('aria-disabled', 'false'))
+    await page.input.click(run)
+    const dialog = await screen.findByRole('dialog', { name: '회차를 만들고 실행할까요?' })
+    await within(dialog).findByRole('table')
+    await page.input.click(within(dialog).getByRole('button', { name: '만들고 실행' }))
+    await creating.started
+    signedIn = false
+    act(() => void page.queryClient.refetchQueries({ queryKey: ['projects'] }))
+    const relogin = await screen.findByRole('dialog', { name: '로그인 세션이 만료되었습니다' })
+    const finish = () =>
+      act(async () => {
+        creating.release()
+        await new Promise((resolve) => setTimeout(resolve, 30))
+      })
+    if (when === '덮은 동안') await finish()
+    server.use(
+      http.get(endpoint('/projects'), async () => {
+        await access.waitForRelease()
+        return undefined
+      }),
+    )
+    await page.input.type(within(relogin).getByLabelText('암호'), 'right-password')
+    await page.input.click(within(relogin).getByRole('button', { name: '로그인' }))
+    await access.started
+    if (when === '권한을 확인하는 동안') await finish()
+    expect(relogin).toBeVisible()
+    access.release()
+    await waitFor(() => expect(relogin).not.toBeInTheDocument())
+    expect(await screen.findByText('실행하지 못했습니다. 다시 시도하세요.')).toBeVisible()
+    expect(page.router.state.location.pathname).toBe('/rounds/12')
+    expect(screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' })).toBeChecked()
+    expect(sent).toHaveLength(0)
+  },
+)
+
 test('만들고 실행에서 다시 읽기에 실패한 뒤 바뀐 프로필을 읽으면 알리고 다시 눌러야 만든다', async () => {
   let creations = 0
   const state = serve()

@@ -98,6 +98,18 @@ if (!Element.prototype.scrollTo) {
   }
 }
 
+if (!('showModal' in HTMLDialogElement.prototype)) {
+  // jsdom에는 모달이 없다. 아래 화면의 비활성과 초점은 실제 브라우저에서 확인한다.
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true
+    },
+    close(this: HTMLDialogElement) {
+      this.open = false
+    },
+  })
+}
+
 if (!globalThis.ResizeObserver) {
   globalThis.ResizeObserver = class ResizeObserver {
     // jsdom에는 레이아웃 관측이 없다.

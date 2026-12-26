@@ -1,0 +1,27 @@
+{
+  "source": "qarness-bmad b3a19ff 단일 저장소·첫 배포 에픽의 contract-tests.yaml",
+  "tab_unsaved_input": [
+    [["read:none"], null, "cover", true],
+    [["write:none"], null, "cover", true],
+    [["me:none"], null, "cover", true],
+    [["read:none", "me:none"], null, "cover", true],
+    [["read:none", "me:failed"], null, "cover", true],
+    [["read:none", "me:A"], "A", "app", true],
+    [["read:none", "login:A", "me:A"], "A", "app", true],
+    [["read:none", "login:A", "me:failed"], "A", "cover", true],
+    [["read:none", "me:A", "read:none"], null, "cover", true],
+    [["read:B"], null, "cover", true],
+    [["read:B", "me:B"], null, "login", false],
+    [["read:none", "me:B"], null, "login", false],
+    [["read:none", "me:B", "me:A"], null, "login", false],
+    [["read:none", "login:A", "me:B"], "A", "login", false],
+    [["me:B"], "A", "login", false],
+    [["read:none", "me:restricted"], null, "password_change", false],
+    [["read:none", "login:A", "me:restricted"], "A", "password_change", false],
+    [["read:none", "switch"], null, "login", false],
+    [["read:none", "switch", "me:A"], null, "login", false],
+    [["read:none", "switch", "login:B", "me:B"], "B", "app", false],
+    [["read:none", "page", "me:A"], "A", "app", false],
+    [["logout", "me:A"], null, "login", false]
+  ]
+}

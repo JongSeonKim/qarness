@@ -11,10 +11,23 @@ import { useRetryCountdown } from '@/ui/use-retry-countdown'
 
 type Notice = { kind: 'danger'; message: string } | { kind: 'warning'; message: string } | { kind: 'rate-limited' }
 
-export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
+/** 로그인 폼과 오류 안내다. `fixedEmail`을 주면 그 계정으로만 다시 로그인한다. */
+export function SignInForm({
+  fixedEmail,
+  locked = false,
+  onPendingChange,
+  onSignedIn,
+}: {
+  fixedEmail?: string
+  /** 보내는 중이 아니어도 잠근다. */
+  locked?: boolean
+  onPendingChange?: (pending: boolean) => void
+  onSignedIn: () => Promise<void>
+}) {
   const [email, setEmail] = useState('')
   const [notice, setNotice] = useState<Notice | null>(null)
-  const [pending, setPending] = useState(false)
+  const [sending, setSending] = useState(false)
+  const pending = sending || locked
   const { remaining, start: startCountdown, reset: resetCountdown } = useRetryCountdown()
   const passwordInput = useRef<HTMLInputElement>(null)
   const noticeBox = useRef<HTMLDivElement>(null)
@@ -28,20 +41,26 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
     else noticeBox.current?.focus()
   })
 
+  function mark(value: boolean) {
+    setSending(value)
+    onPendingChange?.(value)
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
     const data = new FormData(form)
     const submittedEmail = formText(data, 'email')
     const submittedPassword = formText(data, 'password')
-    setPending(true)
+    mark(true)
     setNotice(null)
     resetCountdown()
     setEmail(submittedEmail)
     try {
-      await login({ email: submittedEmail, password: submittedPassword })
+      // 기다리는 사이 이 탭의 계정이 바뀌었으면 늦은 답으로 화면을 바꾸지 않는다.
+      if (!(await login({ email: submittedEmail, password: submittedPassword }))) return
       form.reset()
-      await refresh()
+      await onSignedIn()
     } catch (error) {
       const password = form.elements.namedItem('password')
       if (password instanceof HTMLInputElement) password.value = ''
@@ -67,7 +86,7 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
         focusAfterRender.current = 'password'
       }
     } finally {
-      setPending(false)
+      mark(false)
     }
   }
 
@@ -80,53 +99,70 @@ export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
   const waiting = notice?.kind === 'rate-limited' && remaining > 0
 
   return (
+    <>
+      {notice?.kind === 'danger' && (
+        <Alert ref={noticeBox} tabIndex={-1} variant="danger">
+          <AlertDescription>{notice.message}</AlertDescription>
+        </Alert>
+      )}
+      {notice?.kind === 'warning' && (
+        <Alert ref={noticeBox} tabIndex={-1} variant="warning">
+          <AlertDescription>{notice.message}</AlertDescription>
+        </Alert>
+      )}
+      {notice?.kind === 'rate-limited' && (
+        <Alert variant="danger" role={undefined}>
+          <AlertTitle ref={noticeBox} tabIndex={-1} role="alert">
+            로그인 시도가 너무 많습니다.
+          </AlertTitle>
+          {remaining > 0 && <AlertDescription>{remaining}초 뒤에 다시 로그인하세요.</AlertDescription>}
+        </Alert>
+      )}
+      {!notice || notice.kind === 'danger' ? (
+        <form className="stack" onSubmit={submit}>
+          <label>
+            이메일
+            <Input
+              name="email"
+              autoComplete="username"
+              type="email"
+              required
+              maxLength={254}
+              {...(fixedEmail === undefined ? { defaultValue: email } : { value: fixedEmail, readOnly: true })}
+            />
+          </label>
+          <PasswordField
+            ref={passwordInput}
+            label="암호"
+            name="password"
+            autoComplete="current-password"
+            required
+            readOnly={pending}
+          />
+          <Button disabled={pending}>로그인</Button>
+          {fixedEmail === undefined && (
+            <p className="text-muted-foreground text-xs leading-4">암호를 잊었으면 관리자에게 문의하세요.</p>
+          )}
+        </form>
+      ) : notice?.kind === 'warning' ? (
+        <Button variant="outline" type="button" onClick={returnToForm}>
+          로그인으로
+        </Button>
+      ) : (
+        <Button type="button" disabled={waiting || pending} onClick={returnToForm}>
+          다시 로그인
+        </Button>
+      )}
+    </>
+  )
+}
+
+export function SignIn({ refresh }: { refresh: () => Promise<void> }) {
+  return (
     <EntryCard>
       <div className="stack">
         <h1>로그인</h1>
-        {notice?.kind === 'danger' && (
-          <Alert ref={noticeBox} tabIndex={-1} variant="danger">
-            <AlertDescription>{notice.message}</AlertDescription>
-          </Alert>
-        )}
-        {notice?.kind === 'warning' && (
-          <Alert ref={noticeBox} tabIndex={-1} variant="warning">
-            <AlertDescription>{notice.message}</AlertDescription>
-          </Alert>
-        )}
-        {notice?.kind === 'rate-limited' && (
-          <Alert variant="danger" role={undefined}>
-            <AlertTitle ref={noticeBox} tabIndex={-1} role="alert">
-              로그인 시도가 너무 많습니다.
-            </AlertTitle>
-            {remaining > 0 && <AlertDescription>{remaining}초 뒤에 다시 로그인하세요.</AlertDescription>}
-          </Alert>
-        )}
-        {!notice || notice.kind === 'danger' ? (
-          <form className="stack" onSubmit={submit}>
-            <label>
-              이메일
-              <Input name="email" autoComplete="username" type="email" required maxLength={254} defaultValue={email} />
-            </label>
-            <PasswordField
-              ref={passwordInput}
-              label="암호"
-              name="password"
-              autoComplete="current-password"
-              required
-              readOnly={pending}
-            />
-            <Button disabled={pending}>로그인</Button>
-            <p className="text-muted-foreground text-xs leading-4">암호를 잊었으면 관리자에게 문의하세요.</p>
-          </form>
-        ) : notice?.kind === 'warning' ? (
-          <Button variant="outline" type="button" onClick={returnToForm}>
-            로그인으로
-          </Button>
-        ) : (
-          <Button type="button" disabled={waiting || pending} onClick={returnToForm}>
-            다시 로그인
-          </Button>
-        )}
+        <SignInForm onSignedIn={refresh} />
       </div>
     </EntryCard>
   )

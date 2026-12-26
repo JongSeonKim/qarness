@@ -1,11 +1,14 @@
 import { useBlocker } from '@tanstack/react-router'
-import { useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 
+import { protectInput } from '@/api/accounts'
 import { Button } from '@/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
 
+/** 저장하지 않은 입력이 있는 화면이다. 떠날 때 묻고, 로그인이 만료되면 입력을 지키게 한다. */
 export function LeaveGuard({ dirty, onStay }: { dirty: boolean; onStay?: () => void }) {
   const previous = useRef<HTMLElement | null>(null)
+  useLayoutEffect(() => (dirty ? protectInput() : undefined), [dirty])
   const blocker = useBlocker({
     withResolver: true,
     disabled: !dirty,
