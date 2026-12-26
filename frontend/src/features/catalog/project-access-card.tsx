@@ -42,14 +42,15 @@ export function ProjectAccessCard({ userId, projectId }: { userId: string; proje
       <h2 id={titleId} className="text-base leading-6 font-semibold">
         접근 가능한 사용자
       </h2>
-      {failed ? (
+      {failed && (
         <RetryError
           message="접근 가능한 사용자를 불러오지 못했습니다."
           busy={fetching}
           onRetry={retry}
           restoreFocusWithin="section"
         />
-      ) : hasData ? (
+      )}
+      {!blocked && hasData ? (
         <>
           <ul className="flex flex-col gap-4 text-sm leading-5">
             {members?.map(({ id, email, role }) => (
@@ -64,7 +65,7 @@ export function ProjectAccessCard({ userId, projectId }: { userId: string; proje
           </Link>
         </>
       ) : (
-        <p role="status">접근 가능한 사용자를 불러오는 중</p>
+        !failed && <p role="status">접근 가능한 사용자를 불러오는 중</p>
       )}
     </SectionCard>
   )

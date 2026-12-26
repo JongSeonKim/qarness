@@ -9,7 +9,7 @@ import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import { managedProjects, projectDetail } from '@/api/catalog'
+import { accessList, managedProjects, projectDetail } from '@/api/catalog'
 import type {
   ContractError,
   CurrentUser,
@@ -130,6 +130,32 @@ test('접근 조회를 다시 시도하면 활성 관리자와 할당된 활성 
     'owner@example.org · 관리자',
   ])
   expect(card.getByRole('link', { name: '권한에서 변경' })).toHaveAttribute('href', '/admin/permissions')
+})
+
+test('접근 목록을 다시 읽다가 오류가 나면 목록과 링크 초점을 유지하고 다시 시도할 수 있다', async () => {
+  let unavailable = false
+  server.use(
+    http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json(detail())),
+    http.get(endpoint('/permissions'), () =>
+      unavailable ? contractError('UNAVAILABLE', 503) : HttpResponse.json([adminAccess]),
+    ),
+  )
+  const { input, queryClient } = show(`/admin/projects/${projectId}`)
+  const card = within(await screen.findByRole('region', { name: '접근 가능한 사용자' }))
+  const link = await card.findByRole('link', { name: '권한에서 변경' })
+  link.focus()
+
+  unavailable = true
+  await act(() => queryClient.invalidateQueries({ queryKey: accessList(admin.id).queryKey }))
+
+  expect(await card.findByRole('alert')).toHaveTextContent('접근 가능한 사용자를 불러오지 못했습니다.')
+  expect(card.getByRole('listitem')).toHaveTextContent('owner@example.org · 관리자')
+  expect(link).toHaveFocus()
+
+  unavailable = false
+  await input.click(card.getByRole('button', { name: '다시 시도' }))
+  await waitFor(() => expect(card.queryByRole('alert')).not.toBeInTheDocument())
+  expect(card.getByRole('listitem')).toHaveTextContent('owner@example.org · 관리자')
 })
 
 beforeAll(() => {
