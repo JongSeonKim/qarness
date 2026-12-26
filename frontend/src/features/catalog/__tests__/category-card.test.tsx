@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -106,7 +106,7 @@ async function showCard() {
     </StrictMode>,
   )
   const card = within(await screen.findByRole('region', { name: 'TC 분류' }))
-  return { card, input: userEvent.setup() }
+  return { card, input: userEvent.setup(), router }
 }
 
 async function openCard(categories: () => CategoryItem[]) {
@@ -115,6 +115,88 @@ async function openCard(categories: () => CategoryItem[]) {
   await opened.card.findByRole('table')
   return opened
 }
+
+test.each(['이름 변경', '삭제'])('분류 %s 창 대신 떠나기를 묻고 머무르면 입력과 연 자리를 복원한다', async (action) => {
+  const { card, input, router } = await openCard(() => [order])
+  await input.click(card.getByRole('button', { name: '분류 추가' }))
+  const draft = card.getByLabelText('새 분류 이름')
+  await input.type(draft, '새 분류')
+  const opener = card.getByRole('button', { name: `주문 ${action}` })
+  await input.click(opener)
+  const oldDialog = await screen.findByRole('dialog')
+
+  act(() => {
+    void router.navigate({ to: '/admin/projects' })
+  })
+  const stay = await screen.findByRole('button', { name: '머무르기' })
+  expect(oldDialog).not.toBeInTheDocument()
+  await input.click(stay)
+  await waitFor(() => expect(opener).toHaveFocus())
+  expect(draft).toHaveValue('새 분류')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+test.each(['503', '충돌', '시간 초과', '성공', '성공 중 입력'] as const)(
+  '삭제 응답(%s) 전에 떠나기를 취소하면 결과와 입력이 남는다',
+  async (outcome) => {
+    const started = holdResponse()
+    const answer = holdResponse()
+    let categories = [payment, order]
+    server.use(
+      http.post(endpoint(`${base}/${order.id}/delete`), async () => {
+        started.release()
+        await answer.pending
+        if (outcome === '충돌') {
+          categories = [payment, { ...order, tcCount: 3 }]
+          return refused('STALE_REVISION')
+        }
+        if (!outcome.startsWith('성공')) return refusal('UNAVAILABLE', 503)
+        categories = [payment]
+        return HttpResponse.json({ removedCount: 2 })
+      }),
+    )
+    const { card, input, router } = await openCard(() => categories)
+    await input.click(card.getByRole('button', { name: '분류 추가' }))
+    const draft = card.getByLabelText('새 분류 이름')
+    await input.type(draft, '새 분류')
+    await input.click(card.getByRole('button', { name: '주문 삭제' }))
+    const removal = screen.getByRole('dialog')
+    const deadline = outcome === '시간 초과' ? new AbortController() : null
+    const timeout = deadline && vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+    try {
+      await input.click(within(removal).getByRole('button', { name: '삭제' }))
+      await started.pending
+      act(() => {
+        void router.navigate({ to: '/admin/projects' })
+      })
+      const stay = await screen.findByRole('button', { name: '머무르기' })
+      expect(removal).not.toBeInTheDocument()
+      await input.click(stay)
+      expect(draft).toHaveValue('새 분류')
+      if (outcome === '성공 중 입력') await input.type(draft, ' 입력')
+    } finally {
+      deadline?.abort(new DOMException('', 'TimeoutError'))
+      answer.release()
+      timeout?.mockRestore()
+    }
+    if (outcome.startsWith('성공')) {
+      await waitFor(() => expect(card.queryByRole('button', { name: '주문 삭제' })).not.toBeInTheDocument())
+      if (outcome === '성공 중 입력') {
+        expect(draft).toHaveFocus()
+        await input.keyboard(' 계속')
+        expect(draft).toHaveValue('새 분류 입력 계속')
+      } else {
+        expect(card.getByRole('button', { name: '결제 삭제' })).toHaveFocus()
+      }
+    } else {
+      const row = card.getByRole('row', { name: /주문/ })
+      expect(await within(row).findByRole('alert')).toBeVisible()
+      await input.click(card.getByRole('button', { name: '분류 추가' }))
+      expect(within(row).queryByRole('alert')).not.toBeInTheDocument()
+    }
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  },
+)
 
 test('이름은 정리해 보내고 겹치는 이름은 입력을 남긴 채 입력 아래에 알린다', async () => {
   const bodies: unknown[] = []

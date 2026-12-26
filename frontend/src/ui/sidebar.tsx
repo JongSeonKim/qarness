@@ -38,7 +38,7 @@ interface SidebarContextProps {
   openMobile: boolean
   isNarrow: boolean
   toggleSidebar: (returnTo?: HTMLElement | null) => void
-  closeMobile: () => void
+  closeMobile: (afterClose?: () => void) => void
   restoreFocus: () => void
 }
 
@@ -66,7 +66,9 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
     return () => query.removeEventListener('change', update)
   }, [])
 
-  const closeMobile = React.useCallback(() => {
+  const afterMobileClose = React.useRef<(() => void) | null>(null)
+  const closeMobile = React.useCallback((afterClose?: () => void) => {
+    if (afterClose) afterMobileClose.current = afterClose
     setOpenMobile(false)
   }, [])
 
@@ -74,6 +76,9 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
     const target = returnFocus.current
     returnFocus.current = null
     if (target && document.contains(target)) target.focus({ preventScroll: true })
+    const afterClose = afterMobileClose.current
+    afterMobileClose.current = null
+    afterClose?.()
   }, [])
 
   const toggleSidebar = React.useCallback(
@@ -177,7 +182,7 @@ function Sidebar({ children, activePath }: { children: React.ReactNode; activePa
               size="icon-sm"
               aria-label="사이드바 닫기"
               className="absolute top-[3px] left-[7px]"
-              onClick={closeMobile}
+              onClick={() => closeMobile()}
             >
               <X aria-hidden="true" />
             </Button>
@@ -422,7 +427,7 @@ function SidebarMenuLabel({ className, ...props }: React.ComponentProps<'span'>)
 interface SidebarTopState {
   compact: boolean
   sheet: boolean
-  closeMobile: () => void
+  closeMobile: (afterClose?: () => void) => void
 }
 
 function SidebarTopSlot({ children }: { children: (state: SidebarTopState) => React.ReactNode }) {

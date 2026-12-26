@@ -373,6 +373,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   const [failureCount, setFailureCount] = useState(0)
   const [conflict, setConflict] = useState<CatalogConflict<TDetail> | null>(null)
   const [compareOpen, setCompareOpen] = useState(false)
+  const compareClosedForLeave = useRef(false)
   if (withheld && compareOpen) setCompareOpen(false)
   const failureNotice = useRef<HTMLParagraphElement>(null)
   const submitting = useRef(false)
@@ -599,7 +600,10 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
             pending={pending}
             saveDisabled={saveDisabled}
             compareButton={compareButton}
-            onCompare={() => setCompareOpen(true)}
+            onCompare={() => {
+              compareClosedForLeave.current = false
+              setCompareOpen(true)
+            }}
             onOverwrite={() => void overwrite()}
             onRetry={retryConflict}
             onDiscard={discard}
@@ -613,19 +617,27 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
         )}
         {typeof children === 'function' ? children(pending) : children}
       </form>
-      <LeaveGuard dirty={dirty && !saved} />
+      <LeaveGuard
+        dirty={dirty && !saved}
+        onBlock={() => {
+          if (!compareOpen) return null
+          compareClosedForLeave.current = true
+          setCompareOpen(false)
+          return compareButton.current
+        }}
+      />
       <Dialog
         open={compareOpen && !!conflict?.current}
         onOpenChange={(open) => {
           if (!pending) setCompareOpen(open)
         }}
       >
-        {conflict?.current && compare && (
+        {compareOpen && conflict?.current && compare && (
           <DialogContent
             className="max-w-[min(56rem,calc(100vw_-_2rem))]"
             onCloseAutoFocus={(event) => {
               event.preventDefault()
-              compareButton.current?.focus()
+              if (!compareClosedForLeave.current) compareButton.current?.focus()
             }}
           >
             <DialogHeader>

@@ -1034,6 +1034,7 @@ test('종류, 상태, 제출을 바꾸면 요청과 주소가 맞고 다른 조�
 
 test('같은 승인 요청을 다시 보내면 멱등 키를 재사용한다', async () => {
   const keys: (string | null)[] = []
+  const first = holdResponse()
   let completed = false
   const result: DecisionResult = {
     proposalId,
@@ -1052,13 +1053,26 @@ test('같은 승인 요청을 다시 보내면 멱등 키를 재사용한다', a
     http.post(endpoint(`/proposals/${proposalId}/decision`), async ({ request }) => {
       expect(await request.json()).toEqual({ decision: 'approve' })
       keys.push(request.headers.get('Idempotency-Key'))
-      if (keys.length === 1) return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+      if (keys.length === 1) {
+        await first.pending
+        return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+      }
       completed = true
       return HttpResponse.json(result)
     }),
   )
   const { input } = show(`/proposals/${proposalId}`)
-  await input.click(await screen.findByRole('button', { name: '승인' }))
+  const approve = await screen.findByRole('button', { name: '승인' })
+  approve.focus()
+  await input.keyboard('{Enter}')
+  try {
+    await waitFor(() => expect(approve).toHaveAttribute('aria-disabled', 'true'))
+    expect(approve).toHaveFocus()
+    await input.keyboard('{Enter}')
+    expect(keys).toHaveLength(1)
+  } finally {
+    first.release()
+  }
   expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
   await input.click(screen.getByRole('button', { name: '승인' }))
   expect(await screen.findByRole('link', { name: '브라우저 rev.3 보기' })).toBeVisible()
@@ -2724,7 +2738,7 @@ test('409 응답 전에 사용자가 X로 초점을 옮기면 안내 글과 결�
   )
   const { input } = show(`/proposals/${proposalId}`)
   await input.click(await screen.findByRole('button', { name: '승인' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: '승인' })).toBeDisabled())
+  await waitFor(() => expect(screen.getByRole('button', { name: '승인' })).toHaveAttribute('aria-disabled', 'true'))
   const close = screen.getByRole('link', { name: '닫기 · 제안 목록으로 돌아가기' })
   close.focus()
   expect(close).toHaveFocus()

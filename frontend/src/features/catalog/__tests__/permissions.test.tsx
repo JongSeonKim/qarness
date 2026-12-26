@@ -1403,6 +1403,7 @@ test('권한 충돌 뒤 프로젝트 읽기가 실패하면 다시 시도로 두
   failProjectRead = false
   await input.click(retry)
   await waitFor(() => expect(save).toHaveAttribute('aria-disabled', 'false'))
+  expect(save).toHaveFocus()
   expect(writes).toHaveLength(1)
   expect(dialog.getByRole('checkbox', { name: '프로젝트 B' })).toBeChecked()
   expect(dialog.getByRole('checkbox', { name: '프로젝트 C' })).toBeChecked()

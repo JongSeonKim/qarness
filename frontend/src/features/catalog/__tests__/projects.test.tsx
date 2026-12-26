@@ -724,10 +724,12 @@ test('저장 응답을 기다리는 동안 새 프로젝트 입력을 모두 잠
   ]
   await input.type(fields[0]!, '새 품질')
   await input.type(fields[1]!, 'NEW')
-  await input.click(main.getByRole('button', { name: '만들기' }))
+  fields[1]!.focus()
+  await input.keyboard('{Enter}')
   await requested.pending
   await waitFor(() => {
-    for (const field of fields) expect(field).toBeDisabled()
+    for (const field of fields) expect(field).toHaveProperty('readOnly', true)
+    expect(fields[1]).toHaveFocus()
   })
   expect(main.getByRole('button', { name: '만들기' })).toHaveAttribute('aria-disabled', 'true')
   held.release()
@@ -765,25 +767,25 @@ test('상세에서 대상 저장 응답을 기다리는 동안 대상 입력과 
   const add = main.getByRole('button', { name: '대상 추가' })
   const remove = main.getByRole('button', { name: '대상 제거' })
   const save = main.getByRole('button', { name: '목록 저장' })
-  save.focus()
+  url.focus()
   await input.keyboard('{Enter}')
   await requested.pending
   try {
     await waitFor(() => {
-      expect(name).toBeDisabled()
-      expect(url).toBeDisabled()
-      expect(secret).toBeDisabled()
+      expect(name).toHaveProperty('readOnly', true)
+      expect(url).toHaveProperty('readOnly', true)
+      expect(secret).toHaveProperty('readOnly', true)
       expect(account).toBeDisabled()
       expect(add).toBeDisabled()
       expect(remove).toBeDisabled()
       expect(save).toHaveAttribute('aria-disabled', 'true')
-      expect(save).toHaveFocus()
+      expect(url).toHaveFocus()
     })
   } finally {
     held.release()
   }
   expect(await screen.findByText('테스트 대상 목록을 저장했습니다.')).toBeVisible()
-  expect(save).toHaveFocus()
+  expect(url).toHaveFocus()
 })
 
 test.each([

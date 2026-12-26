@@ -294,6 +294,30 @@ const created: RoundCreated = {
   myProfiles: { tc: null, review: null },
 }
 
+test('회차를 만들고 실행하는 창에서 떠나기를 취소하면 초안을 유지하고 실행 버튼에 초점을 둔다', async () => {
+  serve()
+  server.use(http.get(path + '/round-options', () => HttpResponse.json(options)))
+  const { input, router } = show('/rounds/new?project=QA')
+  const version = await screen.findByRole('textbox', { name: 'SUT 버전' })
+  await input.type(version, 'v1')
+  const tc = screen.getByRole('checkbox', { name: /QA-001/ })
+  await input.click(tc)
+  const run = screen.getByRole('button', { name: '만들고 실행 (1)' })
+  await waitFor(() => expect(run).toHaveAttribute('aria-disabled', 'false'))
+  await input.click(run)
+  const confirm = await screen.findByRole('dialog', { name: '회차를 만들고 실행할까요?' })
+
+  act(() => {
+    void router.navigate({ to: '/rounds' })
+  })
+  const stay = await screen.findByRole('button', { name: '머무르기' })
+  expect(confirm).not.toBeInTheDocument()
+  await input.click(stay)
+  await waitFor(() => expect(run).toHaveFocus())
+  expect(version).toHaveValue('v1')
+  expect(tc).toBeChecked()
+})
+
 test('만들고 실행에서 접수가 거절되면 회차를 다시 만들지 않고 상세에서 알린다', async () => {
   let creations = 0
   serve()

@@ -68,6 +68,8 @@ function PermissionEditor({
 }) {
   const queryClient = useQueryClient()
   const { reloadSession: confirmUserId } = useEnvironment()
+  const heading = useRef<HTMLHeadingElement>(null)
+  const accessSave = useRef<HTMLButtonElement>(null)
   const checkboxPrefix = useId()
   const noticeId = useId()
   const { writeBlocked, blockWrite } = useServerConnection(noticeId)
@@ -118,7 +120,7 @@ function PermissionEditor({
     }
   }, [roleSaved])
 
-  async function refreshAccess() {
+  async function refreshAccess(retryButton?: HTMLButtonElement) {
     if (tabUser() !== currentUserId) return
     const [latestMembers, latestProjects] = await Promise.all([refetchMembers(), refetchProjects()])
     if (latestMembers.isError || latestProjects.isError) {
@@ -128,6 +130,13 @@ function PermissionEditor({
 
     const latest = latestMembers.data?.find(({ id }) => id === member.id)
     const missing = hasUnknownProjects(latestProjects.data ?? [], [...(latest?.projectIds ?? []), ...addedProjectIds])
+    if (!missing && latest && document.activeElement === retryButton) {
+      const needsSave =
+        latest.role !== 'admin' &&
+        (!!accessError || [...projectChanges].some(([id, checked]) => checked !== latest.projectIds.includes(id)))
+      const target = needsSave ? accessSave.current : heading.current
+      target?.focus({ preventScroll: true })
+    }
     setAccessReadError(missing ? catalogError(null) : '')
   }
 
@@ -204,19 +213,19 @@ function PermissionEditor({
     }
   }
 
-  async function submitAccess(retryRead = false) {
-    if (savingRef.current || (!retryRead && (accessUnavailable || blockWrite()))) return
-    if (!retryRead) readback.current = null
+  async function submitAccess(retryButton?: HTMLButtonElement) {
+    if (savingRef.current || (!retryButton && (accessUnavailable || blockWrite()))) return
+    if (!retryButton) readback.current = null
     savingRef.current = true
     setSavingType('access')
-    if (!retryRead) setAccessError('')
+    if (!retryButton) setAccessError('')
     setAccessSaved(false)
     const nextProjectIds = projects.filter(({ id }) => selected.has(id)).map(({ id }) => id)
     try {
       // 체크 목록에 아직 보이지 않는 권한이 있다면 목록만 갱신하고 다시 확인할 기회를 준다.
-      if (retryRead || unknownProjects) {
-        if (!retryRead) setAccessError(accessConflict)
-        await refreshAccess()
+      if (retryButton || unknownProjects) {
+        if (!retryButton) setAccessError(accessConflict)
+        await refreshAccess(retryButton)
         return
       }
       await saveAccess(member.id, { projectIds: nextProjectIds, expectedProjectIds: member.projectIds })
@@ -277,7 +286,9 @@ function PermissionEditor({
       }}
     >
       <DialogHeader>
-        <DialogTitle>권한 설정</DialogTitle>
+        <DialogTitle ref={heading} tabIndex={-1}>
+          권한 설정
+        </DialogTitle>
         <DialogDescription className="break-all">{member.email}</DialogDescription>
       </DialogHeader>
       <ConnectionNotice id={noticeId} />
@@ -350,6 +361,7 @@ function PermissionEditor({
               <Button
                 variant="outline"
                 type="button"
+                ref={accessSave}
                 aria-disabled={saving || accessUnavailable}
                 className={lockedButtonClass}
                 onClick={() => void submitAccess()}
@@ -360,7 +372,11 @@ function PermissionEditor({
             </div>
             {accessError && <p role="alert">{accessError}</p>}
             {accessReadError && (
-              <RetryError message={accessReadError} busy={saving} onRetry={() => void submitAccess(true)} />
+              <RetryError
+                message={accessReadError}
+                busy={saving}
+                onRetry={(event) => void submitAccess(event.currentTarget)}
+              />
             )}
             {accessSaved && <p role="status">프로젝트 접근 범위를 저장했습니다.</p>}
           </>
