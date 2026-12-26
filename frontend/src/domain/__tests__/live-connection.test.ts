@@ -211,6 +211,27 @@ test('숨었던 탭으로 돌아오면 닫고 새로 열어 다시 읽는다', a
   visibility.mockRestore()
 })
 
+test('숨은 동안 연결과 재시도가 실패해도 돌아올 때부터 3초를 센다', async () => {
+  const { live } = await connect()
+  const visibility = vi.spyOn(document, 'visibilityState', 'get')
+  streams.autoOpen = false
+  visibility.mockReturnValue('hidden')
+  document.dispatchEvent(new Event('visibilitychange'))
+  streams.current()!.fail()
+  await pass(1_000)
+  streams.current()!.fail()
+  await pass(4_000)
+  // 복귀 첫 프레임에도 띠가 없어야 하므로 숨은 동안부터 표시하지 않는다.
+  expect(live.state()).toMatchObject({ lost: true, quiet: true })
+  visibility.mockReturnValue('visible')
+  document.dispatchEvent(new Event('visibilitychange'))
+  visibility.mockRestore()
+  await pass(2_999)
+  expect(live.state().quiet).toBe(true)
+  await pass(1)
+  expect(live.state()).toMatchObject({ lost: true, quiet: false })
+})
+
 test('다시 숨었다 돌아와도 첫 복귀에서 3초가 되면 읽는 중인 연결을 알린다', async () => {
   const { live, detail } = await connect()
   const release = holdReads(detail)
@@ -250,6 +271,14 @@ test('다른 조회가 끝나기 전에도 복귀 중 읽기가 실패하면 바
   release()
   await pass()
   expect(live.state().lost).toBe(true)
+})
+
+test('돌아온 순간 브라우저가 오프라인이면 offline 이벤트 전에도 바로 알린다', async () => {
+  const { live } = await connect()
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  returnToTab()
+  online.mockRestore()
+  expect(live.state()).toMatchObject({ lost: true, quiet: false })
 })
 
 test('복귀 중 브라우저가 오프라인이 되면 바로 알리고 다시 열지 않는다', async () => {
