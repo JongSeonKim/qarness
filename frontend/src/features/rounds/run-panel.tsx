@@ -1,7 +1,8 @@
 // 실행 상세(S7)다. 시도 한 건의 머리, 안내, 단계·증거·환경 탭을 보인다.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, Maximize2, Minimize2, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, Maximize2, Minimize2, X } from 'lucide-react'
 import {
+  type KeyboardEvent,
   type MouseEventHandler,
   type ReactNode,
   type RefObject,
@@ -16,7 +17,7 @@ import { acceptedRun, type HaltKind, roundKey, runDetail } from '@/api/rounds'
 import type { Attempt, RoundViewCase, RunDetail, Step } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { StatusMark, VerdictMark } from '@/domain/attempt-marks'
-import { attemptState, stateLabels } from '@/domain/attempt-state'
+import { attemptState, stateLabels, verdictLabels } from '@/domain/attempt-state'
 import { effortName, helpLink, hostLabel } from '@/domain/environment'
 import { useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { Highlight } from '@/domain/highlight'
@@ -25,7 +26,8 @@ import { Alert, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { ClockTime } from '@/ui/clock-time'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/collapsible'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
+import { formatDateTime, formatMonthDayTime } from '@/ui/date-time'
+import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/tooltip'
 
@@ -40,9 +42,6 @@ import { haltRefusal, type HaltRejection, type HaltTarget } from './run-halt-rul
 import { EndedBy, Reason } from './run-parts'
 import { type RunTab, runTabs } from './run-route'
 import { Refusal } from './screen'
-
-/** 시도가 이보다 많으면 선택 상자로 고른다. */
-const toggleLimit = 10
 
 export function RunPanel({
   user,
@@ -207,7 +206,7 @@ export function RunPanel({
 
   return (
     <>
-      <header className="bg-card sticky top-0 z-10 flex flex-col gap-1.5 border-b px-4 py-3 [@media(height<600px)]:static">
+      <header className="bg-card @container sticky top-0 z-10 flex flex-col gap-1.5 border-b px-4 py-3 [@media(height<600px)]:static">
         <div className="flex items-start justify-between gap-2">
           <h2
             ref={title}
@@ -229,7 +228,7 @@ export function RunPanel({
             </IconButton>
           </div>
         </div>
-        {attempts.length > 1 && <AttemptPicker attempts={attempts} value={attemptNo} choose={choose} />}
+        {attempts.length > 1 && <AttemptPicker attempts={attempts} selected={attempt} choose={choose} />}
         <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-4">
           <Highlight cell={`head:${attempt.runId}`} ids={[tc.tcId, attempt.runId]}>
             <StatusMark attempt={attempt} />
@@ -457,57 +456,158 @@ function IconButton({
   )
 }
 
-function AttemptMark({ attempt }: { attempt: Attempt }) {
-  if (attempt.verdict) return <VerdictMark verdict={attempt.verdict} />
-  return attempt.status === 'aborted' ? <span>{stateLabels[attemptState(attempt)]}</span> : null
+const attemptRow =
+  'grid h-8 w-full grid-cols-[2.5rem_8rem_minmax(0,1fr)_14px] items-center gap-3 px-2.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @max-[21rem]:grid-cols-[1.75rem_minmax(0,1fr)_5rem_14px] @max-[21rem]:gap-1.5'
+
+const attemptLabel = (attempt: Attempt) =>
+  attempt.verdict ? verdictLabels[attempt.verdict] : stateLabels[attemptState(attempt)]
+
+function AttemptColumns({ attempt }: { attempt: Attempt }) {
+  return (
+    <>
+      <span className="tabular-nums">#{attempt.attemptNo}</span>
+      <span className="@max-[21rem]:overflow-hidden" title={attemptLabel(attempt)}>
+        {attempt.verdict ? <VerdictMark verdict={attempt.verdict} /> : <StatusMark attempt={attempt} />}
+      </span>
+      <time
+        className="text-muted-foreground text-xs leading-4 whitespace-nowrap tabular-nums"
+        dateTime={attempt.requestedAt}
+        title={formatDateTime(attempt.requestedAt)}
+      >
+        {formatMonthDayTime(attempt.requestedAt)}
+      </time>
+    </>
+  )
 }
 
 function AttemptPicker({
   attempts,
-  value,
+  selected,
   choose,
 }: {
   attempts: Attempt[]
-  value: number
+  selected: Attempt
   choose: (attemptNo: number) => void
 }) {
-  const item = (attempt: Attempt) => (
-    <>
-      #{attempt.attemptNo} <AttemptMark attempt={attempt} />
-    </>
-  )
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(selected.attemptNo)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const newest = attempts.at(-1)!.attemptNo
+  const previousNewest = useRef(newest)
+
+  useLayoutEffect(() => {
+    const node = list.current
+    const previousTop = node?.querySelector<HTMLElement>(`button[value="${previousNewest.current}"]`)
+    // 새 시도가 위에 붙으면 맨 위를 보던 경우에만 새 행을 보여 준다.
+    if (node?.scrollTop && previousTop) node.scrollTop += previousTop.offsetTop
+    previousNewest.current = newest
+  }, [newest])
+
+  function focusRow(attemptNo: number) {
+    const node = list.current
+    const row = node?.querySelector<HTMLButtonElement>(`button[value="${attemptNo}"]`)
+    if (!row || !node) return
+    row.focus({ preventScroll: true })
+    const top = row.offsetTop
+    const bottom = top + row.offsetHeight
+    if (top < node.scrollTop) node.scrollTop = top
+    else if (bottom > node.scrollTop + node.clientHeight) node.scrollTop = bottom - node.clientHeight
+  }
+
+  function closeToTrigger() {
+    setOpen(false)
+    trigger.current?.focus({ preventScroll: true })
+  }
+
+  function move(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Tab') {
+      // Radix의 초점 순환을 건너뛰어 다음 조작으로 이동한다.
+      event.stopPropagation()
+      if (event.shiftKey) {
+        event.preventDefault()
+        closeToTrigger()
+      }
+      return
+    }
+    const index = attempts.findIndex((attempt) => attempt.attemptNo === active)
+    const destinations: Record<string, Attempt | undefined> = {
+      ArrowUp: attempts[index + 1],
+      ArrowDown: attempts[index - 1],
+      Home: attempts.at(-1),
+      End: attempts[0],
+    }
+    const next = destinations[event.key]
+    if (next || event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault()
+      if (next) focusRow(next.attemptNo)
+    }
+  }
+
   return (
-    <div role="group" aria-label="시도" className="flex flex-wrap items-center gap-1.5">
-      <span className="text-muted-foreground text-xs">시도</span>
-      {attempts.length > toggleLimit ? (
-        <Select value={String(value)} onValueChange={(next) => choose(Number(next))}>
-          <SelectTrigger size="sm" aria-label="시도">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {[...attempts].reverse().map((attempt) => (
-              <SelectItem key={attempt.attemptNo} value={String(attempt.attemptNo)}>
-                {item(attempt)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      ) : (
-        attempts.map((attempt) => (
-          <Button
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setActive(selected.attemptNo)
+        setOpen(next)
+      }}
+    >
+      <PopoverTrigger
+        ref={trigger}
+        type="button"
+        aria-haspopup={undefined}
+        aria-label={`시도 #${selected.attemptNo} ${attemptLabel(selected)} · 다른 시도 고르기`}
+        className={`${attemptRow} bg-card max-w-[22rem] rounded-md border`}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' || open) return
+          event.preventDefault()
+          setActive(selected.attemptNo)
+          setOpen(true)
+        }}
+      >
+        <AttemptColumns attempt={selected} />
+        <ChevronDown aria-hidden="true" className={`size-3.5 ${open ? 'rotate-180' : ''}`} />
+      </PopoverTrigger>
+      <PopoverContent
+        inline
+        ref={list}
+        role="group"
+        aria-label="시도"
+        tabIndex={-1}
+        align="start"
+        avoidCollisions={false}
+        className="relative max-h-[274px] w-(--radix-popover-trigger-width) overflow-y-auto overscroll-contain rounded-md p-0 shadow-[0_8px_24px_rgb(0_0_0/12%)] [overflow-anchor:none]"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          focusRow(selected.attemptNo)
+        }}
+        onCloseAutoFocus={(event) => event.preventDefault()}
+        onEscapeKeyDown={(event) => {
+          event.preventDefault()
+          closeToTrigger()
+        }}
+        onKeyDownCapture={move}
+      >
+        {[...attempts].reverse().map((attempt) => (
+          <button
             key={attempt.attemptNo}
             type="button"
-            variant="outline"
-            size="sm"
-            className="aria-pressed:bg-muted aria-pressed:border-foreground"
-            aria-pressed={attempt.attemptNo === value}
-            onClick={() => attempt.attemptNo !== value && choose(attempt.attemptNo)}
+            value={attempt.attemptNo}
+            tabIndex={attempt.attemptNo === active ? 0 : -1}
+            aria-pressed={attempt.attemptNo === selected.attemptNo}
+            aria-label={`#${attempt.attemptNo} ${attemptLabel(attempt)} · ${formatMonthDayTime(attempt.requestedAt)}`}
+            className={`${attemptRow} aria-pressed:bg-muted hover:bg-accent aria-pressed:hover:bg-accent aria-pressed:font-semibold`}
+            onFocus={() => setActive(attempt.attemptNo)}
+            onClick={() => {
+              closeToTrigger()
+              if (attempt.attemptNo !== selected.attemptNo) choose(attempt.attemptNo)
+            }}
           >
-            {item(attempt)}
-          </Button>
-        ))
-      )}
-    </div>
+            <AttemptColumns attempt={attempt} />
+          </button>
+        ))}
+      </PopoverContent>
+    </Popover>
   )
 }
 

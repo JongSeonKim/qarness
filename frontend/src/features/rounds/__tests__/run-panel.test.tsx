@@ -140,6 +140,10 @@ const panel = () => screen.findByRole('region', { name: '실행 상세' })
 const title = () => screen.getByRole('heading', { name: 'QA-001 로그인 검사' })
 const name = () => screen.getByRole('link', { name: 'QA-001 로그인 검사' })
 const tab = (label: string) => screen.getByRole('tab', { name: label })
+const attemptTrigger = (no: number) =>
+  screen.getByRole('button', { name: new RegExp(`^시도 #${no} .*다른 시도 고르기$`) })
+const attemptRow = (no: number) =>
+  within(screen.getByRole('group', { name: '시도' })).getByRole('button', { name: new RegExp(`^#${no} `) })
 
 test('프로바이더 확인 대기에는 그 시도에 고정한 프로바이더를 적는다', async () => {
   // 지금 고른 프로필은 Claude Code다.
@@ -184,15 +188,48 @@ test('주소로 열면 그 시도와 탭을 보이고 새 시도가 생겨도 �
   expect(tab('환경')).toHaveAttribute('aria-selected', 'true')
   expect(title()).toHaveFocus()
 
+  expect(screen.queryByRole('button', { name: /다른 시도 고르기/ })).not.toBeInTheDocument()
+
   state.attempts = [aborted('timeout'), second()]
   changed()
-  const picker = await screen.findByRole('group', { name: '시도' })
-  expect(within(picker).getByRole('button', { name: /^#1/ })).toHaveAttribute('aria-pressed', 'true')
+  const trigger = await screen.findByRole('button', { name: /^시도 #1 .*다른 시도 고르기$/ })
   expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/1')
 
-  await page.input.click(within(picker).getByRole('button', { name: '#2' }))
+  trigger.focus()
+  await page.input.keyboard('{ArrowDown}')
+  expect(attemptRow(1)).toHaveFocus()
+  expect(attemptRow(1)).toHaveAttribute('aria-pressed', 'true')
+
+  state.attempts = [...state.attempts, attempt({ attemptNo: 3, runId: 'dddddddd-0000-4000-8000-000000000003' })]
+  changed()
+  expect(await within(screen.getByRole('group', { name: '시도' })).findByRole('button', { name: /^#3 / })).toBeVisible()
+  expect(attemptRow(1)).toHaveFocus()
+  expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/1')
+
+  await page.input.keyboard('{Home}{ArrowUp}{ArrowDown}')
+  expect(attemptRow(2)).toHaveFocus()
+  await page.input.keyboard('{Enter}')
   await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/2'))
+  expect(attemptTrigger(2)).toHaveFocus()
   expect(tab('환경')).toHaveAttribute('aria-selected', 'true')
+
+  await page.input.keyboard(' ')
+  expect(attemptRow(2)).toHaveFocus()
+  await page.input.tab({ shift: true })
+  expect(attemptTrigger(2)).toHaveFocus()
+  expect(attemptTrigger(2)).toHaveAttribute('aria-expanded', 'false')
+
+  await page.input.keyboard('{Enter}')
+  await page.input.tab()
+  expect(screen.queryByRole('group', { name: '시도' })).not.toBeInTheDocument()
+  expect(attemptTrigger(2)).not.toHaveFocus()
+
+  await page.input.click(attemptTrigger(2))
+  await page.input.keyboard('{Escape}')
+  expect(attemptTrigger(2)).toHaveFocus()
+  expect(attemptTrigger(2)).toHaveAttribute('aria-expanded', 'false')
+  await page.input.keyboard('{Escape}')
+  await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12'))
 })
 
 test('다시 읽어 상태가 바뀌어도 고른 탭과 초점을 지키고, 읽지 못하면 마지막 값을 남긴다', async () => {
@@ -585,7 +622,8 @@ test('다시 읽어도 펼친 단계와 초점을 지키고 시도를 바꾸면 
   expect(kept).toHaveFocus()
   expect(within(await panel()).getByText('조회 관찰')).toBeVisible()
 
-  await page.input.click(within(await panel()).getByRole('button', { name: /^#2/ }))
+  await page.input.click(attemptTrigger(1))
+  await page.input.click(attemptRow(2))
   await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/2'))
   await waitFor(() =>
     expect(
@@ -978,15 +1016,14 @@ test('다른 시도를 열면 거절 상자가 사라진다', async () => {
   const notice = await within(await panel()).findByText('이미 중단을 요청한 실행입니다.')
   expect(alertOf(notice)).toHaveFocus()
 
-  const picker = await screen.findByRole('group', { name: '시도' })
-  await page.input.click(within(picker).getByRole('button', { name: /^#2/ }))
+  await page.input.click(attemptTrigger(1))
+  await page.input.click(attemptRow(2))
   await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/2'))
   await waitFor(() => expect(screen.queryByText('이미 중단을 요청한 실행입니다.')).not.toBeInTheDocument())
-  await page.input.click(
-    within(await screen.findByRole('group', { name: '시도' })).getByRole('button', { name: /^#1/ }),
-  )
+  await page.input.click(attemptTrigger(2))
+  await page.input.click(attemptRow(1))
   await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/1'))
-  await waitFor(async () => expect(within(await panel()).getByText('중단 요청됨')).toBeVisible())
+  await screen.findByRole('button', { name: /^시도 #1 중단 요청됨/ })
   expect(screen.queryByText('이미 중단을 요청한 실행입니다.')).not.toBeInTheDocument()
 })
 
@@ -1189,7 +1226,7 @@ test('취소 창을 연 사이 실행 중으로 바뀐 뒤 닫으면 상세 제�
 test('확인 창을 연 채 다른 시도로 돌아가면 창을 닫는다', async () => {
   serve([startedRun(), second({ status: 'running', startedAt })])
   const page = show(address)
-  await waitFor(async () => expect(within(await panel()).getByText('실행 중')).toBeVisible())
+  await screen.findByRole('button', { name: '실행 중단' })
   act(() => page.router.history.push('/rounds/12/runs/QA-001/2?project=QA'))
   await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/2'))
   await screen.findByRole('button', { name: '실행 중단' })
@@ -1363,9 +1400,9 @@ test.each([
   // 다른 시도의 버튼은 막지 않고, 닫았다가 돌아와도 접수한 시도는 막혀 있다.
   await page.input.click(screen.getByRole('button', { name: '닫기 · 회차 표로 돌아가기' }))
   await page.input.click(await screen.findByRole('link', { name: 'QA-001 로그인 검사' }))
-  const picker = await screen.findByRole('group', { name: '시도' })
   await waitFor(() => expect(screen.getByRole('button', { name: '실행 중단' })).toBeEnabled())
-  await page.input.click(within(picker).getByRole('button', { name: /^#1/ }))
+  await page.input.click(attemptTrigger(2))
+  await page.input.click(attemptRow(1))
   await waitFor(() => expect(button()).toBeDisabled())
   expect(sent).toBe(1)
 
