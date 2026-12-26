@@ -95,7 +95,7 @@ async function flushPromises() {
   })
 }
 
-test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래 화면을 연다', async () => {
+test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래 화면을 연다', async ({ onTestFinished }) => {
   const replacement = 'a1' + '\u{20000}'.repeat(62)
   const overlong = replacement + 'z'
   const submitChange = vi.fn()
@@ -133,6 +133,8 @@ test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래
 
   expect(await screen.findByRole('heading', { name: '암호 변경' })).toBeVisible()
   expect(tabUser()).toBe(adminId)
+  const notice = vi.spyOn(BroadcastChannel.prototype, 'postMessage')
+  onTestFinished(() => notice.mockRestore())
   const passwordField = screen.getByLabelText('새 암호', { exact: true })
   const confirmationField = screen.getByLabelText('새 암호 확인')
   expect(passwordField).toHaveAccessibleDescription('8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.')
@@ -160,6 +162,7 @@ test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래
   expect(await screen.findByRole('table', { name: '사용자' })).toBeVisible()
   expect(await screen.findByRole('button', { name: '사용자 만들기' })).toBeVisible()
   expect(submitChange).toHaveBeenCalledTimes(1)
+  expect(notice.mock.calls).toEqual([[adminId]])
 })
 
 test('새 탭의 암호 변경 안내는 명시적으로 로그아웃할 때만 세션을 종료한다', async () => {

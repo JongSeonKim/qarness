@@ -212,23 +212,62 @@ async def test_silence_moves_the_connection_at_read_time(
     assert (view['slots'] is not None, 'isolation' in view) == (expected == 'connected', expected == 'connected')
 
 
+@pytest.mark.parametrize('close_code', [1000, 1001])
 async def test_a_normally_closed_websocket_is_offline_until_the_next_heartbeat(
     app: FastAPI,
     web: httpx.AsyncClient,
     isolated_db: async_sessionmaker[AsyncSession],
     registered: UUID,
     clock: list[datetime],
+    close_code: int,
 ) -> None:
     """Show a PC that said goodbye as offline, and as connected again once it reports over HTTPS."""
     headers = await issue_session_headers(isolated_db, registered)
-    async with _control(app, web, 'wss') as send:
-        session_id = await _exchange(send, clock, 'hello')
-        await _exchange(send, clock, 'beat-1', session_id)
+    async with await _socket(app) as socket:
+
+        async def send_wss(payload: dict[str, Any]) -> dict[str, Any]:
+            return await _request_over(socket, payload)
+
+        session_id = await _exchange(send_wss, clock, 'hello')
+        await _exchange(send_wss, clock, 'beat-1', session_id)
         assert (await _view(web, headers))['connection'] == 'connected'
+        before_close = await _changes(isolated_db)
+        clock[0] += timedelta(seconds=1)
+        await socket.close(close_code)
     assert (await _view(web, headers))['connection'] == 'offline'
+    assert await _changes(isolated_db) == [*before_close, ('daemon.readiness_changed', 8, before_close[-1][2] + 1)]
     async with _control(app, web, 'https') as send:
         await _exchange(send, clock, 'beat-review-unavailable', session_id)
     assert (await _view(web, headers))['connection'] == 'connected'
+
+
+async def test_closing_a_replaced_websocket_leaves_the_current_session_connected(
+    app: FastAPI,
+    web: httpx.AsyncClient,
+    isolated_db: async_sessionmaker[AsyncSession],
+    registered: UUID,
+    clock: list[datetime],
+) -> None:
+    """A delayed close from the old socket leaves the replacement and its view intact."""
+    headers = await issue_session_headers(isolated_db, registered)
+    async with await _socket(app) as old_socket:
+        _at(clock, 'hello')
+        old_hello = await _request_over(old_socket, _request('hello'))
+        assert old_hello['ok'] is True
+
+        clock[0] += timedelta(seconds=1)
+        async with _control(app, web, 'https') as send:
+            current_hello = await send(_request('hello') | {'request_id': 'replacement'})
+        assert current_hello['ok'] is True
+        current_id = current_hello['body']['session_id']
+        assert current_id != old_hello['body']['session_id']
+        before_close = await _changes(isolated_db)
+
+    async with isolated_db() as db:
+        session = await db.get_one(DaemonSession, (registered, 8))
+        assert (session.session_id, session.closed_at) == (current_id, None)
+    assert (await _view(web, headers))['connection'] == 'connected'
+    assert await _changes(isolated_db) == before_close
 
 
 async def test_an_abnormally_closed_websocket_waits_for_the_silence_limits(

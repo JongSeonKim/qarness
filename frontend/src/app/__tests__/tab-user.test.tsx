@@ -433,6 +433,15 @@ test('다른 탭의 계정 전환을 세션 조회로 알면 이전 계정의 �
   expect(tabUser()).toBe(ids.A)
 })
 
+test('로그인하면 다른 탭에 계정 ID만 한 번 알리고 세션을 읽을 때는 다시 알리지 않는다', async ({ onTestFinished }) => {
+  useSharedCookie()
+  const notice = vi.spyOn(BroadcastChannel.prototype, 'postMessage')
+  onTestFinished(() => notice.mockRestore())
+  await login({ email: users.A.email, password: 'fixture-password' })
+  await me(new AbortController().signal)
+  expect(notice.mock.calls).toEqual([[ids.A]])
+})
+
 test('이전 계정의 로그아웃 성공이 늦게 와도 새로 로그인한 계정의 탭 ID를 지우지 않는다', async () => {
   const received = holdResponse()
   const response = holdResponse()

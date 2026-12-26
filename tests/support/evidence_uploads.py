@@ -1,5 +1,6 @@
 """Upload requests and database helpers shared by console evidence tests."""
 
+import asyncio
 import base64
 
 from typing import TYPE_CHECKING, Any
@@ -12,12 +13,28 @@ from tests.support.evidence_files import sample_png
 from tests.support.execution_reports import output_body, ran_report, step_body, task_key
 
 if TYPE_CHECKING:
+    import pytest
+
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from tests.support.daemon_person import Person
 
 PNG = sample_png()
 TEXT = b'[test] complete\n'
+
+
+def observe_waiters(slots: asyncio.Semaphore, monkeypatch: pytest.MonkeyPatch) -> asyncio.Queue[None]:
+    """Signal each request that reaches a full gate without changing how it waits."""
+    waiting: asyncio.Queue[None] = asyncio.Queue()
+    acquire = slots.acquire
+
+    async def observed() -> bool:
+        if slots.locked():
+            waiting.put_nowait(None)
+        return await acquire()
+
+    monkeypatch.setattr(slots, 'acquire', observed)
+    return waiting
 
 
 def declared_files(given: dict[str, Any]) -> list[str]:
