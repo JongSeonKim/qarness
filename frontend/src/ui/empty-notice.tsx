@@ -10,6 +10,7 @@ export function EmptyNotice({
   role,
   titleClassName,
   bordered = true,
+  focusable,
   action,
 }: {
   icon: LucideIcon
@@ -18,6 +19,7 @@ export function EmptyNotice({
   role?: 'alert' | 'status'
   titleClassName?: string
   bordered?: boolean
+  focusable?: boolean
   action?: ReactNode
 }) {
   const heading = (
@@ -33,7 +35,7 @@ export function EmptyNotice({
           <Icon aria-hidden="true" />
         </EmptyMedia>
         {role ? (
-          <div role={role} className="flex flex-col items-center gap-4">
+          <div role={role} tabIndex={focusable ? -1 : undefined} className="flex flex-col items-center gap-4">
             {heading}
           </div>
         ) : (

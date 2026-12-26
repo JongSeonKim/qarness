@@ -2,10 +2,12 @@ import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-quer
 import { CalendarDays, Clock, InboxIcon, Search, TriangleAlert } from 'lucide-react'
 import { type FormEvent, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
-import { AccountError, users } from '@/api/accounts'
+import { AccountError } from '@/api/accounts'
 import { projectList } from '@/api/catalog'
 import { auditEvents, type AuditFilters } from '@/api/operations'
 import type { AuditEvent, AuditOutcome } from '@/api/schema.gen'
+import { userRoster } from '@/api/user-roster'
+import { useAccessBlocked } from '@/domain/access-blocked'
 import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
@@ -192,7 +194,10 @@ export function Audit({ userId, reloadSession }: { userId: string; reloadSession
   const periodErrorId = useId()
   const queryClient = useQueryClient()
 
-  const usersQuery = useQuery({ queryKey: ['users', userId], queryFn: ({ signal }) => users(signal), retry: false })
+  const roster = userRoster(userId)
+  const usersQuery = useQuery(roster)
+  const { blocked: usersBlocked } = useAccessBlocked(roster.queryKey, usersQuery)
+  const usersUnavailable = usersBlocked || usersQuery.isError
   const projectsQuery = useQuery({ ...projectList(userId), retry: false })
 
   const auditQueryKey = ['audit-events', userId, applied] as const
@@ -264,7 +269,7 @@ export function Audit({ userId, reloadSession }: { userId: string; reloadSession
         event,
         outcome,
         requestId,
-        userId: usersQuery.isError ? '' : userIdFilter,
+        userId: usersUnavailable ? '' : userIdFilter,
         projectId: projectsQuery.isError ? '' : projectIdFilter,
         from: nextFrom,
         to: nextTo,
@@ -304,13 +309,13 @@ export function Audit({ userId, reloadSession }: { userId: string; reloadSession
       </section>
     )
   }
-  const userOptions = usersQuery.isError ? [] : (usersQuery.data ?? [])
+  const userOptions = usersUnavailable ? [] : (usersQuery.data ?? [])
   const projects = projectsQuery.isError ? [] : (projectsQuery.data ?? [])
   const projectNames = projectLabels(projects)
-  const selectedUserId = usersQuery.isError ? '' : userIdFilter
+  const selectedUserId = usersUnavailable ? '' : userIdFilter
   const selectedProjectId = projectsQuery.isError ? '' : projectIdFilter
   const userEmails = new Map<string, string>()
-  if (usersQuery.isSuccess) {
+  if (!usersBlocked && usersQuery.isSuccess) {
     for (const user of usersQuery.data) userEmails.set(user.userId, user.email)
   }
 
@@ -423,7 +428,7 @@ export function Audit({ userId, reloadSession }: { userId: string; reloadSession
             사용자
             <Select
               value={selectedUserId || ALL}
-              disabled={usersQuery.isError}
+              disabled={usersUnavailable}
               onValueChange={(value) => setUserIdFilter(value === ALL ? '' : value)}
             >
               <SelectTrigger aria-label="사용자" className="w-full">

@@ -12,6 +12,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import { tabUser } from '@/api/accounts'
 import type {
+  AuditPage,
   ContractError,
   CurrentUser,
   Issued,
@@ -22,6 +23,7 @@ import type {
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
+import { refusal } from '@/test/contract-error'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
@@ -611,7 +613,73 @@ test('일반 사용자 목록 조회 실패에는 권한 안내가 없다', asyn
   expect(screen.queryByRole('button', { name: '사용자 만들기' })).toBeNull()
 })
 
+test('감사 기록에서 사용자 조회가 거절되면 사용자 화면의 재조회에 실패해도 이전 목록을 숨긴다', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const readStatus = vi.fn()
+  let status = 200
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/audit-events'), () => HttpResponse.json<AuditPage>({ items: [], nextCursor: null })),
+    http.get(endpoint('/users'), () => {
+      readStatus(status)
+      if (status === 200) return HttpResponse.json(roster)
+      const code = status === 403 ? 'FORBIDDEN' : 'UNAVAILABLE'
+      return HttpResponse.json<ContractError>({ code, reason: code, retryable: status === 503 }, { status })
+    }),
+  )
+
+  const input = showRoute('/admin/users', client)
+  expect(await screen.findByRole('table', { name: '사용자' })).toBeVisible()
+
+  status = 403
+  await input.click(screen.getByRole('link', { name: '감사 기록' }))
+  const userFilter = await screen.findByRole('combobox', { name: '사용자' })
+  await waitFor(() => expect(userFilter).toBeDisabled())
+
+  status = 503
+  await input.click(screen.getByRole('link', { name: '사용자' }))
+  await waitFor(() => expect(readStatus).toHaveBeenLastCalledWith(503))
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  expect(screen.getByText('접근 권한이 없습니다.')).toBeVisible()
+  expect(screen.queryByRole('table', { name: '사용자' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '사용자 만들기' })).toBeNull()
+})
+
 const staleNotice = '사용자 정보가 바뀌었습니다. 최신 목록에서 다시 확인하세요.'
+
+test.each([403, 503])('사용자는 다시 시도에 %i 뒤 버튼이 사라지면 화면으로 초점을 옮긴다', async (status) => {
+  let failure = 0
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), () =>
+      failure ? refusal(failure === 403 ? 'FORBIDDEN' : 'UNAVAILABLE', failure) : HttpResponse.json(roster),
+    ),
+  )
+  const input = showRoute('/admin/users', client)
+  await screen.findByRole('table', { name: '사용자' })
+
+  failure = 503
+  const reread = () => act(() => client.invalidateQueries({ queryKey: ['users'] }))
+  await reread()
+  const button = await screen.findByRole('button', { name: '다시 시도' })
+  button.focus()
+
+  failure = status
+  await input.keyboard('{Enter}')
+  if (status === 403) {
+    const notice = await screen.findByRole('alert')
+    expect(notice).toHaveTextContent('접근 권한이 없습니다.')
+    expect(notice).toHaveFocus()
+  } else {
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(button).toHaveFocus()
+    failure = 0
+    await reread()
+    await waitFor(() => expect(button).not.toBeInTheDocument())
+    expect(screen.getByRole('heading', { name: '사용자', level: 1 })).toHaveFocus()
+  }
+})
 
 test('사용자 만들기 요청은 이메일과 고른 프로젝트를 보내고 중복 오류를 입력에 연결한다', async () => {
   const issued: TemporaryPassword = {

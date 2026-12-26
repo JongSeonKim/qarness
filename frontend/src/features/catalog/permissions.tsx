@@ -21,6 +21,7 @@ import {
 } from '@/ui/dialog'
 import { EmptyValue } from '@/ui/empty-value'
 import { lockedButtonClass } from '@/ui/form'
+import { RetryError } from '@/ui/retry-error'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
@@ -33,17 +34,6 @@ function ProjectNames({ member, projects }: { member: UserAccess; projects: Proj
   const names = projects.filter((project) => member.projectIds.includes(project.id)).map((project) => project.name)
   if (names.length === 0) return <EmptyValue />
   return <>{names.join(', ')}</>
-}
-
-function RetryError({ message, busy, onRetry }: { message: string; busy: boolean; onRetry: () => void }) {
-  return (
-    <div className="flex flex-wrap items-center gap-3">
-      <p role="alert">{message}</p>
-      <Button variant="outline" type="button" aria-disabled={busy} className={lockedButtonClass} onClick={onRetry}>
-        다시 시도
-      </Button>
-    </div>
-  )
 }
 
 function hasUnknownProjects(projects: ProjectView[], ids: Iterable<string>) {
