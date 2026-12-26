@@ -37,6 +37,10 @@ export function LeaveGuard({
       return true
     },
   })
+  useLayoutEffect(() => {
+    // 덮기 전의 이동도 취소해 뒤로 가기로 바뀐 주소를 되돌린다.
+    if (covered && blocker?.status === 'blocked') blocker.reset()
+  }, [covered, blocker])
   if (covered || blocker?.status !== 'blocked') return null
   const reset = blocker.reset
   function stay() {

@@ -91,7 +91,13 @@ async function readSession({ signal, client }: { signal: AbortSignal; client: Qu
         if (previous?.state === 'switched') return previous
         return { state: previous?.state === 'expired' ? 'expired' : 'restricted' }
       }
-      if (error.status >= 500 && previous?.state === 'full' && hasProtectedInput(previous.user.id)) {
+      // 재동기화 중 입력을 원래대로 돌려도 연속된 오류로 편집 화면을 닫지 않는다.
+      if (
+        error.status >= 500 &&
+        previous?.state === 'full' &&
+        (hasProtectedInput(previous.user.id) ||
+          client.getQueryState(sessionKey)?.error instanceof SessionErrorDuringEdit)
+      ) {
         throw new SessionErrorDuringEdit(error.code, error.retryAfter, error.status, error.answered)
       }
     }

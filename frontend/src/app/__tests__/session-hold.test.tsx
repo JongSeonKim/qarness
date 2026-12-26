@@ -38,7 +38,7 @@ import {
 } from '@/test/catalog-page'
 import { refusal } from '@/test/contract-error'
 import contract from '@/test/contracts/tab-unsaved-input.json'
-import { streams } from '@/test/event-source'
+import { returnToTab, streams } from '@/test/event-source'
 import { holdRequest } from '@/test/hold-response'
 import { renderRoute } from '@/test/render-route'
 
@@ -184,7 +184,8 @@ test('신호가 돌아와도 편집 중 세션을 읽지 못하면 쓰기를 계
   const name = screen.getByLabelText('이름')
   await input.type(name, typed)
   await waitFor(() => expect(queryClient.isFetching()).toBe(0))
-  server.use(http.get(endpoint('/me'), () => refusal('UNAVAILABLE', 503), { once: true }))
+  let unavailable = true
+  server.use(http.get(endpoint('/me'), () => (unavailable ? refusal('UNAVAILABLE', 503) : undefined)))
   act(() => streams.current()?.fail())
   await input.click(await screen.findByRole('button', { name: '다시 시도' }))
   await waitFor(() => expect(queryClient.getQueryState(['console-session'])?.status).toBe('error'))
@@ -193,6 +194,15 @@ test('신호가 돌아와도 편집 중 세션을 읽지 못하면 쓰기를 계
   expect(save).toHaveAttribute('aria-disabled', 'true')
   await input.click(save)
   expect(screen.getByText(/^서버 연결 끊김/)).toHaveFocus()
+
+  await input.clear(name)
+  await input.type(name, caseOutput.name)
+  await input.click(screen.getByRole('button', { name: '다시 시도' }))
+  await waitFor(() => expect(queryClient.getQueryState(['console-session'])?.errorUpdateCount).toBe(2))
+  expect(name).toBeVisible()
+  expect(save).toHaveAttribute('aria-disabled', 'true')
+  await input.type(name, typed)
+  unavailable = false
   await input.click(screen.getByRole('button', { name: '다시 시도' }))
   await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled', 'true'))
   expect(name).toHaveValue(caseOutput.name + typed)
@@ -216,6 +226,27 @@ test('덮은 동안 이동을 시도해도 로그인할 수 있고 돌아온 뒤
   await input.click(await screen.findByRole('button', { name: '머무르기' }))
   expect(name).toHaveValue(typed)
   expect(name).toBeVisible()
+})
+
+test('떠나기를 묻던 중 만료되면 이동을 취소하고 다시 로그인한 뒤 새로 이동할 수 있다', async () => {
+  const cookie = useSession()
+  const { input, router, queryClient } = show(`/tcs/new?project=${project.key}`)
+  const name = await screen.findByLabelText('이름')
+  await input.type(name, typed)
+  const leave = () => act(() => void router.navigate({ to: '/tcs', search: { project: project.key } }))
+  leave()
+  await screen.findByRole('button', { name: '떠나기' })
+  cookie.session = null
+  readProjects(queryClient)
+  const dialog = await cover()
+  leave()
+  await signInAgain(input)
+  await waitFor(() => expect(dialog).not.toBeInTheDocument())
+  expect(screen.queryByRole('button', { name: '떠나기' })).not.toBeInTheDocument()
+  expect(name).toHaveValue(typed)
+  leave()
+  await input.click(await screen.findByRole('button', { name: '떠나기' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
 })
 
 test('입력이 있으면 만료돼도 화면을 두고 덮으며, 같은 계정으로 로그인하면 이어 쓴다', async () => {
@@ -652,6 +683,15 @@ test('다시 로그인해 프로젝트를 읽고 카드만 실패하면 덮개�
   expect(name).toHaveValue(project.name + typed)
   expect(screen.getByText('접근 가능한 사용자를 불러오지 못했습니다.')).toBeVisible()
   expect(screen.getByText('분류를 불러오지 못했습니다.')).toBeVisible()
+
+  await waitFor(() => expect(streams.current()?.opened).toBe(true))
+  server.use(http.get(endpoint(`/projects/${project.id}/tc-categories`), () => HttpResponse.error()))
+  const opened = streams.all.length
+  returnToTab()
+  await waitFor(() => expect(streams.all[opened]?.closed).toBe(true))
+  expect(await screen.findByText(/^서버 연결 끊김/)).toBeVisible()
+  expect(screen.queryByText('분류를 불러오지 못했습니다.')).not.toBeInTheDocument()
+  expect(screen.getByText('아직 분류가 없습니다.')).toBeVisible()
 })
 
 test('두 저장이 함께 만료되면 다시 저장한 폼의 실패 안내만 닫는다', async () => {
