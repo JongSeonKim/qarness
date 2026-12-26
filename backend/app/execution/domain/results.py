@@ -104,6 +104,11 @@ def stored_answer(result: Mapping[str, object]) -> tuple[Verdict | None, str]:
     return cast('Verdict', verdict), summary
 
 
+def normalize_observed_model(value: object) -> str | None:
+    """Treat a whitespace-only model name as unconfirmed."""
+    return value if isinstance(value, str) and value.strip() else None
+
+
 def usable_output(*, producer: str, assigned_provider: str, valid_output: bool) -> bool:
     """Whether the report's output is the assigned provider's valid result."""
     return valid_output and producer in (assigned_provider, 'daemon')

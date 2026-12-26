@@ -613,13 +613,12 @@ def stopping_cause_for_record(record: Record) -> str | None:
     state = result.get('state')
     reason = result.get('reason')
     producer = result.get('producer')
-    observed_model = result.get('observed_model')
     return stop_rules.stopping_cause(
         state if isinstance(state, str) else None,
         reason if isinstance(reason, str) else None,
         producer=producer if isinstance(producer, str) else '',
         assigned_provider=record.assigned_provider,
-        observed_model=observed_model if isinstance(observed_model, str) else None,
+        observed_model=results.normalize_observed_model(result.get('observed_model')),
         requested_model=record.requested_model,
         exit_confirmed=record.exit_state == 'confirmed',
         valid_output=results.stored_answer(result)[0] is not None,

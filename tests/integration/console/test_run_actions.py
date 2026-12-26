@@ -464,27 +464,42 @@ async def test_a_stop_while_files_are_pending_shows_evidence_pending_and_finishe
 
 
 @pytest.mark.parametrize(
-    'changes',
-    [
-        {'state': 'succeeded', 'observed_model': 'other-model'},
-        {'state': 'failed', 'reason': 'cli_error', 'observed_model': 'other-model'},
-    ],
-    ids=['verdict-from-another-model', 'failure-from-another-model'],
+    'observed_model',
+    ['other-model', '   ', None],
+    ids=['different-model', 'blank-model', 'unconfirmed-model'],
 )
-async def test_stopping_shows_model_mismatch_when_the_stored_result_used_another_model(
-    person: Person, project: UUID, isolated_db: Factory, changes: dict[str, Any]
+@pytest.mark.parametrize(
+    ('state', 'reason', 'unconfirmed_cause'),
+    [('succeeded', None, None), ('failed', 'cli_error', 'worker_error')],
+    ids=['succeeded', 'failed'],
+)
+async def test_stopping_shows_the_abort_cause_while_evidence_is_pending(
+    person: Person,
+    project: UUID,
+    observed_model: str | None,
+    state: str,
+    reason: str | None,
+    unconfirmed_cause: str | None,
 ) -> None:
     """Read the stored result's producer and model while the last files are still pending."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
     artifact_id = declared_files(given)[0]
-    report = result_with(given, [artifact_id], model_source='provider_event', **changes)
+    report = result_with(
+        given,
+        [artifact_id],
+        state=state,
+        reason=reason,
+        observed_model=observed_model,
+        model_source='unconfirmed' if observed_model is None else 'provider_event',
+    )
     assert (await send_control(person, 'tasks.result', report))['ok'] is True
     stopped = await stop_run(person.client, person.headers, run_id, 1, reason='모델 확인', key='model-stop')
     assert stopped.status_code == 202, stopped.text
     assert stopped.json()['phase'] == 'evidence_pending'
     shown = await detail(person, project, world, run_id)
-    assert shown['abortCause'] == 'model_mismatch'
+    expected_cause = 'model_mismatch' if observed_model == 'other-model' else unconfirmed_cause
+    assert shown.get('abortCause') == expected_cause
 
 
 async def test_results_after_a_server_closed_offer_replay_or_go_stale(
