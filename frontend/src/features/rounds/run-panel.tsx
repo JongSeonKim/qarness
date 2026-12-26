@@ -241,16 +241,7 @@ export function RunPanel({
                 </IconButton>
               </FullButtonSlot>
             )}
-            <IconButton
-              label={toInbox ? '닫기 · 받은 일로 돌아가기' : '닫기 · 회차 표로 돌아가기'}
-              onClick={(event) => {
-                // Safari는 버튼을 클릭하면 상세가 닫힌 뒤에도 남는 회차 화면에 초점을 둘 수 있다.
-                if (!toInbox && document.activeElement?.contains(event.currentTarget)) {
-                  event.currentTarget.focus({ preventScroll: true })
-                }
-                close()
-              }}
-            >
+            <IconButton label={toInbox ? '닫기 · 받은 일로 돌아가기' : '닫기 · 회차 표로 돌아가기'} onClick={close}>
               <X aria-hidden="true" />
             </IconButton>
           </div>
