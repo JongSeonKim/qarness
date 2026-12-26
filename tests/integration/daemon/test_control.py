@@ -783,6 +783,7 @@ async def test_next_request_of_an_ended_registration_is_stale_and_changes_nothin
         assert status == 200
         assert answer == steps['old-beat']['response'] | {'session_id': session_id}
         assert await _control_records(isolated_db, administrator) == before
+    # Closing the connection that was already open records nothing for the ended registration either.
     assert await _control_records(isolated_db, administrator) == before
     async with isolated_db() as db:
         assert await db.scalar(text('select count(*) from change')) == signals

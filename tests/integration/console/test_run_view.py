@@ -500,7 +500,7 @@ async def test_a_run_shows_of_its_result_what_the_table_says(  # ruff:ignore[com
                 selected.append(slot)
             steps.append(step_body(step['step_id'], outcome, artifact_ids=selected))
         assert (await send_control(person, 'tasks.result', ran_report(given, output=output_body(*steps))))['ok'] is True
-        # Files are not received yet, so their states and the end that follows them are written as they will be.
+        # Write the file states and the run's end directly to reach each row of the table without uploading.
         async with isolated_db.begin() as db:
             for artifact_id, state in listed.items():
                 values = {'state': state}

@@ -798,7 +798,7 @@ async def test_a_provider_that_work_still_needs_stays_on(
     references: list[str],
     outcome: str,
 ) -> None:
-    """No review attempt exists yet, so stub the review count to exercise that switch condition."""
+    """No review is queued or run yet, so stub provider_in_use to stand in for one in progress."""
     monkeypatch.setattr(app.state, 'review_dispatch_enabled', dispatch)
     await person.connect()
     if provider not in ('claude', 'codex'):

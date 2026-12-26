@@ -156,6 +156,7 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
                 )
         numbered = await client.get(path + '/execution-view?screen=S6&roundNo=1', headers=headers)
         assert numbered.json() == detail.json()
+        # The second number is missing here, though another project has it.
         assert_contract_error(
             await client.get(path + '/execution-view?screen=S6&roundNo=2', headers=headers), 404, 'NOT_FOUND'
         )

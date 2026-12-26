@@ -339,6 +339,7 @@ async def test_the_targets_of_many_owners_are_found_with_two_queries(
         assert [item['state'] for item in response.json()['items']] == ['accepted'], response.text
     idle, _ = await other_member(person, project, isolated_db, name='idle', capabilities=['exec', 'artifacts', 'wake'])
     async with isolated_db.begin() as db:
+        # An earlier generation does not count, and a retired latest one hides the generation before it.
         db.add(_registration(person.owner_id, person.generation - 1))
         db.add(_registration(members['gone'].owner_id, members['gone'].generation + 1))
 

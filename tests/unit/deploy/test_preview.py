@@ -379,6 +379,7 @@ def test_preview_server_reaps_attach_when_pipe_close_fails(
     process = Mock()
     process.poll.return_value = None
     process.stdin.close.side_effect = BrokenPipeError
+    # Docker may report no port just after the container starts, so the first empty answer exercises the retry.
     ports = iter((b'', b'127.0.0.1:49152\n'))
     local = preview_bootstrap.LocalImage(tmp_path, 'fixture-image', {})
     monkeypatch.setattr(preview_bootstrap, 'Popen', Mock(return_value=process))
