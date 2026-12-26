@@ -341,18 +341,27 @@ async def handle_message(
     wake: task_wake.Wake,
 ) -> ControlOutcome:
     """Apply the control processing order to one request frame or POST body."""
-    now = user_daemon.now_utc()
     handle = _handle_http_message if transport == 'http' else _handle_ws_message
     server = _Server(review_dispatch_enabled, person_tc_limit, uploads, upload_client, bucket, wake)
+
+    async def prepare(memory: AdmittedRequests) -> ControlOutcome | _FinishReadyError:
+        try:
+            return await handle(factory, token=token, raw=raw, memory=memory, now=user_daemon.now_utc(), server=server)
+        except _FinishReadyError as deferred:
+            return deferred
+
     # A request is remembered only with what was committed for it.
     admitted = AdmittedRequests(memory)
-    ready: _FinishReadyError | None = None
-    try:
-        outcome = await handle(factory, token=token, raw=raw, memory=admitted, now=now, server=server)
-    except _FinishReadyError as deferred:
-        ready = deferred
-    if ready is not None:
-        outcome = await run_to_completion(_finish_after_precheck(factory, ready, token=token, server=server))
+    outcome = await prepare(admitted)
+    if isinstance(outcome, _FinishReadyError):
+        # The precheck transaction has ended. A queued replay can become settled while it waits.
+        queued = uploads.finish_slot.locked()
+        async with uploads.finish_slot:
+            if queued:
+                admitted = AdmittedRequests(memory)
+                outcome = await prepare(admitted)
+            if isinstance(outcome, _FinishReadyError):
+                outcome = await run_to_completion(_finish_after_precheck(factory, outcome, token=token, server=server))
     admitted.keep()
     return outcome
 
