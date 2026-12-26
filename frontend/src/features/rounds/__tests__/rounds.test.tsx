@@ -4,7 +4,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { toast } from 'sonner'
-import { beforeEach, expect, test } from 'vitest'
+import { beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 
 import type { ContractError, ExecutionView, RoundCreated, RoundOptions, RoundView } from '@/api/schema.gen'
 import { endpoint, item, project, projectB, setupCatalogServer, show, user } from '@/test/catalog-page'
@@ -132,6 +132,19 @@ test('분류와 검색으로 가린 선택을 유지하고 바뀐 기본 SUT를 
       defaultsRevision,
     })),
   )
+})
+
+test('회차를 만들 때 첫 오류 칸으로 초점을 옮긴다', async () => {
+  server.use(http.get(path + '/round-options', () => HttpResponse.json({ ...data, sutUrls: null })))
+  const { input } = show('/rounds/new')
+  const version = await screen.findByLabelText('SUT 버전')
+  await input.click(submit())
+  expect(version).toHaveFocus()
+  expect(version).toHaveAccessibleDescription('버전을 입력하세요.')
+
+  await input.type(version, 'v1')
+  await input.click(submit())
+  expect(screen.getByRole('textbox', { name: 'SUT 이름' })).toHaveFocus()
 })
 
 test('회차 만들기의 TC 고르기 행은 TC 키와 이름을 한 줄에 둔다', async () => {
@@ -576,7 +589,35 @@ test('재전송이 거절되면 자동으로 정리한 선택과 새 키를 쓴�
   expect(sent[2]!.body).toMatchObject({ tcIds: [] })
 })
 
-test.each(['허용', '거절', '조회 실패'])('쓰기 거절 후 옵션 재조회 결과(%s)에 따라 제출을 제어한다', async (result) => {
+function scrollPastCreateNotice(main: HTMLElement, notice: string) {
+  const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    if (this === main) return new DOMRect(0, 0, 640, 450)
+    return new DOMRect(0, this.textContent?.includes(notice) ? -100 : 120, 640, 40)
+  })
+  onTestFinished(() => bounds.mockRestore())
+  main.scrollTop = 300
+}
+
+test('처음부터 회차를 만들 권한이 없으면 안내를 보이되 본문을 스크롤하지 않는다', async () => {
+  const hold = holdRequest()
+  server.use(
+    http.get(path + '/round-options', async () => {
+      await hold.waitForRelease()
+      return HttpResponse.json({ ...data, canWriteRounds: false })
+    }),
+  )
+  show('/rounds/new')
+  const main = await screen.findByRole('main')
+  scrollPastCreateNotice(main, '회차를 만들 권한이 없습니다.')
+  hold.release()
+
+  expect(await screen.findByText('회차를 만들 권한이 없습니다.')).toBeVisible()
+  expect(main.scrollTop).toBe(300)
+})
+
+test.each(['허용', '거절', '조회 실패'] as const)('쓰기 거절 후 옵션 재조회(%s)를 반영한다', async (result) => {
   const keys: (string | null)[] = []
   server.use(
     http.get(path + '/round-options', () => {
@@ -587,12 +628,21 @@ test.each(['허용', '거절', '조회 실패'])('쓰기 거절 후 옵션 재�
     }),
     http.post(path + '/rounds', ({ request }) => {
       keys.push(request.headers.get('Idempotency-Key'))
+      screen.getByRole('main').scrollTop = 300
       return refusal('FORBIDDEN', 403)
     }),
   )
   const { input } = show('/rounds/new')
   const version = await screen.findByLabelText('SUT 버전')
-  await input.type(version, 'v1{Enter}')
+  const main = screen.getByRole('main')
+  const notice = {
+    허용: '회차 만들기 요청이 거절되었습니다. 다시 시도하세요.',
+    거절: '회차를 만들 권한이 없습니다.',
+    '조회 실패': '회차 정보를 불러오지 못했습니다.',
+  }[result]
+  scrollPastCreateNotice(main, notice)
+  await input.type(version, 'v1')
+  await input.click(submit())
   await waitFor(() => expect(keys).toHaveLength(1))
   if (result === '조회 실패') await retryButton()
   if (result === '거절') {
@@ -601,6 +651,7 @@ test.each(['허용', '거절', '조회 실패'])('쓰기 거절 후 옵션 재�
   }
   if (result === '허용') await screen.findByText('회차 만들기 요청이 거절되었습니다. 다시 시도하세요.')
   await waitFor(() => expect(submit()).toHaveAttribute('aria-disabled', String(result !== '허용')))
+  await waitFor(() => expect(main.scrollTop).toBe(200))
   expect(version).toHaveValue('v1')
   if (result === '거절') fireEvent.submit(version.closest('form')!)
   else {
