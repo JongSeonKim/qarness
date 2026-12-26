@@ -197,9 +197,7 @@ async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> 
     # What another CLI made is not a result of the assigned one: neither its output nor the model it names is used.
     assigned_provider = str(spec['provider'])
     foreign = report.producer not in (assigned_provider, 'daemon')
-    observed_model = None if foreign else report.observed_model
-    if observed_model is not None and not observed_model.strip():
-        observed_model = None
+    observed_model = None if foreign else rules.normalize_observed_model(report.observed_model)
     stored_model = evidence.mask_text(observed_model) if observed_model is not None else None
     steps = await _check_output(db, ran, spec, None if foreign else report.output)
     await _observe(db, ran, applied_config_version=report.applied_config_version, observed_model=stored_model)
@@ -263,13 +261,12 @@ async def conclude_files(
 ) -> Taken:
     """Conclude a run once every file its stored valid result lists is settled."""
     verdict, summary = rules.stored_answer(result)
-    observed = result.get('observed_model')
     reason = result.get('reason')
     judgment = rules.judge(
         stop_requested=ran.stop_requested,
         producer=str(result.get('producer') or ''),
         assigned_provider=assigned_provider,
-        observed_model=observed if isinstance(observed, str) else None,
+        observed_model=rules.normalize_observed_model(result.get('observed_model')),
         requested_model=ran.requested_model,
         state=str(result.get('state') or ''),
         reason=reason if isinstance(reason, str) else None,

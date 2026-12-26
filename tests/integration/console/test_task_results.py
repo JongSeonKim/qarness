@@ -17,6 +17,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
 
 from backend.app.console.service import task_launches
+from backend.app.execution.domain import artifacts as artifact_rules
 from backend.app.execution.model import dispatch as dispatch_model
 from backend.app.execution.model import results as result_model
 from backend.app.execution.model import runs as run_model
@@ -46,6 +47,7 @@ from tests.support.console_execution import (
     project as project,
 )
 from tests.support.contract_tables import DISPATCH
+from tests.support.evidence_uploads import file_data, result_with, upload_file
 from tests.support.execution_reports import (
     closure_rows,
     confirmation_body,
@@ -353,6 +355,7 @@ async def test_work_that_ended_in_an_error_has_a_cause_and_no_verdict(
     assert _SECRET not in shown.text + ''.join(audited) + ''.join(logged)
 
 
+@pytest.mark.parametrize('with_file', [False, True], ids=['without-file', 'with-file'])
 @pytest.mark.parametrize(
     ('observed', 'source', 'cause', 'recorded'),
     [
@@ -370,18 +373,53 @@ async def test_the_model_is_only_what_the_cli_reported(
     source: str,
     cause: str | None,
     recorded: tuple[str | None, str],
+    *,
+    with_file: bool,
 ) -> None:
-    """Tell an unconfirmed model from a different one, and fill neither in from the request."""
+    """Judge the reported model the same way with and without evidence files."""
     _, given = await granted_run(person, project)
-    report = ran_report(given, observed_model=observed, model_source=source, applied_config_version=f'{uuid4()}:1')
+    artifact_id = 's1-1'
+    report = result_with(
+        given,
+        [artifact_id] if with_file else [],
+        observed_model=observed,
+        model_source=source,
+        applied_config_version=f'{uuid4()}:1',
+    )
 
-    await send_control(person, 'tasks.result', report)
+    answer = await send_control(person, 'tasks.result', report)
+    assert answer['ok'] is True
+    expected_items = []
+    if with_file:
+        assert await run_state(isolated_db) == ('running', None, None, False)
+        assert await seal_records(isolated_db) == [] and await review_attempts(isolated_db) == []
+        data = file_data(given, artifact_id)
+        finished = await upload_file(person, given, artifact_id, data)
+        assert finished['ok'] is True and finished['body']['state'] == 'complete'
+        expected_items = [
+            {
+                'artifact_id': artifact_id,
+                'step_id': '1',
+                'state': 'registered',
+                'bytes': len(data),
+                'sha256': hashlib.sha256(data).hexdigest(),
+            }
+        ]
 
     assert await _observations(isolated_db) == [('mock', None, *recorded)]
-    assert (await run_state(isolated_db))[0] == ('aborted' if cause else 'recorded')
+    expected_state = ('aborted', None, None, True) if cause else ('recorded', 'PASS', 'all as expected', True)
+    assert await run_state(isolated_db) == expected_state
     assert await closure_rows(isolated_db) == ([(cause, None, None)] if cause else [])
     assert len(await review_attempts(isolated_db)) == (0 if cause else 1)
-    assert len(await seal_records(isolated_db)) == 1
+    [(items, seal_hash)] = await seal_records(isolated_db)
+    assert items == expected_items
+    assert artifact_rules.seal_manifest(items)[1] == seal_hash
+    assert (await _offer(isolated_db)).result == report
+    if observed == '   ':
+        replay = await send_control(person, 'tasks.result', report)
+        assert replay['ok'] is True and replay['body'] == answer['body']
+        other = await send_control(person, 'tasks.result', report | {'observed_model': ' '})
+        assert other['error']['code'] == 'result_conflict'
 
 
 async def test_a_result_for_a_role_the_offer_does_not_have_is_refused(
