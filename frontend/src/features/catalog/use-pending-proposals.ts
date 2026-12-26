@@ -45,7 +45,7 @@ export function usePendingProposals({
 }) {
   const [state, setState] = useState(NONE)
   const latest = useRef(NONE)
-  const request = useRef<AbortController | null>(null)
+  const request = useRef<{ controller: AbortController; source: PendingSource } | null>(null)
   const handlers = useRef({ onRead, onRefused })
   useLayoutEffect(() => {
     handlers.current = { onRead, onRefused }
@@ -59,17 +59,22 @@ export function usePendingProposals({
   }
 
   // 앞선 요청의 응답은 그 뒤에 결정되거나 생긴 제안을 모를 수 있어 버린다.
-  function read(source: PendingSource) {
+  function read(cause: PendingSource) {
     if (!itemId) return
-    request.current?.abort()
+    // 탭에 돌아오면 초점과 연결 복구가 겹친다. 복귀 조회를 대신하는 조회는 복귀 조회의 규칙을 잇는다.
+    const source = cause === 'reconnect' && request.current?.source === 'return' ? 'return' : cause
+    request.current?.controller.abort()
     const controller = new AbortController()
-    request.current = controller
+    request.current = { controller, source }
     readProposals(projectId, { tab: 'pending', entity: kind, targetId: itemId }, controller.signal).then(
       ({ items }) => {
-        if (!controller.signal.aborted) apply({ items, rejection: null }, source)
+        if (controller.signal.aborted) return
+        request.current = null
+        apply({ items, rejection: null }, source)
       },
       (error: unknown) => {
         if (controller.signal.aborted) return
+        request.current = null
         if (isCatalogAccessDenied(error)) handlers.current.onRefused(error)
         // 실패로 저장을 여는 것은 창에 돌아와 읽은 조회뿐이다.
         const { items, rejection } = latest.current
@@ -90,7 +95,8 @@ export function usePendingProposals({
     })
     window.addEventListener('focus', returned)
     return () => {
-      request.current?.abort()
+      request.current?.controller.abort()
+      request.current = null
       unsubscribe()
       window.removeEventListener('focus', returned)
     }

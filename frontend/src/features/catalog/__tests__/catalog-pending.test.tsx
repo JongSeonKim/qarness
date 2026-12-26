@@ -102,7 +102,7 @@ test('대기 제안 목록을 읽지 못하면 저장을 막지 않고, 거절 �
   expect(save).not.toHaveAttribute('aria-disabled')
 })
 
-test.each(['실패한', '아직 진행 중인'])(
+test.each(['실패한', '아직 진행 중인', '창에 돌아와 다시 읽는'])(
   '거절 뒤 조회가 %s 때 연결이 돌아와 다시 읽기에 실패해도 저장을 막고, 성공하면 결과를 따른다',
   async (first) => {
     const target = staleTargets[0]
@@ -110,12 +110,14 @@ test.each(['실패한', '아직 진행 중인'])(
     const held = new Promise<void>((resolve) => (release = resolve))
     let rejected = false
     let online = false
+    let holdNext = false
     let reads = 0
     server.use(
       http.get(endpoint(target.detailPath), () => HttpResponse.json(initialDetail(target))),
       http.get(proposalsPath, async () => {
         reads += 1
-        if (first === '아직 진행 중인' && rejected) {
+        if (holdNext || (first === '아직 진행 중인' && rejected)) {
+          holdNext = false
           rejected = false
           await held
         }
@@ -146,6 +148,18 @@ test.each(['실패한', '아직 진행 중인'])(
     await reconnect()
     expect(notice).toBeInTheDocument()
     expect(save).toHaveAttribute('aria-disabled', 'true')
+
+    if (first === '창에 돌아와 다시 읽는') {
+      // 탭에 돌아오면 초점과 연결 복구가 겹쳐, 복귀 조회를 연결 복구 조회가 대신한다.
+      holdNext = true
+      refocus()
+      await waitFor(() => expect(holdNext).toBe(false))
+      await reconnect()
+      await waitFor(() => expect(notice).not.toBeInTheDocument())
+      expect(save).not.toHaveAttribute('aria-disabled')
+      release()
+      return
+    }
 
     online = true
     await reconnect()
