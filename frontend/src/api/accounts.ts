@@ -15,6 +15,7 @@ import type {
 
 const tabUserKey = 'qarness-web:tab-user'
 const knownSessionKey = 'qarness-web:session-reviewed'
+const logins = new BroadcastChannel('qarness-web:login')
 /**
  * 이 페이지에서 저장한 ID를 지웠는지다.
  * `unannounced`는 쓰기가 만료로 거절돼 지웠고 세션을 다시 읽으라고 아직 알리지 않은 것이다.
@@ -32,13 +33,13 @@ function noteSession(full: boolean) {
   else localStorage.removeItem(knownSessionKey)
 }
 
-/** 다른 탭이 일반 세션을 읽었음을 알린다. 이 탭이 만료를 알고 지운 표시가 다시 생긴 때다. */
-export function onSessionKnown(listener: () => void) {
-  const changed = (event: StorageEvent) => {
-    if (event.key === knownSessionKey && event.newValue === 'true') listener()
+/** 다른 탭의 로그인만 받는다. 세션 조회 결과는 다시 알리지 않는다. */
+export function onLogin(listener: (userId: string) => void) {
+  const changed = (event: MessageEvent<unknown>) => {
+    if (typeof event.data === 'string' && event.data) listener(event.data)
   }
-  window.addEventListener('storage', changed)
-  return () => window.removeEventListener('storage', changed)
+  logins.addEventListener('message', changed)
+  return () => logins.removeEventListener('message', changed)
 }
 
 export function tabUser() {
@@ -47,6 +48,10 @@ export function tabUser() {
 
 /** 만료된 뒤에도 화면을 두어 지킬 입력과 그 입력을 쓴 계정이다. 저장하지 않은 입력이 있는 화면마다 하나씩 둔다. */
 const protectedInputs = new Map<symbol, string | null>()
+
+export function hasProtectedInput(userId: string) {
+  return [...protectedInputs.values()].includes(userId)
+}
 
 /** 이 화면에 저장하지 않은 입력이 있음을 알린다. 돌려준 함수를 부르면 거둔다. */
 export function protectInput() {
@@ -357,6 +362,7 @@ export async function login(input: Login) {
   const result = await consoleRequest<LoginResult>('/login', 'POST', input)
   if (sentIn !== generation) return null
   setTabUser(result.userId)
+  logins.postMessage(result.userId)
   return result
 }
 

@@ -122,18 +122,34 @@ async function expireWhileTyping(cookie: ReturnType<typeof useSession>, path = `
   return { ...page, name }
 }
 
-/** 다른 탭이 로그인해 일반 세션을 읽었다. */
-function signedInElsewhere() {
-  act(
-    () =>
-      void window.dispatchEvent(new StorageEvent('storage', { key: 'qarness-web:session-reviewed', newValue: 'true' })),
-  )
+function signedInElsewhere(userId = user.id) {
+  const channel = new BroadcastChannel('qarness-web:login')
+  channel.postMessage(userId)
+  channel.close()
 }
 
 const expectInputGone = () => {
   expect(screen.queryByDisplayValue(typed)).not.toBeInTheDocument()
   expect(document.body).not.toHaveTextContent(typed)
 }
+
+test.each([
+  { code: 'INTERNAL', status: 500 },
+  { code: 'UNAVAILABLE', status: 503 },
+] as const)('편집 중 탭에 돌아와 세션 조회가 실패해도 쓰던 입력을 유지한다 ($status)', async ({ code, status }) => {
+  useSession()
+  server.use(caseDetailResponse())
+  const { input, queryClient } = await openEditor(caseEditor)
+  const name = screen.getByLabelText('이름')
+  await input.clear(name)
+  await input.type(name, typed)
+  server.use(http.get(endpoint('/me'), () => refusal(code, status)))
+  visibilityRefetch()
+  await waitFor(() => expect(queryClient.getQueryState(['console-session'])?.status).toBe('error'))
+  expect(name).toBeVisible()
+  expect(name).toHaveValue(typed)
+  expect(queryCover()).not.toBeInTheDocument()
+})
 
 test('입력이 있으면 만료돼도 화면을 두고 덮으며, 같은 계정으로 로그인하면 이어 쓴다', async () => {
   const cookie = useSession()
@@ -280,6 +296,43 @@ test('다른 계정으로 로그인을 누르면 입력과 읽어 둔 값을 버
   expect(tabUser()).toBe(other.id)
 })
 
+test('편집 중 다른 탭에서 같은 계정이 로그인하면 세션만 한 번 다시 읽고 입력을 유지한다', async () => {
+  const cookie = useSession()
+  const { input, queryClient } = show(`/tcs/new?project=${project.key}`)
+  const name = await screen.findByLabelText('이름')
+  await input.type(name, typed)
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  const before = { ...cookie }
+  signedInElsewhere()
+  await waitFor(() => expect(cookie.sessionReads).toBe(before.sessionReads + 1))
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  expect(cookie.projectReads).toBe(before.projectReads)
+  expect(name).toHaveFocus()
+  expect(name).toHaveValue(typed)
+})
+
+test('다른 계정의 로그인 알림을 받으면 세션 응답 전에 입력을 지우고 조회가 실패해도 되살리지 않는다', async () => {
+  useSession()
+  const { input, queryClient } = show(`/tcs/new?project=${project.key}`)
+  await input.type(await screen.findByLabelText('이름'), typed)
+  const response = holdRequest()
+  server.use(
+    http.get(endpoint('/me'), async () => {
+      await response.waitForRelease()
+      return refusal('UNAVAILABLE', 503)
+    }),
+  )
+  signedInElsewhere(other.id)
+  await screen.findByRole('heading', { name: '로그인' })
+  expectInputGone()
+  await response.started
+  response.release()
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  expect(screen.getByRole('heading', { name: '로그인' })).toBeVisible()
+  expectInputGone()
+  expect(tabUser()).toBe(user.id)
+})
+
 test('다른 탭에서 같은 계정이 로그인하면 덮은 화면을 걷는다', async () => {
   const cookie = useSession()
   const { name } = await expireWhileTyping(cookie)
@@ -311,7 +364,7 @@ test.each([
     page = await expireWhileTyping(cookie, caseEditor.path)
     expect(document.title).toBe('로그인 세션이 만료되었습니다 | qarness')
     cookie.session = 'other'
-    signedInElsewhere()
+    signedInElsewhere(other.id)
   }
   expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
   expect(document.title).toBe('로그인 | qarness')
@@ -435,7 +488,7 @@ test('다른 탭의 로그인으로 계정을 바꾼 뒤 늦게 온 재로그인
   await signInAgain(input)
   await late.started
   cookie.session = 'other'
-  signedInElsewhere()
+  signedInElsewhere(other.id)
   await signInAsOther(input)
   const name = await screen.findByLabelText('이름')
   await input.type(name, '다른 계정의 도구')

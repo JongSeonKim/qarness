@@ -57,7 +57,7 @@ export function clearAccountCaches(client: QueryClient) {
   forgetWorkload(client)
 }
 
-/** 쓰기를 거절당한 뒤의 확인은 이 시간 안에 답이 없으면 서버에 닿지 않는 것으로 본다. */
+/** 첫 조회와 재확인 모두 이 시간 안에 세션을 읽지 못하면 기다림을 끝낸다. */
 const confirmTimeout = 10_000
 
 /** 다시 로그인한 뒤의 권한 확인은 이 시간 안에 끝나지 않으면 읽지 못한 것으로 본다. */
@@ -96,7 +96,7 @@ const sessionQuery = queryOptions<SessionData>({
   queryFn: (context) => {
     // 창에 돌아오는 등 새 조회가 시작되면 앞선 쓰기 확인이 그 결과를 덮지 않게 한다.
     void context.client.cancelQueries({ queryKey: confirmationKey })
-    return readSession(context)
+    return readWithTimeout(context)
   },
   retry: false,
 })
@@ -110,13 +110,9 @@ export function useSession(enabled = true) {
   const session = useQuery({ ...sessionQuery, enabled })
   /** 세션을 바로 다시 읽는다. 읽지 못하면 던진다. */
   async function readNow() {
-    // 먼저 보낸 조회에는 시간 제한이 없어 그 답을 기다리지 않는다.
+    // 로그인 전에 보낸 조회의 답을 쓰지 않는다.
     await client.cancelQueries({ queryKey: sessionQuery.queryKey })
-    await client.fetchQuery({
-      ...sessionQuery,
-      queryFn: readWithTimeout,
-      staleTime: 0,
-    })
+    await client.fetchQuery({ ...sessionQuery, staleTime: 0 })
   }
   async function refresh() {
     if (isInputHeld()) {
@@ -148,6 +144,9 @@ export function useSession(enabled = true) {
     const userId = tabUser()
     await client.cancelQueries({ queryKey: sessionKey, exact: true })
     if (userId !== tabUser()) return null
+    return fetchConfirmation(userId)
+  }
+  function fetchConfirmation(userId: string | null) {
     // 확인 실패가 사용 중인 세션의 데이터와 오류 상태, 마지막으로 확인한 시각을 바꾸지 않게 한다.
     return client.fetchQuery({
       queryKey: [...confirmationKey, userId],
@@ -171,6 +170,20 @@ export function useSession(enabled = true) {
     client.setQueryData<SessionData>(sessionKey, { state })
   }
   const expire = () => end('expired')
+  /** 알림으로는 이전 화면만 닫는다. 새 계정과 접근 권한은 서버에 확인한다. */
+  async function recheckLogin(userId: string) {
+    const shown = client.getQueryData<SessionData>(sessionKey)
+    const displayed = shown?.state === 'full' ? shown.user.id : tabUser()
+    if (displayed && displayed !== userId) {
+      await end('anonymous')
+    } else if (!shown || isCovered()) {
+      // 첫 조회와 덮은 화면은 읽지 못했을 때 다시 시도할 수 있어야 한다.
+      return readNow().catch(() => undefined)
+    } else {
+      await client.cancelQueries({ queryKey: sessionKey })
+    }
+    await fetchConfirmation(tabUser()).catch(() => undefined)
+  }
   /** 덮은 화면에서 다시 로그인한 뒤 부른다. 쓰던 계정의 세션을 읽어야 이어 쓴다. */
   async function resume(userId: string) {
     if (tabUser() !== userId) {
@@ -238,5 +251,17 @@ export function useSession(enabled = true) {
     }
     await refresh()
   }
-  return { query: session, refresh, reload, confirmUserId, expire, resume, confirmAccess, readAgain, discard, signOut }
+  return {
+    query: session,
+    refresh,
+    reload,
+    recheckLogin,
+    confirmUserId,
+    expire,
+    resume,
+    confirmAccess,
+    readAgain,
+    discard,
+    signOut,
+  }
 }
