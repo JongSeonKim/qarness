@@ -1,16 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
 import { useId } from 'react'
 
-import { isUnreachable } from '@/api/accounts'
 import { accessList } from '@/api/catalog'
 import { userRoster } from '@/api/user-roster'
 import { useAccessBlocked } from '@/domain/access-blocked'
+import { useEnvironment } from '@/domain/environment-context'
 import { WriteLink } from '@/domain/write-link'
 import { RetryError } from '@/ui/retry-error'
 import { SectionCard } from '@/ui/section-card'
 
 export function ProjectAccessCard({ userId, projectId }: { userId: string; projectId: string }) {
   const titleId = useId()
+  const { disconnected } = useEnvironment()
   const accessOptions = accessList(userId)
   const rosterOptions = userRoster(userId)
   const access = useQuery({ ...accessOptions, retry: false })
@@ -21,9 +22,7 @@ export function ProjectAccessCard({ userId, projectId }: { userId: string; proje
   const hasData = access.data !== undefined && roster.data !== undefined
   const failed =
     blocked ||
-    [access, roster].some(
-      (query) => (query.isError && !(hasData && isUnreachable(query.error))) || (!hasData && query.isPaused),
-    )
+    [access, roster].some((query) => (query.isError && !(hasData && disconnected)) || (!hasData && query.isPaused))
   const fetching = access.isFetching || roster.isFetching
 
   function retry() {

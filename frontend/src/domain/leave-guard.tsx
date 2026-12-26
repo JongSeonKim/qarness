@@ -38,9 +38,12 @@ export function LeaveGuard({
     },
   })
   useLayoutEffect(() => {
-    // 덮기 전의 이동도 취소해 뒤로 가기로 바뀐 주소를 되돌린다.
-    if (covered && blocker?.status === 'blocked') blocker.reset()
-  }, [covered, blocker])
+    if (!covered || blocker?.status !== 'blocked') return
+    // 덮기 전의 이동을 취소하고 시트의 닫기 잠금을 푼다. 초점은 로그인에 둔다.
+    previous.current = null
+    blocker.reset()
+    onStay?.()
+  }, [covered, blocker, onStay])
   if (covered || blocker?.status !== 'blocked') return null
   const reset = blocker.reset
   function stay() {

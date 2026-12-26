@@ -18,7 +18,6 @@ import {
   AccountError,
   isAccessDenied,
   isSessionExpired,
-  isUnreachable,
   keepsAccount,
   needsSessionCheck,
   tabUser,
@@ -562,7 +561,7 @@ export function CategoryCard({
           <CatalogRefusalNotice error={listRefused ? list.error : refusal} />
         </div>
       )}
-      {!listRefused && list.isError && !list.isFetching && !(loaded && isUnreachable(list.error)) && (
+      {!listRefused && list.isError && !list.isFetching && !(loaded && writeBlocked) && (
         <div className="flex flex-wrap items-center gap-2">
           <p role="alert" className="text-sm leading-5">
             분류를 불러오지 못했습니다.

@@ -77,6 +77,9 @@ async function readSession({ signal, client }: { signal: AbortSignal; client: Qu
     const covered = same && shown?.state === 'full' && shown.ended && shown.user.id === user.id
     return covered ? { state: 'full', user, ended: 'confirming' } : { state: 'full', user }
   } catch (error) {
+    const previousError = client.getQueryState(sessionKey)?.error
+    // 서버에서 답을 받지 못한 동안에도 직전의 편집 화면 보호 판단을 유지한다.
+    if (previousError instanceof SessionErrorDuringEdit && !(error instanceof AccountError)) throw previousError
     if (error instanceof AccountError) {
       if (error.code === 'SESSION_EXPIRED') {
         if (signal.aborted) throw error
@@ -95,8 +98,7 @@ async function readSession({ signal, client }: { signal: AbortSignal; client: Qu
       if (
         error.status >= 500 &&
         previous?.state === 'full' &&
-        (hasProtectedInput(previous.user.id) ||
-          client.getQueryState(sessionKey)?.error instanceof SessionErrorDuringEdit)
+        (hasProtectedInput(previous.user.id) || previousError instanceof SessionErrorDuringEdit)
       ) {
         throw new SessionErrorDuringEdit(error.code, error.retryAfter, error.status, error.answered)
       }

@@ -184,8 +184,9 @@ test('신호가 돌아와도 편집 중 세션을 읽지 못하면 쓰기를 계
   const name = screen.getByLabelText('이름')
   await input.type(name, typed)
   await waitFor(() => expect(queryClient.isFetching()).toBe(0))
-  let unavailable = true
-  server.use(http.get(endpoint('/me'), () => (unavailable ? refusal('UNAVAILABLE', 503) : undefined)))
+  const unavailable = () => refusal('UNAVAILABLE', 503)
+  const failures = [unavailable, unavailable, () => HttpResponse.error(), unavailable]
+  server.use(http.get(endpoint('/me'), () => failures.shift()?.()))
   act(() => streams.current()?.fail())
   await input.click(await screen.findByRole('button', { name: '다시 시도' }))
   await waitFor(() => expect(queryClient.getQueryState(['console-session'])?.status).toBe('error'))
@@ -197,12 +198,13 @@ test('신호가 돌아와도 편집 중 세션을 읽지 못하면 쓰기를 계
 
   await input.clear(name)
   await input.type(name, caseOutput.name)
-  await input.click(screen.getByRole('button', { name: '다시 시도' }))
-  await waitFor(() => expect(queryClient.getQueryState(['console-session'])?.errorUpdateCount).toBe(2))
-  expect(name).toBeVisible()
-  expect(save).toHaveAttribute('aria-disabled', 'true')
+  for (const count of [2, 3, 4]) {
+    await input.click(screen.getByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(queryClient.getQueryState(['console-session'])?.errorUpdateCount).toBe(count))
+    expect(name).toBeVisible()
+    expect(save).toHaveAttribute('aria-disabled', 'true')
+  }
   await input.type(name, typed)
-  unavailable = false
   await input.click(screen.getByRole('button', { name: '다시 시도' }))
   await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled', 'true'))
   expect(name).toHaveValue(caseOutput.name + typed)
@@ -681,8 +683,8 @@ test('다시 로그인해 프로젝트를 읽고 카드만 실패하면 덮개�
   await signInAgain(input)
   await waitFor(() => expect(dialog).not.toBeInTheDocument())
   expect(name).toHaveValue(project.name + typed)
-  expect(screen.getByText('접근 가능한 사용자를 불러오지 못했습니다.')).toBeVisible()
-  expect(screen.getByText('분류를 불러오지 못했습니다.')).toBeVisible()
+  expect(await screen.findByText('접근 가능한 사용자를 불러오지 못했습니다.')).toBeVisible()
+  expect(await screen.findByText('분류를 불러오지 못했습니다.')).toBeVisible()
 
   await waitFor(() => expect(streams.current()?.opened).toBe(true))
   server.use(http.get(endpoint(`/projects/${project.id}/tc-categories`), () => HttpResponse.error()))
@@ -690,6 +692,7 @@ test('다시 로그인해 프로젝트를 읽고 카드만 실패하면 덮개�
   returnToTab()
   await waitFor(() => expect(streams.all[opened]?.closed).toBe(true))
   expect(await screen.findByText(/^서버 연결 끊김/)).toBeVisible()
+  expect(screen.queryByText('접근 가능한 사용자를 불러오지 못했습니다.')).not.toBeInTheDocument()
   expect(screen.queryByText('분류를 불러오지 못했습니다.')).not.toBeInTheDocument()
   expect(screen.getByText('아직 분류가 없습니다.')).toBeVisible()
 })
