@@ -1,11 +1,14 @@
 import { cn } from 'cn'
-import { ArrowDown, ArrowUp, GripVertical } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, ChevronUp, GripVertical, Plus, Trash2 } from 'lucide-react'
 import { type DragEvent, forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
 import type { StepInput, StepView } from '@/api/schema.gen'
+import { UndoButton } from '@/domain/undo-button'
 import { MarkdownField } from '@/features/catalog/markdown-field'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
+import { IconButton } from '@/ui/icon-button'
 import { Input } from '@/ui/input'
 import { revealErrorInMain } from '@/ui/main-scroll'
 import { SectionCard } from '@/ui/section-card'
@@ -31,6 +34,7 @@ export interface StepEditorHandle {
   validate: (options: { focus: boolean }) => boolean
   getSteps: () => StepInput[]
   getStepKeys: () => string[]
+  dismissUndo: () => void
 }
 
 let nextStepKey = 0
@@ -52,11 +56,12 @@ interface StepEditorProps {
   initialSteps?: StepView[]
   draftSteps?: StepInput[]
   locked?: boolean
+  withheld?: boolean
   onDirtyChange: (dirty: boolean) => void
 }
 
 export const StepEditor = forwardRef<StepEditorHandle, StepEditorProps>(function StepEditor(
-  { initialSteps, draftSteps, locked = false, onDirtyChange },
+  { initialSteps, draftSteps, locked = false, withheld = false, onDirtyChange },
   ref,
 ) {
   const [steps, setSteps] = useState<DraftStep[]>(() => toDraftSteps(draftSteps ?? initialSteps))
@@ -73,6 +78,7 @@ export const StepEditor = forwardRef<StepEditorHandle, StepEditorProps>(function
   const dragCancelled = useRef(false)
   const dropTargetRef = useRef<DropTarget | null>(null)
   const focusSequence = useRef(0)
+  const undoToast = useRef<string | number>(undefined)
   const saved = initialSteps ?? []
   const dirty =
     steps.length !== saved.length ||
@@ -83,6 +89,18 @@ export const StepEditor = forwardRef<StepEditorHandle, StepEditorProps>(function
         step.stepNo !== saved[index].stepNo,
     )
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
+
+  useEffect(() => {
+    if (withheld) dismissUndo()
+    return dismissUndo
+  }, [withheld])
+
+  function dismissUndo() {
+    const id = undoToast.current
+    if (id === undefined) return
+    undoToast.current = undefined
+    toast.dismiss(id)
+  }
 
   function requestFocus(target: FocusTarget) {
     focusSequence.current += 1
@@ -184,11 +202,14 @@ export const StepEditor = forwardRef<StepEditorHandle, StepEditorProps>(function
     if (locked) return
     if (draggingRef.current) resetDrag()
     const index = steps.findIndex((step) => step.key === key)
-    if (index < 0) return
+    const removed = steps[index]
+    if (!removed) return
+    const expanded = selectedKey === key
+    const hadError = errorKeys.has(key)
     const remaining = steps.filter((step) => step.key !== key)
     const nextFocus = remaining[index] ?? remaining[index - 1]
     setSteps(remaining)
-    if (selectedKey === key) selectStep(nextFocus ? nextFocus.key : null)
+    if (expanded) selectStep(nextFocus ? nextFocus.key : null)
     setErrorKeys((old) => {
       if (!old.has(key)) return old
       const next = new Set(old)
@@ -196,6 +217,35 @@ export const StepEditor = forwardRef<StepEditorHandle, StepEditorProps>(function
       return next
     })
     requestFocus(nextFocus ? { type: 'step', key: nextFocus.key } : { type: 'add' })
+    dismissUndo()
+    const id = toast('단계를 삭제했습니다.', {
+      duration: Infinity,
+      onDismiss: () => {
+        if (undoToast.current === id) dismissUndo()
+      },
+      action: (
+        <UndoButton
+          icon
+          local
+          undo={(button) => {
+            if (undoToast.current !== id) return
+            // 토스트가 기억한 자리로 초점을 돌리기 전에 버튼에서 초점을 뺀다.
+            button.blur()
+            dismissUndo()
+            resetDrag()
+            setSteps((current) => [...current.slice(0, index), removed, ...current.slice(index)])
+            setStepsError(false)
+            if (hadError) setErrorKeys((current) => new Set(current).add(key))
+            if (expanded) {
+              setSelectedKey(key)
+              setBodyPreview(bodyPreview)
+            }
+            requestFocus({ type: 'step', key })
+          }}
+        />
+      ),
+    })
+    undoToast.current = id
   }
 
   function resetDrag() {
@@ -370,20 +420,36 @@ export const StepEditor = forwardRef<StepEditorHandle, StepEditorProps>(function
     })
   }
 
-  useImperativeHandle(ref, () => ({ validate, getSteps, getStepKeys: () => steps.map((step) => step.key) }))
+  useImperativeHandle(ref, () => ({
+    validate,
+    getSteps,
+    getStepKeys: () => steps.map((step) => step.key),
+    dismissUndo,
+  }))
 
   const selectedIndex = steps.findIndex((step) => step.key === selectedKey)
   const selectedStep = selectedIndex >= 0 ? steps[selectedIndex] : undefined
   const selectedHasError = selectedStep !== undefined && errorKeys.has(selectedStep.key)
+  const add = (
+    <Button
+      ref={addButton}
+      variant="outline"
+      type="button"
+      aria-label="단계 추가"
+      aria-disabled={locked || undefined}
+      onClick={addStep}
+    >
+      <Plus aria-hidden="true" />
+      단계
+    </Button>
+  )
 
   return (
     <>
       <SectionCard>
         <div className="flex items-center justify-between gap-2">
           <h2 className="text-sm leading-5 font-semibold">단계 {steps.length}</h2>
-          <Button ref={addButton} variant="outline" type="button" aria-disabled={locked || undefined} onClick={addStep}>
-            + 단계 추가
-          </Button>
+          {steps.length === 0 && add}
         </div>
         {steps.length === 0 ? (
           stepsError && (
@@ -410,11 +476,7 @@ export const StepEditor = forwardRef<StepEditorHandle, StepEditorProps>(function
                       saved?.stepNo !== step.stepNo)
                   const hasError = errorKeys.has(step.key)
                   const describedBy =
-                    [
-                      changed ? `${step.key}-saved` : null,
-                      hasError ? `${step.key}-error` : null,
-                      selected ? `${step.key}-editing` : null,
-                    ]
+                    [changed ? `${step.key}-saved` : null, hasError ? `${step.key}-error` : null]
                       .filter(Boolean)
                       .join(' ') || undefined
                   const dropping = dropTarget?.key === step.key ? dropTarget.position : undefined
@@ -423,7 +485,7 @@ export const StepEditor = forwardRef<StepEditorHandle, StepEditorProps>(function
                       key={step.key}
                       className={cn(
                         'relative flex min-h-12 min-w-0 flex-wrap items-center gap-1 rounded-[10px] border p-[5px_6px]',
-                        selected ? 'border-ring bg-muted' : 'border-border bg-card',
+                        selected ? 'border-ring bg-accent' : 'border-border bg-card',
                       )}
                       onDragEnter={(event) => dragOverRow(event, step.key)}
                       onDragOver={(event) => dragOverRow(event, step.key)}
@@ -454,7 +516,7 @@ export const StepEditor = forwardRef<StepEditorHandle, StepEditorProps>(function
                         type="button"
                         aria-expanded={selected}
                         aria-describedby={describedBy}
-                        className="aria-expanded:hover:bg-muted h-auto min-h-8 min-w-0 flex-1 basis-0 justify-start px-2.5 py-1 text-left [overflow-wrap:anywhere] whitespace-normal aria-expanded:bg-transparent"
+                        className="aria-expanded:hover:bg-accent h-auto min-h-8 min-w-0 flex-1 basis-0 justify-start px-2.5 py-1 text-left [overflow-wrap:anywhere] whitespace-normal aria-expanded:bg-transparent"
                         onClick={() => toggleStep(step.key)}
                       >
                         {step.title.trim() ? step.title : '제목 없음'}
@@ -474,52 +536,43 @@ export const StepEditor = forwardRef<StepEditorHandle, StepEditorProps>(function
                         </span>
                       )}
                       <div className="flex shrink-0 flex-wrap items-center gap-1 @max-[448px]:basis-full @max-[448px]:justify-end">
-                        <Button
-                          variant="ghost"
+                        <IconButton
                           size="icon"
-                          type="button"
-                          aria-label={`S${index + 1} 위로`}
-                          aria-disabled={locked || index === 0 || undefined}
-                          className={index === 0 ? 'aria-disabled:opacity-50' : undefined}
+                          label={`S${index + 1} 위로 이동`}
+                          tooltip="위로 이동"
+                          blocked={locked || index === 0}
                           onClick={() => moveStep(step.key, -1)}
                         >
                           <ArrowUp aria-hidden="true" />
-                        </Button>
-                        <Button
-                          variant="ghost"
+                        </IconButton>
+                        <IconButton
                           size="icon"
-                          type="button"
-                          aria-label={`S${index + 1} 아래로`}
-                          aria-disabled={locked || index === steps.length - 1 || undefined}
-                          className={index === steps.length - 1 ? 'aria-disabled:opacity-50' : undefined}
+                          label={`S${index + 1} 아래로 이동`}
+                          tooltip="아래로 이동"
+                          blocked={locked || index === steps.length - 1}
                           onClick={() => moveStep(step.key, 1)}
                         >
                           <ArrowDown aria-hidden="true" />
-                        </Button>
-                        <Button
-                          variant="ghost"
-                          type="button"
-                          aria-label={`S${index + 1} 삭제`}
-                          aria-disabled={locked || undefined}
+                        </IconButton>
+                        <IconButton
+                          size="icon"
+                          label={`S${index + 1} 삭제`}
+                          tooltip="삭제"
+                          blocked={locked}
+                          className="ml-1"
                           onClick={() => removeStep(step.key)}
                         >
-                          삭제
-                        </Button>
-                        {selected ? (
-                          <span id={`${step.key}-editing`} className="text-muted-foreground text-xs leading-4">
-                            편집 중
-                          </span>
-                        ) : (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            type="button"
-                            aria-label={`S${index + 1} 펼치기`}
-                            onClick={() => openStep(step.key)}
-                          >
-                            펼치기
-                          </Button>
-                        )}
+                          <Trash2 aria-hidden="true" />
+                        </IconButton>
+                        <IconButton
+                          size="icon"
+                          label={`S${index + 1} ${selected ? '접기' : '펼치기'}`}
+                          tooltip={selected ? '접기' : '펼치기'}
+                          aria-expanded={selected}
+                          onClick={() => toggleStep(step.key)}
+                        >
+                          {selected ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+                        </IconButton>
                       </div>
                       {dropping === 'after' && (
                         <div
@@ -532,11 +585,7 @@ export const StepEditor = forwardRef<StepEditorHandle, StepEditorProps>(function
                 })}
               </ol>
             </div>
-            <div>
-              <Button variant="outline" type="button" aria-disabled={locked || undefined} onClick={addStep}>
-                + 맨 아래에 단계 추가
-              </Button>
-            </div>
+            <div>{add}</div>
           </>
         )}
       </SectionCard>

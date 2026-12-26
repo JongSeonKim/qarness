@@ -69,7 +69,7 @@ test('TC 편집은 단계를 고치면 묻고 되돌리면 묻지 않는다', as
   await expectAskedAndStay(input)
 
   await input.type(title, '{Backspace}')
-  await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+  await input.click(screen.getByRole('button', { name: '단계 추가' }))
   await cancel(input)
   await expectAskedAndStay(input)
 

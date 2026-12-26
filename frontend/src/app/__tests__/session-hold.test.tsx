@@ -336,7 +336,7 @@ test.each([
   const { input, router } = await form.open()
   await input.type(await screen.findByLabelText(form.field), typed)
   if (form.label === 'TC 만들기') {
-    await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+    await input.click(screen.getByRole('button', { name: '단계 추가' }))
     await input.type(screen.getByLabelText('제목'), '첫 단계')
   }
   cookie.session = null
@@ -1263,7 +1263,7 @@ test('덮은 동안 TC 만들기의 답을 잃으면 로그인한 뒤 알리고,
   const { input, queryClient } = show(`/tcs/new?project=${project.key}`)
   const name = await screen.findByLabelText('이름')
   await input.type(name, typed)
-  await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+  await input.click(screen.getByRole('button', { name: '단계 추가' }))
   await input.type(screen.getByLabelText('제목'), '첫 단계')
   await waitFor(() => expect(screen.getByRole('button', { name: '만들기' })).not.toHaveAttribute('aria-disabled'))
   await input.click(screen.getByRole('button', { name: '만들기' }))
@@ -1297,7 +1297,7 @@ async function expireWhileCreatingCase(cookie: ReturnType<typeof useSession>, an
   )
   const page = show(`/tcs/new?project=${project.key}`)
   await page.input.type(await screen.findByLabelText('이름'), typed)
-  await page.input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+  await page.input.click(screen.getByRole('button', { name: '단계 추가' }))
   await page.input.type(screen.getByLabelText('제목'), '첫 단계')
   await waitFor(() => expect(screen.getByRole('button', { name: '만들기' })).not.toHaveAttribute('aria-disabled'))
   await page.input.click(screen.getByRole('button', { name: '만들기' }))
@@ -1516,7 +1516,7 @@ test.each(contract.tab_unsaved_input as [string[], string | null, string, boolea
     let client = page.queryClient
     const { input } = page
     await input.type(await screen.findByLabelText('이름'), typed)
-    await input.click(screen.getByRole('button', { name: '+ 단계 추가' }))
+    await input.click(screen.getByRole('button', { name: '단계 추가' }))
     await input.type(screen.getByLabelText('제목'), '첫 단계')
     await waitFor(() => expect(client.isFetching()).toBe(0))
 
