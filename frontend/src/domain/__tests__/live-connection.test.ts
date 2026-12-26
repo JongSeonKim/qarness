@@ -48,7 +48,10 @@ function screenQuery(client: QueryClient, queryKey: QueryKey, initial: Value = {
   const meta = liveEvery ? { liveEvery } : undefined
   const observer = new QueryObserver(client, { queryKey, queryFn: read, retry: false, meta })
   observer.subscribe(() => undefined)
-  return Object.assign(server, { data: () => client.getQueryData<Value>(queryKey) })
+  return Object.assign(server, {
+    data: () => client.getQueryData<Value>(queryKey),
+    result: () => observer.getCurrentResult(),
+  })
 }
 
 /** 읽기의 답을 붙들어 둔다. */
@@ -230,6 +233,57 @@ test('숨은 동안 연결과 재시도가 실패해도 돌아올 때부터 3초
   expect(live.state().quiet).toBe(true)
   await pass(1)
   expect(live.state()).toMatchObject({ lost: true, quiet: false })
+})
+
+test('숨은 동안 연결과 조회가 함께 실패해도 복귀 후 새 답이 올 때까지 읽어 둔 값을 보인다', async () => {
+  const { detail } = await connect()
+  const before = detail.data()
+  const visibility = vi.spyOn(document, 'visibilityState', 'get')
+  visibility.mockReturnValue('hidden')
+  document.dispatchEvent(new Event('visibilitychange'))
+  detail.failing = true
+  streams.autoOpen = false
+  streams.current()!.fail()
+  await pass(1_000)
+  streams.current()!.fail()
+  await pass()
+  expect(detail.reads).toBeGreaterThan(0)
+
+  detail.failing = false
+  detail.value = { ...before, projectSeq: 1 }
+  const release = holdReads(detail)
+  streams.autoOpen = true
+  visibility.mockReturnValue('visible')
+  document.dispatchEvent(new Event('visibilitychange'))
+  visibility.mockRestore()
+  expect(detail.result()).toMatchObject({ data: before, isError: false })
+  await pass(350)
+  expect(detail.result()).toMatchObject({ data: before, isError: false, isFetching: true })
+  release()
+  await pass()
+  expect(detail.data()?.projectSeq).toBe(1)
+})
+
+test('숨은 동안 연결이 다시 열리고 프로젝트 목록 조회만 실패해도 복귀 직후 직전 목록을 보인다', async () => {
+  const { client } = await connect()
+  const projects = screenQuery(client, ['projects', user])
+  await pass()
+  const before = projects.data()
+
+  const visibility = vi.spyOn(document, 'visibilityState', 'get')
+  visibility.mockReturnValue('hidden')
+  document.dispatchEvent(new Event('visibilitychange'))
+  projects.failing = true
+  streams.current()!.fail()
+  await pass(1_010)
+
+  projects.failing = false
+  visibility.mockReturnValue('visible')
+  document.dispatchEvent(new Event('visibilitychange'))
+  visibility.mockRestore()
+  expect(projects.reads).toBe(2)
+  expect(projects.result().data).toBe(before)
+  expect(projects.result().isError).toBe(false)
 })
 
 test('다시 숨었다 돌아와도 첫 복귀에서 3초가 되면 읽는 중인 연결을 알린다', async () => {

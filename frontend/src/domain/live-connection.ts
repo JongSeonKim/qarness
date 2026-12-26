@@ -2,6 +2,7 @@
 // 화면은 어느 프로젝트를 보는지 알리고(`follow`), 상태를 구독한다.
 import { onlineManager, type Query, type QueryClient } from '@tanstack/react-query'
 
+import { isAccessBlockedQuery } from '@/api/access-blocked'
 import { isUnreachable, SessionErrorDuringEdit } from '@/api/accounts'
 import { discardRounds } from '@/api/rounds'
 import { openStream, type ResetReason, type StreamChange } from '@/api/stream'
@@ -314,8 +315,6 @@ export function createLiveConnection(client: QueryClient, user: string) {
   function stopQuietTimer() {
     clearTimeout(quietTimer)
     quietTimer = undefined
-    stopWatchingReads?.()
-    stopWatchingReads = undefined
   }
 
   function showDisconnect() {
@@ -332,23 +331,31 @@ export function createLiveConnection(client: QueryClient, user: string) {
     const announced = already && !state.quiet
     const quiet = !announced && !paused && (hidden || (returning && onlineManager.isOnline() && navigator.onLine))
     if (!quiet || hidden) stopQuietTimer()
-    else if (quietTimer === undefined) {
+    else {
       // 짧게 탭을 오가는 동안에는 기한을 연장하지 않는다.
-      quietTimer = setTimeout(() => {
+      quietTimer ??= setTimeout(() => {
         if (hidden) stopQuietTimer()
         else showDisconnect()
       }, tabReturnGrace)
-      // 다른 조회가 오래 걸려도 먼저 실패한 조회가 있으면 바로 알린다.
-      stopWatchingReads = client.getQueryCache().subscribe((event) => {
-        if (hidden || event.type !== 'updated' || event.action.type !== 'error' || !event.query.isActive()) return
-        if (isUnreachable(event.action.error) || event.action.error instanceof SessionErrorDuringEdit) showDisconnect()
-      })
     }
     const lostAsOf = already ? state.lostAsOf : lastApplied()
     if (!already) lostAt = Date.now()
     phase = 'lost'
     publish({ lostAsOf, reconnecting: false, quiet })
     schedule(now)
+  }
+
+  function readFailed(query: Query, error: unknown) {
+    if (!hidden) {
+      // 다른 조회가 오래 걸려도 복귀 후 먼저 실패한 조회가 있으면 바로 알린다.
+      if (isUnreachable(error) || error instanceof SessionErrorDuringEdit) showDisconnect()
+      return
+    }
+    if (paused || !isUnreachable(error) || query.state.data === undefined) return
+    if (isAccessBlockedQuery(client, query.queryKey)) return
+    // 숨은 동안의 실패도 연결을 끊되, 다시 읽을 때까지 직전 값과 그 시각을 유지한다.
+    if (phase !== 'lost') drop()
+    if (state.quiet) query.setState({ status: 'success', error: null, isInvalidated: true })
   }
 
   /** 다시 연 뒤 열린 화면을 모두 읽는다. 읽기를 마쳐야 끊김을 거둔다. */
@@ -546,6 +553,10 @@ export function createLiveConnection(client: QueryClient, user: string) {
       running = true
       hidden = document.visibilityState === 'hidden'
       document.addEventListener('visibilitychange', visibility)
+      stopWatchingReads = client.getQueryCache().subscribe((event) => {
+        if (event.type === 'updated' && event.action.type === 'error' && event.query.isActive())
+          readFailed(event.query as Query, event.action.error)
+      })
       stopWatching = onlineManager.subscribe((online) => {
         if (!online) drop()
         else if (phase === 'lost') schedule(true)
@@ -567,6 +578,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
     stop() {
       running = false
       stopQuietTimer()
+      stopWatchingReads?.()
       disconnect()
       project = undefined
       phase = 'connecting'
