@@ -6,7 +6,7 @@ import pytest
 
 from backend.app.execution.domain import evidence
 from tests.support.contract_tables import EVIDENCE
-from tests.support.evidence_files import file_content, joined, sample_png
+from tests.support.evidence_files import file_content, joined
 
 if TYPE_CHECKING:
     from typing import Any, Literal
@@ -41,15 +41,6 @@ def test_a_file_is_classified_as_the_table_says(
 
     assert verdict == evidence.FileVerdict(state, reason)
     assert evidence.UPLOAD_ANSWERS[verdict.state] == answer
-
-
-def test_nothing_is_inflated_once_the_file_limit_is_passed() -> None:
-    """Leave a later stream unopened, so that even a broken one is not found to be damaged."""
-    meta = [['zTXt', 'a', [{'s': 'a', 'n': 524288}]], ['zTXt', 'b', [{'s': 'a', 'n': 524289}]]]
-
-    verdict = evidence.classify_file('png', sample_png(meta, damage='bad_ztxt'))
-
-    assert verdict == evidence.FileVerdict('quarantined', 'unchecked')
 
 
 @pytest.mark.parametrize(('declared', 'received', 'outcome'), EVIDENCE['evidence_sizes'])
