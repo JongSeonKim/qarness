@@ -741,12 +741,20 @@ async def test_only_an_approval_that_renames_the_tc_signals_it(
     content: dict[str, Any] = {'name': 'Renamed', 'exclusiveRun': False, 'outlineMarkdown': 'Sign in', 'steps': steps}
     content |= {'toolIds': []}
     rejected = await _pending_edit(isolated_db, person, project, administrator, world.cases[0], 1, content)
+    rename = await _pending_edit(isolated_db, person, project, administrator, world.cases[0], 1, content)
+    case_url = f'{API}/projects/{project}/test-cases/{world.cases[0]}'
+    save = person.client.put(case_url, headers=admin, json=content | {'expectedRevision': 1})
+    assert_contract_error(await _no_signal(person, isolated_db, save), 409, 'PROPOSAL_PENDING')
     decide = decisions.decide
 
     async def renamed_meanwhile(db: AsyncSession, *args: Any, **kwargs: Any) -> Any:
-        case_url = f'{API}/projects/{project}/test-cases/{world.cases[0]}'
-        edited = await person.client.put(case_url, headers=admin, json=content | {'expectedRevision': 1})
-        assert edited.status_code == 200, edited.text
+        monkeypatch.setattr(decisions, 'decide', decide)
+        approved = await person.client.post(
+            f'{API}/proposals/{rename}/decision',
+            headers=admin | {'Idempotency-Key': str(rename)},
+            json={'decision': 'approve'},
+        )
+        assert approved.status_code == 200, approved.text
         return await decide(db, *args, **kwargs)
 
     def post(proposal_id: UUID, **body: str) -> Awaitable[httpx.Response]:
@@ -756,7 +764,6 @@ async def test_only_an_approval_that_renames_the_tc_signals_it(
     monkeypatch.setattr(decisions, 'decide', renamed_meanwhile)
     rejection = post(rejected, decision='reject', reason='Not now')
     assert (await _one_signal(person, isolated_db, 'detail', rejection)).status_code == 200
-    monkeypatch.setattr(decisions, 'decide', decide)
 
     kept = content | {'outlineMarkdown': 'Sign in twice'}
     approved = await _pending_edit(isolated_db, person, project, administrator, world.cases[0], 2, kept)

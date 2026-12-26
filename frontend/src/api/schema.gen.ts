@@ -7222,7 +7222,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractError"];
                 };
             };
-            /** @description 콘솔 요청 오류 */
+            /** @description PROPOSAL_PENDING, STALE_REVISION, CATEGORY_DELETED */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -7538,7 +7538,7 @@ export interface operations {
                     "application/json": components["schemas"]["ContractError"];
                 };
             };
-            /** @description 콘솔 요청 오류 */
+            /** @description PROPOSAL_PENDING, STALE_REVISION, TOOL_NAME_TAKEN */
             409: {
                 headers: {
                     [name: string]: unknown;

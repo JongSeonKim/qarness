@@ -11,13 +11,15 @@ from uuid import UUID, uuid4
 import pytest
 import yaml
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from backend.app.catalog.model import ProjectDeletion, Tool
 from backend.app.catalog.service import tools as stored_tools
+from backend.app.console.model.changes import Change
 from backend.app.console.schema import CreateUser
 from backend.app.console.schema import catalog as payloads
 from backend.app.console.service import projects, test_cases, tools, user_access, user_management
+from backend.app.proposal.model import Proposal
 from backend.app.system.model import Audit
 from backend.app.user.model import Account, AccountPermission, AccountProject, AccountRole, WebSession
 from backend.app.user.security import session
@@ -316,6 +318,68 @@ async def _category_rejection(
     return url, body
 
 
+async def _proposal(
+    db: AsyncSession,
+    setup: CatalogSetup,
+    owner: UUID,
+    entity: str,
+    target: str | None,
+    *,
+    operation: str = 'update',
+    state: str = 'pending',
+    submitter: str = 'author_agent',
+    base: int = 1,
+    number: int = 1,
+) -> None:
+    author = await db.scalar(select(Account.id).where(Account.kind == 'author', Account.owner_id == owner))
+    if author is None:
+        author = uuid4()
+        db.add(Account(id=author, kind='author', owner_id=owner))
+        await db.flush()
+    proposal = Proposal(
+        id=uuid4(),
+        project_id=UUID(setup.project_id),
+        proposal_key=f'P-{number}',
+        author_id=author,
+        submitter_kind=submitter,
+        origin_round_id=uuid4() if submitter == 'review_agent' else None,
+        entity=entity,
+        operation=operation,
+        target_id=UUID(target) if target else None,
+        target_key=('QA-001' if entity == 'tc' else 'Inspect') if target else None,
+        base_revision=base if target else None,
+        replacement=(_CASE if entity == 'tc' else _TOOL) | {'name': 'Proposed'},
+        reason='New name',
+        submitted_at=datetime.now(UTC),
+        state=state,
+    )
+    db.add(proposal)
+
+
+async def _pending_rejection(
+    client: httpx.AsyncClient,
+    setup: CatalogSetup,
+    isolated_db: async_sessionmaker[AsyncSession],
+    url: str,
+) -> dict:
+    case = '/test-cases/' in url
+    entity, item = ('tc', setup.case_id) if case else ('tool', setup.tool_id)
+    body = (_CASE if case else _TOOL) | {'expectedRevision': 1, 'name': 'Edited'}
+    missing = str(uuid4())
+    async with isolated_db.begin() as db:
+        await _proposal(db, setup, setup.member_id, entity, item)
+        await _proposal(db, setup, setup.member_id, entity, missing, number=2)
+    absent = await client.put(url.replace(item, missing), headers=setup.admin, json=body)
+    assert_contract_error(absent, 404, 'NOT_FOUND')
+    member = await issue_session_headers(isolated_db, setup.member_id)
+    assert_contract_error(await client.put(url, headers=member, json=body), 404, 'NOT_FOUND')
+    async with isolated_db.begin() as db:
+        db.add(AccountProject(account_id=setup.member_id, project_id=UUID(setup.project_id)))
+        db.add(AccountPermission(account_id=setup.member_id, code='console.qa.write', effect='deny'))
+    assert_contract_error(await client.put(url, headers=member, json=body), 403, 'FORBIDDEN')
+    return body
+
+
 @pytest.mark.parametrize(('operation', 'condition', 'status', 'code'), CASES['catalog_rejections'])
 async def test_catalog_rejections(
     setup: CatalogSetup,
@@ -350,6 +414,8 @@ async def test_catalog_rejections(
         method, url, _ = setup.request(operation, None, target=target)
         if 'category' in condition or condition in ('duplicate_name_key', 'already_deleted', 'changed_count'):
             url, body = await _category_rejection(client, setup, method, url, condition)
+        elif condition == 'pending_proposal':
+            body = await _pending_rejection(client, setup, isolated_db, url)
         elif condition == 'foreign_tool':
             foreign = await _project(client, setup.admin, 'OTHER')
             created = await client.post(f'{API}/projects/{foreign}/tools', headers=setup.admin, json=_TOOL)
@@ -440,6 +506,90 @@ async def test_blank_tool_usage_reads_and_updates(
         )
         assert updated.status_code == 200
         assert (updated.json()['revision'], updated.json()['bodyMarkdown']) == (2, 'Open it.')
+
+
+@pytest.mark.parametrize(
+    ('entity', 'proposals', 'current', 'expected', 'content', 'status', 'code', 'version'),
+    CASES['pending_proposal_saves'],
+)
+async def test_save_with_proposals(
+    setup: CatalogSetup,
+    administrator: UUID,
+    isolated_db: async_sessionmaker[AsyncSession],
+    entity: str,
+    proposals: list[tuple[str, str, str | None, str, str, str]],
+    current: int,
+    expected: int,
+    content: str,
+    status: int,
+    code: str | None,
+    version: int,
+) -> None:
+    root = f'{API}/projects/{setup.project_id}'
+    case_url = f'{root}/test-cases/{setup.case_id}'
+    case = _CASE | {'steps': [_STEP | {'stepNo': 1}], 'toolIds': [setup.tool_id]}
+    url = case_url if entity == 'tc' else f'{root}/tools/{setup.tool_id}'
+    stored = case if entity == 'tc' else _TOOL
+    async with client_for_console() as client:
+        if entity == 'tool':
+            linked = await client.put(case_url, headers=setup.admin, json=case | {'expectedRevision': 1})
+            assert linked.status_code == 200
+        for revision in range(1, current):
+            stored = stored | {'name': f'Revision {revision + 1}'}
+            advanced = await client.put(url, headers=setup.admin, json=stored | {'expectedRevision': revision})
+            assert advanced.status_code == 200
+        targets = {'tc': setup.case_id, 'tool': setup.tool_id}
+        for number, (kind, operation, target, state, submitter, owner) in enumerate(proposals, 1):
+            target_id = targets[kind] if target else None
+            if target == 'other' and entity == kind:
+                headers = setup.admin | {'Idempotency-Key': 'other'}
+                other = await client.post(f'{root}/test-cases', headers=headers, json=_CASE)
+                target_id = other.json()['id']
+            async with isolated_db.begin() as db:
+                await _proposal(
+                    db,
+                    setup,
+                    administrator if owner == 'self' else setup.member_id,
+                    kind,
+                    target_id,
+                    operation=operation,
+                    state=state,
+                    submitter=submitter,
+                    base=current - 1 if target == 'same' else 1,
+                    number=number,
+                )
+
+        body: dict[str, object] = {**stored, 'expectedRevision': expected}
+        if content == 'changed':
+            body['name'] = 'Edited'
+        elif content in ('categories_only', 'deleted_category'):
+            if content == 'deleted_category':
+                await _category_rejection(client, setup, 'PUT', url, content)
+            body['categoryIds'] = [setup.category_id]
+        elif content == 'taken_name':
+            taken = await client.post(f'{root}/tools', headers=setup.admin, json=_TOOL)
+            assert taken.status_code == 201
+            body['name'] = _TOOL['name']
+        else:
+            assert content == 'unchanged'
+
+        before = (await client.get(url, headers=setup.admin)).json()
+        assert before['revision'] == current
+        signals = select(func.count()).select_from(Change)
+        async with isolated_db() as db:
+            count = await db.scalar(signals)
+        result = await client.put(url, headers=setup.admin, json=body)
+        after = (await client.get(url, headers=setup.admin)).json()
+        assert after['revision'] == version
+        if code:
+            assert_contract_error(result, status, code)
+            assert result.json()['retryable'] is False
+            assert after == before
+            async with isolated_db() as db:
+                assert await db.scalar(signals) == count
+        else:
+            assert result.status_code == status
+            assert result.json() == after
 
 
 @pytest.mark.parametrize(('kind', 'current', 'expected', 'change', 'status', 'version'), CASES['catalog_versions'])

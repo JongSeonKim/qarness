@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 
-from backend.app.console.api.responses import CATALOG_ERRORS
+from backend.app.console.api.responses import CATALOG_ERRORS, catalog_edit_errors
 from backend.app.console.schema.catalog import ToolChange, ToolDetail, ToolInput, ToolListItem
 from backend.app.console.service import tools
 from backend.app.user.security.session import Principal, RequireOrigin, requires, requires_read
@@ -40,7 +40,11 @@ async def create_console_tool(
     return await tools.create_tool(actor.identity, sessions, project_id, body)
 
 
-@router.put('/projects/{project_id}/tools/{item_id}', dependencies=[RequireOrigin], responses=CATALOG_ERRORS)
+@router.put(
+    '/projects/{project_id}/tools/{item_id}',
+    dependencies=[RequireOrigin],
+    responses=catalog_edit_errors('TOOL_NAME_TAKEN'),
+)
 async def edit_console_tool(
     actor: Annotated[Principal, Depends(requires('console.qa.write'))],
     project_id: UUID,

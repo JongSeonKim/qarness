@@ -21,12 +21,14 @@ from backend.app.catalog.service import projects, test_cases, tools
 from backend.app.guide.service import guides
 from backend.app.proposal.crud import proposals as proposal_crud
 from backend.app.proposal.model import Proposal
+from backend.app.proposal.service import decisions
 from backend.app.system.domain import replay
 from backend.app.system.model import RequestReplay
 from backend.app.user.crud import author_keys as author_keys_crud
 from backend.app.user.model import Account, AccountPermission, AccountProject, AuthorKey
 from backend.app.user.service import add_human, author_access, sessions
 from backend.utils.serializers import MsgSpecJSONResponse
+from tests.support.catalog_contract import CASES
 from tests.support.console_accounts import (
     API,
     ORIGIN_HEADER,
@@ -1445,3 +1447,126 @@ async def test_category_deletion_and_approval_serialize(
     else:
         assert approved.status_code == 200
         assert_contract_error(deleted, 409, 'STALE_REVISION')
+
+
+async def test_create_replay_and_save_while_two_proposals_are_decided(
+    workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession], administrator: UUID
+) -> None:
+    headers = await issue_session_headers(isolated_db, administrator) | {'Idempotency-Key': 'create'}
+    url = f'{API}/projects/{workspace.project}/test-cases'
+    async with client_for_console() as client:
+        created = await client.post(url, headers=headers, json=_CASE)
+        assert created.status_code == 201
+        target = created.json()['id']
+        command = _case_proposal(workspace, _CASE | {'name': 'Proposed'}, update=True) | {'target_id': target}
+        first, second = [(await _submit(client, workspace, command)).json()['proposal_id'] for _ in range(2)]
+        replayed = await client.post(url, headers=headers, json=_CASE)
+        assert replayed.status_code == 201 and replayed.json() == created.json()
+
+        change = _CASE | {'name': 'Edited', 'expectedRevision': 1}
+        rejected = await _decide(client, headers, first, decision='reject', reason='Keep current')
+        assert rejected.json()['state'] == 'rejected'
+        blocked = await client.put(f'{url}/{target}', headers=headers, json=change)
+        assert_contract_error(blocked, 409, 'PROPOSAL_PENDING')
+        rejected = await _decide(client, headers, second, decision='reject', reason='Keep current')
+        assert rejected.json()['state'] == 'rejected'
+        saved = await client.put(f'{url}/{target}', headers=headers, json=change)
+        assert saved.status_code == 200 and saved.json()['revision'] == 2
+
+
+def _assert_race_result(response: httpx.Response, result: str) -> None:
+    if result.isupper():
+        assert_contract_error(response, 409, result)
+    else:
+        assert response.status_code == 200
+        if result == 'saved':
+            assert response.json()['name'] == 'Edited'
+        else:
+            assert response.json()['state'] == ('pending' if result == 'submitted' else result)
+
+
+@pytest.mark.parametrize('entity', ['tc', 'tool'])
+@pytest.mark.parametrize(
+    ('first', 'second', 'initial', 'first_result', 'second_result', 'version'), CASES['pending_proposal_races']
+)
+async def test_direct_save_races_with_proposal(
+    workspace: Workspace,
+    isolated_db: async_sessionmaker[AsyncSession],
+    administrator: UUID,
+    monkeypatch: pytest.MonkeyPatch,
+    entity: str,
+    first: str,
+    second: str,
+    initial: str | None,
+    first_result: str,
+    second_result: str,
+    version: int,
+) -> None:
+    writer = await issue_session_headers(isolated_db, administrator)
+    decider = await issue_session_headers(isolated_db, workspace.owner)
+    kind, item, content = (
+        ('test-cases', workspace.case.id, _CASE) if entity == 'tc' else ('tools', workspace.tool.id, _TOOL)
+    )
+    url = f'{API}/projects/{workspace.project}/{kind}/{item}'
+    command = workspace.proposal() | {
+        'entity': entity,
+        'operation': 'update',
+        'target_id': str(item),
+        'base_revision': 3,
+        'replacement': content | {'name': 'Proposed'},
+    }
+    async with client_for_console() as client:
+        for revision in (1, 2):
+            body = content | {'expectedRevision': revision, 'name': f'Baseline {revision + 1}'}
+            advanced = await client.put(url, headers=writer, json=body)
+            assert advanced.json()['revision'] == revision + 1
+        proposal = None
+        if initial == 'pending':
+            proposal = (await _submit(client, workspace, command)).json()['proposal_id']
+
+        def send(action: str) -> Coroutine[Any, Any, httpx.Response]:
+            if action == 'save':
+                return client.put(url, headers=writer, json=content | {'name': 'Edited', 'expectedRevision': 3})
+            if action == 'submit':
+                return _submit(client, workspace, command)
+            assert proposal is not None
+            if action == 'reject':
+                return _decide(client, decider, proposal, decision='reject', reason='Keep current')
+            assert action in ('approve', 'approve_before_project_lock', 'approve_after_project_lock')
+            return _decide(client, decider, proposal, decision='approve')
+
+        deadlocks = text('SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()')
+        async with isolated_db() as db:
+            before = (await db.execute(deadlocks)).scalar_one()
+
+        if first in ('approve_before_project_lock', 'reject'):
+            locked = asyncio.Event()
+            release = asyncio.Event()
+            module, method = (decisions, 'decide') if first == 'reject' else (proposal_crud, 'find_proposal')
+            original = getattr(module, method)
+
+            async def pause_decision(db: AsyncSession, *args: Any, **kwargs: Any) -> Any:
+                result = await original(db, *args, **kwargs)
+                # Hold the proposal lock before approval takes the project lock, or after the uncommitted rejection.
+                await db.flush()
+                locked.set()
+                await release.wait()
+                return result
+
+            monkeypatch.setattr(module, method, pause_decision)
+            async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+                decision = group.create_task(send(first))
+                await locked.wait()
+                later = await send(second)
+                release.set()
+            earlier = decision.result()
+        else:
+            earlier, later = await ordered_behind_project_lock(
+                isolated_db, str(workspace.project), lambda: send(first), lambda: send(second)
+            )
+        async with isolated_db() as db:
+            assert (await db.execute(deadlocks)).scalar_one() == before
+        _assert_race_result(earlier, first_result)
+        _assert_race_result(later, second_result)
+        current = await client.get(url, headers=writer)
+        assert current.json()['revision'] == version
