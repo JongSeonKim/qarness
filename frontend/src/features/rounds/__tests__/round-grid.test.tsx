@@ -146,6 +146,41 @@ test('칸에서 연 상세는 Esc 한 번이나 닫기로 닫고, 연 칸으로 
   await waitFor(() => expect(held()).toHaveFocus())
 })
 
+test('TC 이름과 여백은 최신 시도를 열고, 상세를 닫으면 그 시도 칸으로 돌아간다', async () => {
+  serve()
+  const { input, router } = show(address)
+  const view = within(await grid())
+  const name = view.getByRole('link', { name: 'QA-001 로그인' })
+  expect(name.tabIndex).toBe(-1)
+  act(() => name.focus())
+  await input.keyboard('{ArrowRight}[Space]')
+  expect(name).toHaveFocus()
+  expect(first().tabIndex).toBe(0)
+  expect(view.getByRole('checkbox', { name: 'QA-001 로그인' })).not.toBeChecked()
+
+  await input.click(name)
+  const panel = await screen.findByRole('region', { name: '실행 상세' })
+  expect(router.state.location.pathname).toBe('/rounds/12/runs/QA-001/2')
+  await input.click(within(panel).getByRole('button', { name: /닫기/ }))
+  await waitFor(() => expect(second()).toHaveFocus())
+
+  await input.click(view.getByRole('rowheader', { name: /QA-003 검색/ }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/rounds/12/runs/QA-003/1'))
+  await input.keyboard('{Escape}')
+  await waitFor(() => expect(held()).toHaveFocus())
+})
+
+test('미실행 TC와 시도 사이 빈 칸에서는 상세를 열지 않는다', async () => {
+  serve()
+  const { input, router } = show(address)
+  const view = within(await grid())
+  const header = view.getByRole('rowheader', { name: /QA-002 결제/ })
+  expect(within(header).queryByRole('link')).toBeNull()
+  await input.click(header)
+  await input.click(within(held().closest('tr')!).getByRole('gridcell', { name: '' }))
+  expect(router.state.location.pathname).toBe('/rounds/12')
+})
+
 test('다른 곳의 변경은 바뀐 칸만 강조하고 선택과 초점을 그대로 둔다', async () => {
   const shown: Element[] = []
   // jsdom에는 animate가 없다.

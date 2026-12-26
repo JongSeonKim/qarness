@@ -10,8 +10,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 
 import { WaitLine } from './attempt-marks'
 import { RangeCheckbox } from './range-checkbox'
-import { runCaseCell, RunCaseLabel } from './run-case-label'
-import { runLink } from './run-route'
+import { runCaseCell, RunCaseLabel, runCaseLink } from './run-case-label'
+import { isRunCaseClick, runLink } from './run-route'
 import { latestAttempt } from './run-rules'
 import { SelectAll } from './select-all'
 import { useTip } from './use-tip'
@@ -77,9 +77,7 @@ export function RunTable({
               data-state={(select && selected.includes(tc.tcId)) || opened === tc.tcId ? 'selected' : undefined}
               className={`group hover:bg-muted h-10 ${latest ? 'cursor-pointer' : ''}`}
               onClick={(event) => {
-                // 이름과 체크박스는 제 동작을 하고, 글자를 끌어 고른 것은 누른 것이 아니다.
-                if (!latest || (event.target as Element).closest('a, button, input, label')) return
-                if (window.getSelection()?.toString()) return
+                if (!latest || !isRunCaseClick(event.target as Element)) return
                 void navigate(runLink(no, tc.tcKey, latest.attemptNo))
               }}
             >
@@ -97,7 +95,7 @@ export function RunTable({
                     {latest ? (
                       <Link
                         {...runLink(no, tc.tcKey, latest.attemptNo)}
-                        className={truncated}
+                        className={`${truncated} ${runCaseLink}`}
                         data-tip={`${tc.tcKey} ${tc.name}`}
                         data-tip-truncated=""
                         aria-current={opened === tc.tcId ? 'true' : undefined}
