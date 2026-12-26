@@ -24,7 +24,7 @@ import { RoundAction } from './action'
 import { countLine, progressItems, verdictItems } from './round-counts'
 import { RoundRuns } from './round-runs'
 import { roundTitle } from './round-title'
-import { Failure, Loading, Refusal, type Scope } from './screen'
+import { Failure, Loading, RefreshFailure, Refusal, type Scope } from './screen'
 import type { RoundFilter } from './search'
 import { useLockFocus } from './use-lock-focus'
 
@@ -195,7 +195,18 @@ export function RoundList({
           </SelectContent>
         </Select>
       </div>
-      {query.isError && <Failure area="list" retry={() => void query.refetch()} />}
+      {query.isError &&
+        (!query.data ? (
+          <Failure area="list" retry={() => void query.refetch()} />
+        ) : (
+          !disconnected && (
+            <RefreshFailure
+              area="list"
+              busy={query.isFetching}
+              retry={() => void query.refetch({ cancelRefetch: false })}
+            />
+          )
+        ))}
       {!rows ? (
         !query.isError && <Loading area="list" />
       ) : !rows.length ? (
@@ -294,6 +305,7 @@ export function RoundDetail({ user, project, no, id, run }: Scope & { no: string
   const config = detail(user, project.id, no, id)
   const query = useQuery(config)
   const { blocked, refusal: refused } = useAccessBlocked(config.queryKey, query)
+  const { disconnected } = useEnvironment()
   useFollowProject(blocked ? null : project.id, query.data, query.isFetchedAfterMount)
   const [frozenId, setFrozenId] = useState<string>()
   const row = blocked ? undefined : query.data
@@ -310,10 +322,12 @@ export function RoundDetail({ user, project, no, id, run }: Scope & { no: string
     <div tabIndex={-1} ref={refusal} className="outline-none focus-visible:outline-none">
       <Refusal error={refused} />
     </div>
-  ) : query.isError ? (
-    <Failure area="detail" retry={() => void query.refetch()} />
   ) : !row ? (
-    <Loading area="detail" />
+    query.isError ? (
+      <Failure area="detail" retry={() => void query.refetch()} />
+    ) : (
+      <Loading area="detail" />
+    )
   ) : null
   return (
     <>
@@ -382,6 +396,13 @@ export function RoundDetail({ user, project, no, id, run }: Scope & { no: string
                   ))}
                 </dl>
               </details>
+              {query.isError && !disconnected && (
+                <RefreshFailure
+                  area="detail"
+                  busy={query.isFetching}
+                  retry={() => void query.refetch({ cancelRefetch: false })}
+                />
+              )}
             </>
           }
           add={

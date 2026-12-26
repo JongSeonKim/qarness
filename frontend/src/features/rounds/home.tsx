@@ -8,11 +8,13 @@ import { homeView } from '@/api/rounds'
 import type { InboxSummary, Kind, ProjectView, RoundView } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { verdictLabels } from '@/domain/attempt-state'
+import { useEnvironment } from '@/domain/environment-context'
 import { useFollowProject } from '@/domain/live-context'
 import { PreviousPcNotice } from '@/domain/previous-pc-notice'
 import { Button } from '@/ui/button'
 import { formatDateTime, formatLongDate } from '@/ui/date-time'
 import { EmptyNotice } from '@/ui/empty-notice'
+import { RetryError } from '@/ui/retry-error'
 
 import { countLine, nonZero, noVerdictLabel, progressItems, verdictItems } from './round-counts'
 import { roundTitle } from './round-title'
@@ -24,6 +26,8 @@ const kindLabels: [Kind, string][] = [
   ['execution_failed', '판정 없이 끝난 실행'],
   ['wait_stalled', 'PC 연결 대기'],
 ]
+
+const readFailure = '불러오지 못했습니다.'
 
 const verdictColors: Record<string, string> = {
   [verdictLabels.PASS]: 'bg-(--success-dot)',
@@ -194,6 +198,7 @@ export function HomeDashboard({ user, project }: Scope) {
   const config = homeView(user, project.id)
   const query = useQuery(config)
   const { blocked, refusal } = useAccessBlocked(config.queryKey, query)
+  const { disconnected } = useEnvironment()
   useFollowProject(blocked ? null : project.id, query.data, query.isFetchedAfterMount)
   const title = useRef<HTMLHeadingElement>(null)
   const view = blocked ? undefined : query.data
@@ -207,10 +212,10 @@ export function HomeDashboard({ user, project }: Scope) {
       <PreviousPcNotice userId={user} title={title} />
       {blocked ? (
         <Refusal error={refusal} />
-      ) : query.isError ? (
+      ) : query.isError && !view ? (
         <EmptyNotice
           icon={TriangleAlert}
-          title="불러오지 못했습니다."
+          title={readFailure}
           role="alert"
           titleClassName="text-red-700"
           action={
@@ -231,6 +236,13 @@ export function HomeDashboard({ user, project }: Scope) {
       )}
       {view && (
         <>
+          {query.isError && !disconnected && (
+            <RetryError
+              message={readFailure}
+              busy={query.isFetching}
+              onRetry={() => void query.refetch({ cancelRefetch: false })}
+            />
+          )}
           {view.inbox && <ActionCard inbox={view.inbox} />}
           <div className="grid gap-3 @min-[821px]:grid-cols-[minmax(0,1.18fr)_minmax(0,1fr)] @min-[821px]:items-start">
             <OpenRounds

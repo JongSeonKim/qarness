@@ -4,6 +4,7 @@ import { AccountError } from '@/api/accounts'
 import type { ProjectView } from '@/api/schema.gen'
 import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
+import { RetryError } from '@/ui/retry-error'
 
 export interface Scope {
   user: string
@@ -22,18 +23,23 @@ export function Loading({ area }: { area: Area }) {
   return <EmptyNotice icon={Clock} title="불러오는 중" description={description} role="status" bordered={false} />
 }
 
+const failureTitles = {
+  list: '목록을 불러오지 못했습니다.',
+  detail: '회차 상세를 불러오지 못했습니다.',
+  options: '회차 정보를 불러오지 못했습니다.',
+  projects: '프로젝트 목록을 불러오지 못했습니다.',
+}
+
+export function RefreshFailure({ area, busy, retry }: { area: 'list' | 'detail'; busy: boolean; retry: () => void }) {
+  return <RetryError message={failureTitles[area]} busy={busy} onRetry={retry} />
+}
+
 export function Failure({ area, retry }: { area: Area; retry: () => void }) {
-  const titles = {
-    list: '목록을 불러오지 못했습니다.',
-    detail: '회차 상세를 불러오지 못했습니다.',
-    options: '회차 정보를 불러오지 못했습니다.',
-    projects: '프로젝트 목록을 불러오지 못했습니다.',
-  }
   const items = { list: '회차 목록을', detail: '회차 상세를', options: '목록을', projects: '프로젝트 목록을' }
   return (
     <EmptyNotice
       icon={TriangleAlert}
-      title={titles[area]}
+      title={failureTitles[area]}
       description={`연결 상태를 확인한 뒤 ${items[area]} 다시 불러오세요.`}
       role="alert"
       titleClassName="text-red-700"
