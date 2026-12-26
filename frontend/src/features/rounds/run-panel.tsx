@@ -98,15 +98,8 @@ export function RunPanel({
   const data = blocked ? undefined : query.data
   const detail = data?.detail
   const accepted = useQuery(acceptedRun(user, project, roundId, listed.runId)).data
-  // 시도는 추가만 된다. 마지막 번호가 같으면 더 최근 스냅샷의 상태를 쓴다.
-  const detailedAttempts = data?.round.cases?.find((item) => item.tcId === tc.tcId)?.attempts
-  const listedNo = tc.attempts.at(-1)?.attemptNo ?? 0
-  const detailedNo = detailedAttempts?.at(-1)?.attemptNo ?? 0
-  const attempts =
-    data && detailedAttempts && (detailedNo > listedNo || (detailedNo === listedNo && data.projectSeq >= projectSeq))
-      ? detailedAttempts
-      : tc.attempts
-  const attempt = detail?.attempt ?? listed
+  const attempts = tc.attempts
+  const attempt = data && data.projectSeq >= projectSeq ? data.detail.attempt : listed
   const mine = attempt.requesterId === user
   const ended = attempt.status === 'recorded' || attempt.status === 'aborted'
   // 접수한 요청이 읽은 내용에 아직 없다. 접수 전에 보낸 조회는 늦게 와도 옛 내용이라 시각으로 가르지 않는다.
@@ -138,8 +131,8 @@ export function RunPanel({
   const freshNotice = haltNotice?.runId === attempt.runId && query.dataUpdatedAt > haltNotice.since ? haltNotice : null
   const refused = freshNotice
     ? haltRefusal(freshNotice.kind, freshNotice.code, {
-        judged: detail?.attempt.verdict != null,
-        stopRequested: detail?.attempt.stop != null,
+        judged: attempt.verdict != null,
+        stopRequested: attempt.stop != null,
       })
     : null
   const noticeShown = !!refused
@@ -622,24 +615,28 @@ function AttemptPicker({
         }}
         onKeyDownCapture={move}
       >
-        {[...attempts].reverse().map((attempt) => (
-          <button
-            key={attempt.attemptNo}
-            type="button"
-            value={attempt.attemptNo}
-            tabIndex={attempt.attemptNo === active ? 0 : -1}
-            aria-pressed={attempt.attemptNo === selected.attemptNo}
-            aria-label={`#${attempt.attemptNo} ${attemptLabel(attempt)} · ${formatMonthDayTime(attempt.requestedAt)}`}
-            className={`${attemptRow} aria-pressed:bg-muted hover:bg-accent aria-pressed:hover:bg-accent aria-pressed:font-semibold`}
-            onFocus={() => setActive(attempt.attemptNo)}
-            onClick={() => {
-              closeToTrigger()
-              if (attempt.attemptNo !== selected.attemptNo) choose(attempt.attemptNo)
-            }}
-          >
-            <AttemptColumns attempt={attempt} />
-          </button>
-        ))}
+        {[...attempts].reverse().map((listed) => {
+          const current = listed.attemptNo === selected.attemptNo
+          const attempt = current ? selected : listed
+          return (
+            <button
+              key={attempt.attemptNo}
+              type="button"
+              value={attempt.attemptNo}
+              tabIndex={attempt.attemptNo === active ? 0 : -1}
+              aria-pressed={current}
+              aria-label={`#${attempt.attemptNo} ${attemptLabel(attempt)} · ${formatMonthDayTime(attempt.requestedAt)}`}
+              className={`${attemptRow} aria-pressed:bg-muted hover:bg-accent aria-pressed:hover:bg-accent aria-pressed:font-semibold`}
+              onFocus={() => setActive(attempt.attemptNo)}
+              onClick={() => {
+                closeToTrigger()
+                if (!current) choose(attempt.attemptNo)
+              }}
+            >
+              <AttemptColumns attempt={attempt} />
+            </button>
+          )
+        })}
       </PopoverContent>
     </Popover>
   )

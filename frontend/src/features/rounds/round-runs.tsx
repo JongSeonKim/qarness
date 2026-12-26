@@ -15,7 +15,7 @@ import {
 } from 'react'
 
 import type { detail, RoundDetailRow } from '@/api/rounds'
-import type { BatchResultItem, RoundViewCase } from '@/api/schema.gen'
+import type { BatchResultItem } from '@/api/schema.gen'
 import { unknownValue } from '@/domain/environment'
 import { connectionNoticeId, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { inboxLink } from '@/domain/inbox-return'
@@ -236,18 +236,6 @@ export function RoundRuns({
       }
       void navigate({ ...runLink(row.roundNo, tc.tcKey, attempt, tab), replace: true })
     })
-  }
-
-  async function chooseAttempt(tc: RoundViewCase, next: number) {
-    if (!tc.attempts.some((item) => item.attemptNo === next)) {
-      // 상세에서 먼저 발견한 시도는 격자에도 반영된 뒤 주소를 바꾼다.
-      const { data } = await refresh()
-      if (latest.current.shown?.tcId !== tc.tcId || lastAttempt.current !== attemptNo) return
-      if (!data?.cases?.some((item) => item.tcId === tc.tcId && item.attempts.some((run) => run.attemptNo === next))) {
-        return
-      }
-    }
-    await navigate({ ...runLink(row.roundNo, tc.tcKey, next, tab), replace: true })
   }
 
   const fromInbox = useLocation({ select: (location) => location.state.fromInbox })
@@ -476,7 +464,7 @@ export function RoundRuns({
               hideFull={narrowCovered}
               title={panelTitle}
               canWriteRounds={row.canWriteRounds}
-              choose={(next) => void chooseAttempt(shown, next)}
+              choose={(next) => void navigate({ ...runLink(row.roundNo, shown.tcKey, next, tab), replace: true })}
               changeTab={(next) =>
                 void navigate({
                   ...runLink(row.roundNo, shown.tcKey, attemptNo, next),
