@@ -128,7 +128,7 @@ test('로그인않은 요청은 로그인과 필수 암호 변경 뒤 같은 연
   const { input, router } = showRoute(`/daemon/connect?request=${requestId}&next=${next}`)
   expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
   await signIn(input)
-  expect(await screen.findByRole('heading', { name: '암호 바꾸기' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '암호 변경' })).toBeVisible()
   await input.type(screen.getByLabelText('새 암호', { exact: true }), 'NewPass2026')
   await input.type(screen.getByLabelText('새 암호 확인'), 'NewPass2026')
   await input.click(screen.getByRole('button', { name: '저장' }))
@@ -1025,7 +1025,7 @@ test.each([
     phase: 'disconnected' as const,
     view: progress({ phase: 'disconnected', expiresAt: null, generation: 1 }),
     title: '이 PC의 연결은 끝났습니다',
-    body: '모의 · default을 다시 쓰려면 PC에서 새로 연결하세요.',
+    body: '모의 · default를 다시 쓰려면 PC에서 새로 연결하세요.',
     links: ['실행 환경 보기', '연결이 안 될 때'],
   },
   {

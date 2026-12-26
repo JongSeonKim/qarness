@@ -157,7 +157,6 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   function finishResultClose() {
     if (resultClosingRef.current) return
     resultClosingRef.current = true
-    if (intent?.type === 'result' && intent.action === 'create') toast('사용자를 만들었습니다.')
     open(null)
   }
 

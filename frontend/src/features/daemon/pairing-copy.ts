@@ -6,6 +6,7 @@ import type {
   ApprovalView,
   PreviousDevice,
 } from '@/api/schema.gen'
+import { pcSubjectParticle } from '@/domain/korean-particle'
 
 export const actionFailedMessage = '요청을 완료하지 못했습니다. 다시 시도하세요.'
 export const loadFailedMessage = '연결 요청을 불러오지 못했습니다.'
@@ -42,9 +43,10 @@ export function failedCopy(reason: ApprovalProgress['reason']) {
 }
 
 export function conflictCopy(view: ApprovalConflict) {
+  const { name } = view.currentDevice
   return {
     title: '다른 PC가 이미 등록돼 있습니다',
-    body: `${view.currentDevice.name}이 등록돼 있습니다. 이 PC로 바꾸려면 PC에서 「PC 바꾸기」로 다시 시작하세요.`,
+    body: `${name}${pcSubjectParticle(name)} 등록돼 있습니다. 이 PC로 바꾸려면 PC에서 「PC 바꾸기」로 다시 시작하세요.`,
   }
 }
 

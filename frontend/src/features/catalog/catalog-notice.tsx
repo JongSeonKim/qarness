@@ -4,11 +4,11 @@ import type { MouseEvent } from 'react'
 
 import { catalogError } from '@/api/catalog'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
+import { noProject } from '@/domain/project-messages'
 import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
 
 import { refusalNotice } from './catalog-refusal'
-import { noProject } from './project-messages'
 
 export type CatalogKind = 'tc' | 'tool'
 
@@ -82,19 +82,17 @@ export function CatalogProjectNotices({
   return (
     <>
       {!!projectsError && <p role="alert">{catalogError(projectsError)}</p>}
-      {missingProject ? (
+      {projects?.length === 0 ? (
+        <p>
+          {noProject(user.isAdmin)} {user.isAdmin && <Link to="/admin/projects/new">프로젝트 만들기</Link>}
+        </p>
+      ) : missingProject ? (
         <EmptyNotice
           icon={InboxIcon}
           title="프로젝트를 찾을 수 없습니다."
           description="사이드바에서 다른 프로젝트를 선택하세요."
         />
-      ) : (
-        projects?.length === 0 && (
-          <p>
-            {noProject(user.isAdmin)} {user.isAdmin && <Link to="/admin/projects/new">프로젝트 만들기</Link>}
-          </p>
-        )
-      )}
+      ) : null}
     </>
   )
 }

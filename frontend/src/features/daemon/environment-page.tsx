@@ -107,13 +107,14 @@ function Status({ view, disconnected }: { view: EnvironmentView; disconnected: b
   const issue = disconnected ? null : isolationIssue(view)
   const verdict = disconnected ? { text: offlineVerdict, link: null } : runVerdict(view)
   const update = disconnected ? null : updateNotice(view)
-  const properties: [label: string, value: string, help?: ReactNode][] = [
+  const isolation = isolationLabel(view)
+  const properties: [label: string, value: string | null, help?: ReactNode][] = [
     ['PC', view.deviceName ?? unknownValue],
     ['PC 연결', connectionState(view).label],
     ['마지막 확인', lastSeenLabel(view)],
     ['운영체제', platformLabel(view)],
     ['버전', versionLabel(view)],
-    ['실행 환경 상태', isolationLabel(view)],
+    ['실행 환경 상태', isolation === '정상' ? null : isolation],
     ['TC 실행 기본 모델', tcRoleLabel(view, disconnected)],
     ['AI 검토 기본 모델', reviewRoleLabel(view, disconnected), view.reviewHeld && <ReviewHelp />],
   ]
@@ -138,15 +139,18 @@ function Status({ view, disconnected }: { view: EnvironmentView; disconnected: b
       )}
       {update && <p className="text-sm leading-5">{update}</p>}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3">
-        {properties.map(([label, value, help]) => (
-          <div key={label} className="min-w-0">
-            <dt className="text-muted-foreground flex items-center gap-1 text-xs leading-5">
-              {label}
-              {help}
-            </dt>
-            <dd className="mt-0.5 text-sm leading-5 [overflow-wrap:anywhere]">{value}</dd>
-          </div>
-        ))}
+        {properties.map(
+          ([label, value, help]) =>
+            value !== null && (
+              <div key={label} className="min-w-0">
+                <dt className="text-muted-foreground flex items-center gap-1 text-xs leading-5">
+                  {label}
+                  {help}
+                </dt>
+                <dd className="mt-0.5 text-sm leading-5 [overflow-wrap:anywhere]">{value}</dd>
+              </div>
+            ),
+        )}
       </dl>
     </SectionCard>
   )

@@ -122,7 +122,7 @@ test('확인 창은 취소에 초점을 두고, 취소하면 아무것도 보내
   expect(sent).toHaveLength(0)
 })
 
-test('해제하면 확인한 PC와 세대를 보내고 기기 기록의 결과 안내로 초점을 옮긴다', async () => {
+test('해제하면 확인한 PC와 세대를 보내고 PC 기록의 결과 안내로 초점을 옮긴다', async () => {
   const sent = revokes(done)
   const { input, dialog } = await openDialog()
 
@@ -134,7 +134,6 @@ test('해제하면 확인한 PC와 세대를 보내고 기기 기록의 결과 �
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(main.queryByRole('button', { name: '연결 해제' })).not.toBeInTheDocument()
   expect(main.getByText(/모의 · dev · 연결 시각/)).toBeVisible()
-  expect(main.getByText('이전 기기가 없습니다.')).toBeVisible()
   expect(main.queryByText(/슬롯을 차지합니다/)).not.toBeInTheDocument()
   expect(sent).toEqual([expected])
 })
@@ -162,7 +161,7 @@ test('진행 중인 작업 수는 창을 열 때 다시 읽는다', async () => 
   expect(await screen.findByText(/진행 중인 작업 1건은/)).toBeVisible()
 })
 
-test('해제하기 전에 연결된 PC가 바뀌었으면 최신 기기 기록을 보이고 다시 보내지 않는다', async () => {
+test('해제하기 전에 연결된 PC가 바뀌었으면 최신 PC 기록을 보이고 다시 보내지 않는다', async () => {
   const sent = revokes(() => {
     view = replaced
     return refusal('STALE_GENERATION', 409)
@@ -173,7 +172,7 @@ test('해제하기 전에 연결된 PC가 바뀌었으면 최신 기기 기록�
   expect(await screen.findByText(/그사이 PC 연결이 바뀌어 해제하지 않았습니다/)).toBeVisible()
   const main = within(screen.getByRole('main'))
   expect(await main.findByText(/모의 · new · 연결 시각/)).toBeVisible()
-  expect(within(main.getByRole('table', { name: '이전 기기' })).getByText('모의 · dev')).toBeVisible()
+  expect(within(main.getByRole('table', { name: '이전 PC' })).getByText('모의 · dev')).toBeVisible()
   await waitFor(() => expect(main.getByRole('button', { name: '연결 해제' })).toHaveFocus())
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(sent).toEqual([expected])

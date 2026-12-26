@@ -12,6 +12,7 @@ import { useAccessBlocked } from '@/domain/access-blocked'
 import { categoryLabel } from '@/domain/category'
 import { CategoryBadges } from '@/domain/category-tags'
 import { DefinitionDiff } from '@/domain/definition-diff'
+import { objectParticle } from '@/domain/korean-particle'
 import { useTcCategories } from '@/domain/tc-categories'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
@@ -24,7 +25,6 @@ import { Textarea } from '@/ui/textarea'
 import { comparisonCategories, hasToolReferences, proposalComparison } from './proposal-compare'
 import {
   entityLabels,
-  objectParticle,
   proposalError,
   proposalTargetId,
   proposalTargetText,

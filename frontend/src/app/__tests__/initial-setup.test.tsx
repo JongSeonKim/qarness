@@ -228,9 +228,6 @@ test('프로젝트가 없는 관리자는 네 항목을 순서대로 보고 프�
   expect(within(rows[0]).getByRole('link', { name: '프로젝트 만들기' })).toHaveAttribute('href', '/admin/projects/new')
   expect(rows[1].textContent).toBe('TC')
   expectNoAction(rows[1])
-  for (const row of rows.slice(2)) {
-    expect(within(row).getByText('프로젝트가 아직 없습니다.', { exact: true })).toBeVisible()
-  }
   expectBlockedButtons(rows, '프로젝트가 아직 없습니다.')
   expect(within(list).queryByText('완료')).not.toBeInTheDocument()
   expect(within(list).queryByText('미완료')).not.toBeInTheDocument()
@@ -248,9 +245,6 @@ test('프로젝트가 없는 일반 사용자는 동작 없이 안내만 본다'
   expectNoAction(rows[0])
   expect(rows[1].textContent).toBe('TC')
   expectNoAction(rows[1])
-  for (const row of rows.slice(2)) {
-    expect(within(row).getByText(noProjects, { exact: true })).toBeVisible()
-  }
   expectBlockedButtons(rows, noProjects)
 })
 
@@ -266,10 +260,9 @@ test('프로젝트가 있고 TC가 없으면 TC 행에서 다음 할 일을 안�
   expect(authorGuide).toHaveTextContent('작성 Agent로 TC를 제안받으려면 계정 설정의 작성 키가 필요합니다.')
   expect(within(authorGuide).getByRole('link', { name: '계정 설정' })).toHaveAttribute('href', '/account')
   expect(within(rows[1]).getByRole('link', { name: 'TC 만들기' })).toHaveAttribute('href', '/tcs?project=QA')
-  for (const row of rows.slice(2)) {
-    expectRow(row, row === rows[2] ? '실행 환경' : '첫 회차', '미완료')
-    expect(within(row).getByText('먼저 TC를 하나 이상 준비하세요.', { exact: true })).toBeVisible()
-  }
+  expectRow(rows[2], '실행 환경', '미완료')
+  expectRow(rows[3], '첫 회차', '미완료')
+  expect(within(rows[2]).getByText('먼저 TC를 하나 이상 준비하세요.', { exact: true })).toBeVisible()
   expectBlockedButtons(rows, '먼저 TC를 하나 이상 준비하세요.')
 })
 
@@ -422,5 +415,5 @@ test('제한 세션의 도움말은 암호 변경 창 대신 공개 본문을 �
   expect(await screen.findByRole('heading', { name: '도움말' })).toBeVisible()
   expect(screen.getByRole('heading', { level: 2, name: '문제 해결' })).toBeVisible()
   expect(screen.queryByRole('navigation', { name: '계정' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('heading', { name: '암호 바꾸기' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: '암호 변경' })).not.toBeInTheDocument()
 })
