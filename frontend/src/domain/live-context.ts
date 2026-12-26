@@ -13,16 +13,17 @@ export function useLive() {
 /** 이 화면이 보는 프로젝트의 신호를 받는다. 거절된 화면처럼 받을 것이 없으면 `project`를 null로 둔다. */
 export function useFollowProject(
   project: string | null,
-  position: { cursor: string; projectSeq: number } | undefined,
+  position: { cursor: string; projectSeq: number; selfSeq: number } | undefined,
   settled: boolean,
 ) {
   const live = useLive()
   const cursor = position?.cursor
   const seq = position?.projectSeq
+  const self = position?.selfSeq
   useEffect(() => {
     if (!project) return
-    return live.follow({ project, cursor, seq, settled })
-  }, [live, project, cursor, seq, settled])
+    return live.follow({ project, cursor, seq, self, settled })
+  }, [live, project, cursor, seq, self, settled])
 }
 
 /**
