@@ -605,7 +605,7 @@ class RunTest(unittest.TestCase):
                 answer['body'] = {'assignments': [assignment], 'missing': []}
             if payload['op'] == 'tasks.start' and unanswered:
                 unanswered.clear()
-                return 500, {'error': {'code': 'internal', 'retryable': False}}
+                return 500, {'error': {'code': 'internal', 'retryable': True}}
             return 200, answer
 
         with FakeController() as controller, patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)):
@@ -629,7 +629,7 @@ class RunTest(unittest.TestCase):
                 answer['body'] = {'granted': False, 'reason': 'not_permitted'}
             if payload['op'] == 'tasks.result' and unanswered:
                 unanswered.clear()
-                return 500, {'error': {'code': 'internal', 'retryable': False}}
+                return 500, {'error': {'code': 'internal', 'retryable': True}}
             return 200, answer
 
         with FakeController() as controller, patch.object(constants, 'WS_RECONNECT_SECONDS', (0.01,)):
@@ -779,9 +779,9 @@ class RunTest(unittest.TestCase):
             if payload['op'] == 'session.hello':
                 attempts['hello'] += 1
                 if attempts['hello'] == 1:
-                    return 500, {'error': {'code': 'internal', 'retryable': False}}
+                    return 500, {'error': {'code': 'internal', 'retryable': True}}
                 if attempts['hello'] == 2:
-                    return 502, {'error': {'code': 'internal', 'retryable': False}}
+                    return 502, {'error': {'code': 'internal', 'retryable': True}}
             return 200, control_response(payload)
 
         with (
@@ -1706,7 +1706,7 @@ class RunTest(unittest.TestCase):
                 running[0] = True
             elif op == 'tasks.result':
                 result_seq[0] = body['seq']
-                return 500, {'error': {'code': 'internal', 'retryable': False}}
+                return 500, {'error': {'code': 'internal', 'retryable': True}}
             elif op == 'tasks.reconcile' and running[0]:
                 answer['body'] = {
                     'decisions': [
