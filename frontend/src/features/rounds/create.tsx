@@ -91,7 +91,11 @@ function RoundForm({
   data,
   failed,
   refresh,
-}: Props & { data: RoundOptions; failed: boolean; refresh: () => Promise<unknown> }) {
+}: Props & {
+  data: RoundOptions
+  failed: boolean
+  refresh: () => Promise<{ data: RoundOptions | undefined; isError: boolean }>
+}) {
   const navigate = useNavigate()
   const client = useQueryClient()
   const active = useMountedRef()
@@ -123,7 +127,8 @@ function RoundForm({
   const [dirty, setDirty] = useState(false)
   const [pending, setPending] = useState(false)
   const [message, setMessage] = useState('')
-  const [failureCount, setFailureCount] = useState(0)
+  const [failureView, setFailureView] = useState<{ canWrite: boolean; failed: boolean } | null>(null)
+  const revealedFailure = useRef(failureView)
   const failureNotice = useRef<HTMLDivElement>(null)
   const [attempts, setAttempts] = useState(0)
   const attempted = attempts > 0
@@ -140,8 +145,12 @@ function RoundForm({
     returnFocus.current = null
   }, [pending])
   useLayoutEffect(() => {
-    if (failureCount) revealInMain(failureNotice.current)
-  }, [failureCount])
+    // 재조회 결과가 폼에 반영된 뒤 새로 표시한 안내를 한 번만 보인다.
+    if (!failureView || failureView === revealedFailure.current) return
+    if (failureView.canWrite !== canWrite || failureView.failed !== failed) return
+    revealedFailure.current = failureView
+    revealInMain(failureNotice.current)
+  }, [canWrite, failed, failureView])
   const submitting = useRef(false)
   const composing = useRef(false)
   const seenKeys = new Set<string>()
@@ -255,9 +264,10 @@ function RoundForm({
       })
     } catch (error) {
       if (!active.current || tabUser() !== user) return
+      let refreshed: Awaited<ReturnType<typeof refresh>> | undefined
       if (retryWrite && refusedResend(error)) {
         setRetryWrite(request)
-        if (error.status === 403) await refresh()
+        if (error.status === 403) refreshed = await refresh()
       } else if (!(error instanceof AccountError) || uncertain(error)) {
         setRetryWrite(request)
       } else if (error.code === 'DEFAULTS_CHANGED' || error.code === 'NOT_FOUND') {
@@ -266,10 +276,10 @@ function RoundForm({
             ? '프로젝트, 담당자 또는 TC를 찾을 수 없습니다. 선택을 확인하세요.'
             : '프로젝트 기본 SUT가 변경되었습니다. 대상 이름과 주소를 다시 확인한 뒤 회차를 만들어 주세요.',
         )
-        await refresh()
+        refreshed = await refresh()
       } else if (error.status === 403) {
         setMessage('회차 만들기 요청이 거절되었습니다. 다시 시도하세요.')
-        await refresh()
+        refreshed = await refresh()
       } else if (error.code === 'PROFILE_UNAVAILABLE') {
         rereadEnvironment(client, user)
         setMessage('이 회차에서 고른 프로필이 삭제됐습니다. 「내 회차 프로필」에서 다른 프로필을 고르세요.')
@@ -278,7 +288,7 @@ function RoundForm({
       } else {
         setMessage('회차 만들기 요청이 거절되었습니다.')
       }
-      setFailureCount((count) => count + 1)
+      setFailureView({ canWrite: refreshed?.data?.canWriteRounds ?? canWrite, failed: refreshed?.isError ?? failed })
     } finally {
       submitting.current = false
       if (active.current) setPending(false)
@@ -391,16 +401,16 @@ function RoundForm({
           </p>
         )}
       </StickyFormHeader>
-      {!canWrite && (
-        <p role="alert" id="write-info">
-          {noWrite}
-        </p>
-      )}
-      {failed && <Failure area="options" retry={() => void refresh()} />}
-      {canWrite && (message || (retryWrite && !failed)) && (
+      {(!canWrite || failed || message || retryWrite) && (
         <div ref={failureNotice} className="stack">
-          {message && <p role="alert">{message}</p>}
-          {retryWrite && !failed && (
+          {!canWrite && (
+            <p role="alert" id="write-info">
+              {noWrite}
+            </p>
+          )}
+          {failed && <Failure area="options" retry={() => void refresh()} />}
+          {canWrite && message && <p role="alert">{message}</p>}
+          {canWrite && retryWrite && !failed && (
             <>
               <p role="alert" id="create-unknown">
                 회차 생성 결과를 확인하지 못했습니다. 다시 시도하세요.
