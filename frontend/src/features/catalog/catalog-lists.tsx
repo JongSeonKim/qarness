@@ -42,12 +42,11 @@ export function CaseListTable({
         ref={tableRef}
         tabIndex={-1}
         aria-labelledby={catalogListTitleId}
-        className="min-w-[788px] table-fixed outline-none focus-visible:outline-none"
+        className="min-w-[692px] table-fixed outline-none focus-visible:outline-none"
       >
         <colgroup>
           <col />
           <col className="w-[132px]" />
-          <col className="w-[96px]" />
           <col className="w-[168px]" />
           <col className="w-[100px]" />
           <col className="w-[96px]" />
@@ -56,7 +55,6 @@ export function CaseListTable({
           <TableRow>
             <TableHead scope="col">TC</TableHead>
             <TableHead scope="col">분류</TableHead>
-            <TableHead scope="col">저장 버전</TableHead>
             <TableHead scope="col">참조 Tool</TableHead>
             <TableHead scope="col">최근 실행</TableHead>
             <TableHead scope="col">수정</TableHead>
@@ -89,7 +87,6 @@ export function CaseListTable({
               <TableCell>
                 <CategoryTags categories={item.categories} />
               </TableCell>
-              <TableCell>rev.{item.revision}</TableCell>
               <TableCell className="whitespace-normal">
                 {item.tools.length === 0 ? (
                   <span className="muted">—</span>

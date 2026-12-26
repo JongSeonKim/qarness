@@ -12,6 +12,19 @@ import { restartToEnd } from './run-rules'
 
 export const cleanupWhyId = 'run-cleanup-why'
 
+export function PcLastContact({ since, pc }: { since: string | null; pc: string }) {
+  return (
+    <>
+      {since && (
+        <>
+          <ClockTime value={since} /> 이후로{' '}
+        </>
+      )}
+      {pc}의 상태를 확인하지 못했습니다.{' '}
+    </>
+  )
+}
+
 export function ExitBox({
   notice,
   deniedReason,
@@ -27,11 +40,7 @@ export function ExitBox({
     <Alert variant="warning" className="gap-2">
       <AlertTitle>{notice.title}</AlertTitle>
       <p>
-        {notice.since && (
-          <>
-            <ClockTime value={notice.since} /> 이후로 {notice.pc}의 상태를 확인하지 못했습니다.{' '}
-          </>
-        )}
+        {notice.lastContact && <PcLastContact {...notice.lastContact} />}
         <Reason text={notice.text} link={helpLink('exit-unconfirmed')} />
       </p>
       {deniedReason === null && <p>{notice.ask}</p>}

@@ -314,8 +314,10 @@ test('내 정보 조회에서 세션이 만료되면 로그인 상태와 나머�
   expect(client.getMutationCache().getAll()).toEqual([])
 })
 
-test('관리자 사용자 목록은 본인 표시와 재설정 동작, 만료 시각과 없음 낭독을 보인다', async () => {
+test('관리자 사용자 목록은 임시 암호 만료 전후를 알리고 행 메뉴에서 암호를 재설정할 수 있다', async () => {
+  vi.setSystemTime(new Date(2026, 11, 15, 13, 12, 0))
   const expiresAt = new Date(2026, 11, 16, 13, 12, 0).toISOString()
+  const expiredAt = new Date(2026, 11, 14, 13, 12, 0).toISOString()
   const activeId = '5b58ff36-65d0-4ae2-98b1-a74f3e5d2e22'
   const disabledId = '6f47fd18-4b27-4aa8-a4a4-93e2a8f9d111'
   const listed: User[] = [
@@ -335,6 +337,15 @@ test('관리자 사용자 목록은 본인 표시와 재설정 동작, 만료 �
       status: 'active',
       mustChangePassword: true,
       expiresAt,
+      version: 1,
+    },
+    {
+      userId: 'fa1c5a77-064b-40b1-badd-32ca20878dee',
+      email: 'expired@example.org',
+      role: 'user',
+      status: 'active',
+      mustChangePassword: true,
+      expiresAt: expiredAt,
       version: 1,
     },
     {
@@ -364,32 +375,26 @@ test('관리자 사용자 목록은 본인 표시와 재설정 동작, 만료 �
 
   const input = showRoute('/admin/users')
   const table = within(await screen.findByRole('table', { name: '사용자' }))
-  expect(table.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
-    '이메일',
-    '역할',
-    '상태',
-    '임시 암호 만료',
-    '동작',
-  ])
-
   const selfHeader = table.getByRole('rowheader', { name: `${fullAdmin.email} 나` })
   const selfRow = selfHeader.closest('tr')
   expect(selfRow).not.toBeNull()
   const selfCells = within(selfRow!).getAllByRole('cell')
   expect(selfCells[0]).toHaveTextContent('관리자')
-  expect(selfCells[1]).toHaveTextContent('활성')
+  expect(selfCells[1]).toHaveTextContent(/^활성$/)
   expect(selfCells[2]).toHaveAccessibleName('없음')
-  expect(selfCells[3]).toHaveAccessibleName('없음')
   expect(within(selfRow!).queryByRole('button')).toBeNull()
 
   const activeRow = table.getByRole('rowheader', { name: 'active-member@example.org' }).closest('tr')
   expect(activeRow).not.toBeNull()
   const activeCells = within(activeRow!).getAllByRole('cell')
   expect(activeCells[0]).toHaveTextContent('사용자')
-  expect(activeCells[1]).toHaveTextContent('암호 변경 필요')
-  const time = within(activeRow!).getByText('2026. 12. 16. 13:12:00')
-  expect(time.tagName).toBe('TIME')
-  expect(time).toHaveAttribute('dateTime', expiresAt)
+  const needsPassword = within(activeRow!).getByText('암호 변경 필요')
+  const upcoming = '임시 암호는 12. 16. 13:12에 만료됩니다.'
+  expect(needsPassword).toHaveAccessibleDescription(upcoming)
+  await input.hover(needsPassword)
+  expect(await screen.findByText(upcoming)).toBeVisible()
+  expect(needsPassword).toHaveAccessibleDescription(upcoming)
+  await input.unhover(needsPassword)
   const actions = within(activeRow!).getByRole('button', { name: 'active-member@example.org 동작' })
   actions.focus()
   await input.keyboard('{ArrowDown}')
@@ -400,18 +405,24 @@ test('관리자 사용자 목록은 본인 표시와 재설정 동작, 만료 �
   await input.click(confirm.getByRole('button', { name: '취소' }))
   await waitFor(() => expect(actions).toHaveFocus())
 
+  const expired = table.getByText('임시 암호 만료')
+  const past = '임시 암호는 12. 14. 13:12에 만료됐습니다.'
+  expect(expired).toHaveAccessibleDescription(past)
+  await input.tab()
+  expect(expired).toHaveFocus()
+  expect(await screen.findByText(past)).toBeVisible()
+  expect(expired).toHaveAccessibleDescription(past)
+
   const activeNoExpiryRow = table.getByRole('rowheader', { name: 'observer@example.org' }).closest('tr')
   expect(activeNoExpiryRow).not.toBeNull()
   const activeNoExpiryCells = within(activeNoExpiryRow!).getAllByRole('cell')
-  expect(activeNoExpiryCells[1]).toHaveTextContent('활성')
-  expect(activeNoExpiryCells[2]).toHaveAccessibleName('없음')
+  expect(activeNoExpiryCells[1]).toHaveTextContent(/^활성$/)
   expect(within(activeNoExpiryRow!).getByRole('button', { name: 'observer@example.org 동작' })).toBeVisible()
 
   const disabledRow = table.getByRole('rowheader', { name: 'disabled@example.org' }).closest('tr')
   expect(disabledRow).not.toBeNull()
   const disabledCells = within(disabledRow!).getAllByRole('cell')
   expect(disabledCells[1]).toHaveTextContent('비활성')
-  expect(disabledCells[2]).toHaveAccessibleName('없음')
   await input.click(within(disabledRow!).getByRole('button', { name: 'disabled@example.org 동작' }))
   const disabledMenu = within(await screen.findByRole('menu'))
   expect(disabledMenu.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['재활성화'])

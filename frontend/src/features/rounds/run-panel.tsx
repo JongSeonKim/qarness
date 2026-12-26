@@ -22,10 +22,10 @@ import { attemptState, stateLabels, verdictLabels } from '@/domain/attempt-state
 import { effortName, helpLink, hostLabel } from '@/domain/environment'
 import { useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { Highlight } from '@/domain/highlight'
+import { useChangeHighlight } from '@/domain/live-context'
 import { actualModel } from '@/domain/run-model'
 import { Alert, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
-import { ClockTime } from '@/ui/clock-time'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/collapsible'
 import { formatDateTime, formatMonthDayTime } from '@/ui/date-time'
 import { IconButton } from '@/ui/icon-button'
@@ -34,11 +34,22 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/ui/tabs'
 
 import { OutcomeMark } from './attempt-marks'
-import { elapsedLabel, endNotice, exitNotice, neverStarted, stepCounts, stepMark, waitNotice } from './attempt-rules'
+import {
+  connectionLostText,
+  elapsedLabel,
+  endNotice,
+  exitNotice,
+  neverStarted,
+  runEvidenceUpload,
+  shortWait,
+  stepCounts,
+  stepMark,
+  waitNotice,
+} from './attempt-rules'
 import { EvidenceList } from './evidence-list'
 import { findFile, hasFiles, unavailableCount } from './evidence-rules'
 import { EvidenceViewer } from './evidence-viewer'
-import { CleanedBox, cleanupWhyId, ExitBox } from './run-exit'
+import { CleanedBox, cleanupWhyId, ExitBox, PcLastContact } from './run-exit'
 import { HaltDialog } from './run-halt'
 import { haltRefusal, type HaltRejection, type HaltTarget } from './run-halt-rules'
 import { EndedBy, Reason } from './run-parts'
@@ -102,6 +113,8 @@ export function RunPanel({
   const attempts = tc.attempts
   const attempt = data && data.projectSeq >= projectSeq ? data.detail.attempt : listed
   const mine = attempt.requesterId === user
+  const multiAttempt = attempts.length > 1
+  const wait = attempt.status === 'waiting' ? shortWait(attempt, mine) : null
   const ended = attempt.status === 'recorded' || attempt.status === 'aborted'
   const hideStatus = ended && (detail?.attempt.status === 'waiting' || detail?.attempt.status === 'running')
   // 접수한 요청이 읽은 내용에 아직 없다. 접수 전에 보낸 조회는 늦게 와도 옛 내용이라 시각으로 가르지 않는다.
@@ -233,20 +246,28 @@ export function RunPanel({
             </IconButton>
           </div>
         </div>
-        {attempts.length > 1 && <AttemptPicker attempts={attempts} selected={attempt} choose={choose} />}
-        <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-4">
-          <Highlight cell={`head:${attempt.runId}`} ids={[tc.tcId, attempt.runId]}>
-            <StatusMark attempt={attempt} />
-          </Highlight>
+        {multiAttempt && <AttemptPicker tcId={tc.tcId} attempts={attempts} selected={attempt} choose={choose} />}
+        <div className="text-muted-foreground flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-4">
+          {multiAttempt ? (
+            <span className="sr-only">{attemptLabel(attempt)}</span>
+          ) : (
+            <Highlight
+              className="-mx-1 -my-0.5 inline-flex rounded-sm px-1 py-0.5"
+              cell={`head:${attempt.runId}`}
+              ids={[tc.tcId, attempt.runId]}
+            >
+              {attempt.verdict ? <VerdictMark verdict={attempt.verdict} /> : <StatusMark attempt={attempt} />}
+            </Highlight>
+          )}
+          {wait && <span>{wait.text}</span>}
           <span>실행자 {attempt.requesterName}</span>
-          {detail?.deviceName && <span>담당 PC {detail.deviceName}</span>}
-          {summary && <span>{summary}</span>}
           <Elapsed
             key={`${attempt.runId}/${attempt.attemptNo}/${attempt.startedAt ?? ''}/${detail?.endedAt ?? ''}/${ended}`}
             startedAt={attempt.startedAt}
             endedAt={detail?.endedAt}
             ended={ended}
           />
+          {summary && <span>{summary}</span>}
           {!blocked && ended && latest && execute && <ExecuteSlot fallback={title}>{execute}</ExecuteSlot>}
           {!blocked && canWriteRounds && attempt.status === 'waiting' && (
             <HaltButton fallback={title} unread={unread} onClick={(event) => openHalt('cancel', event.currentTarget)}>
@@ -438,11 +459,12 @@ const attemptRow =
 const attemptLabel = (attempt: Attempt) =>
   attempt.verdict ? verdictLabels[attempt.verdict] : stateLabels[attemptState(attempt)]
 
-function AttemptColumns({ attempt }: { attempt: Attempt }) {
+function AttemptColumns({ attempt, mark }: { attempt: Attempt; mark?: RefObject<HTMLSpanElement | null> }) {
   return (
     <>
       <span className="tabular-nums">#{attempt.attemptNo}</span>
       <span
+        ref={mark}
         className="@max-[21rem]:truncate @max-[21rem]:[&_svg]:mr-1 @max-[21rem]:[&_svg]:inline @max-[21rem]:[&>span]:inline"
         title={attemptLabel(attempt)}
       >
@@ -460,10 +482,12 @@ function AttemptColumns({ attempt }: { attempt: Attempt }) {
 }
 
 function AttemptPicker({
+  tcId,
   attempts,
   selected,
   choose,
 }: {
+  tcId: string
   attempts: Attempt[]
   selected: Attempt
   choose: (attemptNo: number) => void
@@ -471,6 +495,8 @@ function AttemptPicker({
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(selected.attemptNo)
   const trigger = useRef<HTMLButtonElement>(null)
+  const mark = useRef<HTMLSpanElement>(null)
+  useChangeHighlight(mark, `head:${selected.runId}`, [tcId, selected.runId])
   const list = useRef<HTMLDivElement>(null)
   const newest = attempts.at(-1)!.attemptNo
   const previousNewest = useRef(newest)
@@ -557,7 +583,7 @@ function AttemptPicker({
           setOpen(true)
         }}
       >
-        <AttemptColumns attempt={selected} />
+        <AttemptColumns attempt={selected} mark={mark} />
         <ChevronDown aria-hidden="true" className={`size-3.5 ${open ? 'rotate-180' : ''}`} />
       </PopoverTrigger>
       <PopoverContent
@@ -756,25 +782,12 @@ function Notice({ detail, mine, cleanupButton }: { detail: RunDetail; mine: bool
       return <ExitBox notice={exit} deniedReason={denied} action={cleanupButton} />
     }
     if (detail.daemonConnection !== 'connected' || stop?.phase === 'delivery_pending') {
-      // PC에서 실행이 끝난 뒤에는 전달할 중단 요청이 없다.
-      const undelivered = stop && stop.phase !== 'evidence_pending'
       return (
         <Alert variant="warning">
           <AlertTitle>PC와 연결이 끊겼습니다</AlertTitle>
           <p>
-            {detail.lastSeenAt && (
-              <>
-                <ClockTime value={detail.lastSeenAt} /> 이후로 PC의 상태를 확인하지 못했습니다.{' '}
-              </>
-            )}
-            <Reason
-              text={
-                undelivered
-                  ? '연결되면 중단 요청을 전달합니다.'
-                  : '다시 연결된 뒤 실행이 끝나면 결과를 확인할 수 있습니다.'
-              }
-              link={mine ? helpLink('offline') : null}
-            />
+            <PcLastContact since={detail.lastSeenAt} pc={detail.deviceName ?? 'PC'} />
+            <Reason text={connectionLostText(detail, mine)} link={helpLink('offline')} />
           </p>
         </Alert>
       )
@@ -783,8 +796,9 @@ function Notice({ detail, mine, cleanupButton }: { detail: RunDetail; mine: bool
     if (stop?.phase === 'terminating') {
       return <p>PC가 중단 요청을 받았습니다. 실행 프로그램이 끝났는지 확인하고 있습니다.</p>
     }
+    const files = runEvidenceUpload(detail)
     if (stop?.phase === 'evidence_pending') {
-      const count = stop.pendingEvidence ?? detail.pendingEvidence ?? 0
+      const count = files ?? 0
       return (
         <p>
           PC에서 실행이 끝났습니다. 증거 파일 {count}개를 올리고 있습니다. 모두 올리면 실행 상태가 「중단」으로
@@ -792,11 +806,8 @@ function Notice({ detail, mine, cleanupButton }: { detail: RunDetail; mine: bool
         </p>
       )
     }
-    if (detail.pendingEvidence && detail.pendingEvidence > 0) {
-      return <p>실행이 끝나 증거 파일 {detail.pendingEvidence}개를 올리고 있습니다.</p>
-    }
-    if (detail.pendingEvidence === null && detail.steps.some((step) => step.outcome)) {
-      return <p>실행이 끝나 증거 파일을 올리고 있습니다.</p>
+    if (files !== undefined) {
+      return <p>실행이 끝나 증거 파일{files === null ? '을' : ` ${files}개를`} 올리고 있습니다.</p>
     }
     return (
       <p>
