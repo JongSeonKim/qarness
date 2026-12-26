@@ -163,9 +163,10 @@ function refocus() {
 const searchParams = (router: ReturnType<typeof makeRouter>) => new URLSearchParams(router.state.location.searchStr)
 
 test.each([
-  { remaining: true, focusTarget: '원래 행' },
-  { remaining: false, focusTarget: '검색칸' },
-])('없는 TC에서 목록으로 돌아올 때 검색 조건과 초점을 복원한다 ($focusTarget)', async ({ remaining }) => {
+  { result: 'same', focusTarget: '원래 행' },
+  { result: 'another', focusTarget: '검색칸' },
+  { result: 'empty', focusTarget: '화면 제목' },
+])('없는 TC에서 목록으로 돌아올 때 검색 조건과 초점을 복원한다 ($focusTarget)', async ({ result }) => {
   const listed = { ...caseItem, name: '비밀 주문 취소' }
   const list = endpoint(`/projects/${project.id}/test-cases`)
   server.use(
@@ -178,15 +179,22 @@ test.each([
   const row = await screen.findByRole('link', { name: new RegExp(listed.name) })
   await input.click(row)
   expect(await screen.findByRole('heading', { name: 'TC를 찾을 수 없습니다' })).toBeVisible()
-  if (!remaining) server.use(http.get(list, () => HttpResponse.json([])))
+  const another = { ...listed, id: '44444444-4444-4444-8444-444444444444', name: '비밀 주문 조회' }
+  if (result !== 'same') server.use(http.get(list, () => HttpResponse.json(result === 'empty' ? [] : [another])))
   await input.click(screen.getByRole('link', { name: '목록으로' }))
 
-  const search = await screen.findByRole('textbox', { name: '이름 · 키 검색' })
   expect(searchParams(router).get('q')).toBe('비밀')
-  expect(search).toHaveValue('비밀')
-  await waitFor(() =>
-    expect(remaining ? screen.getByRole('link', { name: new RegExp(listed.name) }) : search).toHaveFocus(),
-  )
+  if (result === 'empty') {
+    expect(await screen.findByRole('heading', { name: '이 프로젝트에 TC가 없습니다.' })).toBeVisible()
+    expect(screen.queryByRole('textbox', { name: '이름 · 키 검색' })).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'TC 목록', level: 1 })).toHaveFocus())
+  } else {
+    const search = await screen.findByRole('textbox', { name: '이름 · 키 검색' })
+    expect(search).toHaveValue('비밀')
+    const target = result === 'same' ? await screen.findByRole('link', { name: listed.name }) : search
+    if (result === 'another') await screen.findByRole('link', { name: another.name })
+    await waitFor(() => expect(target).toHaveFocus())
+  }
 })
 
 test('이전 rev는 그 버전 정의와 현재 버전 아님 배지를 보이고 현재 rev나 오래된 목록 값에는 배지가 없다', async () => {
