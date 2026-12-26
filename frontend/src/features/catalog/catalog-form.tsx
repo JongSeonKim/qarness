@@ -53,26 +53,20 @@ interface CatalogConflict<TDetail extends CatalogSavedDetail = CatalogSavedDetai
   baseRevision: number
   current?: TDetail
   status: 'reading' | 'ready' | 'error'
-  approval?: 'none' | 'only' | 'mixed'
+  approved?: boolean
 }
 
 const CONFLICT_ID = 'catalog-conflict'
 
-function conflictText(kind: CatalogKind, { status, current, approval }: CatalogConflict) {
+function conflictText(kind: CatalogKind, { status, current, approved }: CatalogConflict) {
   const changed = kind === 'tc' ? '이 TC가 바뀌었습니다.' : '이 Tool이 바뀌었습니다.'
   const unknown = `편집하는 동안 ${changed}`
   if (status === 'error') return { title: unknown, body: '바뀐 내용을 불러오지 못했습니다.' }
   if (status === 'reading' || !current) return { title: unknown, body: null }
-  if (approval === 'none')
-    return {
-      title: `${current.savedByEmail} 님이 ${formatShortDateTime(current.savedAt)}에 먼저 저장했습니다.`,
-      body: '덮어쓰면 그 내용이 빠집니다.',
-    }
-  return {
-    title: `제안이 승인되어 ${changed}`,
-    body:
-      approval === 'mixed' ? '덮어쓰면 승인된 내용과 먼저 저장된 내용이 빠집니다.' : '덮어쓰면 승인된 내용이 빠집니다.',
-  }
+  const title = approved
+    ? `제안이 승인되어 ${changed}`
+    : `${current.savedByEmail} 님이 ${formatShortDateTime(current.savedAt)}에 먼저 저장했습니다.`
+  return { title, body: null }
 }
 
 function useOverwritePress({
@@ -467,19 +461,10 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   }
 
   // 최신 버전보다 결정 목록을 먼저 읽으면 그사이의 승인을 다른 사람의 저장으로 안내한다.
-  async function readApproval(latest: TDetail, opened: number, signal: AbortSignal) {
+  async function readApproval(opened: number, signal: AbortSignal) {
     const filters = { tab: 'decided', entity: kind, targetId: itemId } as const
     const { items } = await readProposals(project.id, filters, signal)
-    const approved = new Set(
-      items.flatMap((item) =>
-        item.state === 'approved' && item.applied && item.applied.revision > opened ? [item.applied.revision] : [],
-      ),
-    )
-    if (approved.size === 0) return 'none'
-    for (let revision = opened + 1; revision <= latest.revision; revision += 1) {
-      if (!approved.has(revision)) return 'mixed'
-    }
-    return 'only'
+    return items.some((item) => item.state === 'approved' && item.applied && item.applied.revision > opened)
   }
 
   function readConflict(mode: 'start' | 'retry' | 'released', focusInNotice = false) {
@@ -504,7 +489,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
       if (focusInNotice && document.activeElement === saveButton.current) setFocusRequest({ target: 'blocker' })
     }
 
-    function settle(result: Pick<CatalogConflict<TDetail>, 'current' | 'status' | 'approval'>) {
+    function settle(result: Pick<CatalogConflict<TDetail>, 'current' | 'status' | 'approved'>) {
       if (signal.aborted) return
       readingConflict.current = false
       const next = { baseRevision: opened, ...result }
@@ -529,8 +514,8 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
           setConflict({ baseRevision: opened, status: 'reading', current: latest })
           takeOverFocus()
         }
-        const approval = await readApproval(latest, opened, signal)
-        settle({ current: latest, status: 'ready', approval })
+        const approved = await readApproval(opened, signal)
+        settle({ current: latest, status: 'ready', approved })
       } catch (error) {
         if (signal.aborted) return
         if (isCatalogAccessDenied(error)) recheckAccess(error)
