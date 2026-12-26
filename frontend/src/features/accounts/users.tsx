@@ -110,13 +110,20 @@ function errorCode(error: unknown) {
 
 function UserActions({
   user,
+  open,
+  onOpenChange,
+  suppressTooltip,
   onSelect,
 }: {
   user: User
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  suppressTooltip: boolean
   onSelect: (trigger: HTMLButtonElement, action: ConfirmAction) => void
 }) {
-  const { blockWrite, describedBy, disconnected, offlineButton } = useServerConnection()
-  const [open, setOpen] = useState(false)
+  const { blockWrite, describedBy, disconnected, offlineButton, writeBlocked } = useServerConnection()
+  const [tooltipOpen, setTooltipOpen] = useState(false)
+  if (suppressTooltip && tooltipOpen) setTooltipOpen(false)
   const trigger = useRef<HTMLButtonElement>(null)
   const restoreOnClose = useRef(true)
   const actions: ConfirmAction[] = user.status === 'active' ? ['reset', 'disable'] : ['reactivate']
@@ -130,10 +137,10 @@ function UserActions({
           if (blockWrite()) return
           restoreOnClose.current = true
         }
-        setOpen(next)
+        onOpenChange(next)
       }}
     >
-      <Tooltip>
+      <Tooltip open={tooltipOpen && !suppressTooltip} onOpenChange={(next) => setTooltipOpen(next && !suppressTooltip)}>
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
             <Button
@@ -154,7 +161,7 @@ function UserActions({
       <DropdownMenuContent
         align="end"
         // 확인 창을 바로 닫아도 다음에 열리는 메뉴가 새로 초점을 받는다.
-        className="data-closed:animate-none!"
+        className="border-border border shadow-[0_4px_12px_rgb(0_0_0/0.12)] data-closed:animate-none!"
         onCloseAutoFocus={(event) => {
           if (!restoreOnClose.current) event.preventDefault()
         }}
@@ -168,7 +175,10 @@ function UserActions({
             onSelect={() => {
               // 확인 창이나 연결 안내로 옮긴 초점을 메뉴가 다시 가져가지 않게 한다.
               restoreOnClose.current = false
-              if (!blockWrite() && trigger.current) onSelect(trigger.current, action)
+              const button = trigger.current
+              // 연결 안내가 사라지면 초점을 돌려줄 곳으로 행 버튼을 기억하게 한다.
+              if (writeBlocked) button?.focus({ preventScroll: true })
+              if (!blockWrite() && button) onSelect(button, action)
             }}
           >
             {confirmMeta[action].submit}
@@ -192,6 +202,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   const { disconnected, reloadSession, blockWrite } = useEnvironment()
   const { offlineButton } = useServerConnection()
   const [intent, setIntent] = useState<Intent | null>(null)
+  const [openMenu, setOpenMenu] = useState<Pick<User, 'userId' | 'status'> | null>(null)
   const projects = useQuery({ ...projectList(userId), enabled: intent?.type === 'create', retry: false })
   const [error, setError] = useState('')
   const [emailError, setEmailError] = useState('')
@@ -358,6 +369,10 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   const dangerous = intent?.type === 'confirm' && intent.action === 'disable'
   const forbidden = refusal instanceof AccountError && refusal.code === 'FORBIDDEN'
   const rows = blocked ? undefined : roster.data
+  // 재조회로 동작이 달라지면 열린 메뉴 안에서 항목을 바꾸지 않는다.
+  if (openMenu && !rows?.some((user) => user.userId === openMenu.userId && user.status === openMenu.status)) {
+    setOpenMenu(null)
+  }
 
   return (
     <section className="stack">
@@ -409,7 +424,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
             </TableHeader>
             <TableBody>
               {rows.map((user) => (
-                <TableRow key={user.userId}>
+                <TableRow key={user.userId} className="group hover:bg-muted has-aria-expanded:bg-muted">
                   <TableHead scope="row" className="py-2 font-normal break-all whitespace-normal">
                     {user.email}
                     {user.userId === userId && ' 나'}
@@ -425,7 +440,9 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                       <EmptyValue />
                     )}
                   </TableCell>
-                  <TableCell className={actionColumn}>
+                  <TableCell
+                    className={`${actionColumn} group-hover:bg-muted group-has-aria-expanded:bg-muted transition-colors`}
+                  >
                     {user.userId === userId ? (
                       <div className="flex h-7 items-center justify-center">
                         <EmptyValue />
@@ -433,6 +450,14 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                     ) : (
                       <UserActions
                         user={user}
+                        open={openMenu?.userId === user.userId}
+                        onOpenChange={(open) =>
+                          setOpenMenu((current) => {
+                            if (open) return { userId: user.userId, status: user.status }
+                            return current?.userId === user.userId ? null : current
+                          })
+                        }
+                        suppressTooltip={openMenu !== null}
                         onSelect={(trigger, action) =>
                           openFrom(trigger, { type: 'confirm', action, user, rejection: null })
                         }

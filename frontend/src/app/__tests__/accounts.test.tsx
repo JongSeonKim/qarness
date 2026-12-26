@@ -1444,6 +1444,58 @@ test('동작 메뉴를 연 뒤 연결이 끊기면 항목과 버튼 모두 확�
 
 const disabledTarget: User = { ...disableTarget, status: 'disabled', version: 5 }
 
+test('목록을 다시 읽어 열린 메뉴의 사용자 상태가 바뀌면 메뉴를 닫고 같은 행 버튼으로 초점을 돌린다', async () => {
+  let target = disableTarget
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), () => HttpResponse.json([...roster, target])),
+  )
+
+  const client = new QueryClient()
+  const input = showRoute('/admin/users', client)
+  const trigger = await screen.findByRole('button', { name: `${target.email} 동작` })
+  trigger.focus()
+  await input.keyboard('{ArrowDown}')
+  const reset = await screen.findByRole('menuitem', { name: '암호 재설정' })
+  await waitFor(() => expect(reset).toHaveFocus())
+
+  target = disabledTarget
+  await act(() => client.invalidateQueries({ queryKey: ['users'] }))
+  await waitFor(() => expect(trigger).toHaveFocus())
+  expect(screen.queryByRole('menu')).toBeNull()
+
+  await input.keyboard('{ArrowDown}')
+  expect(await screen.findByRole('menuitem', { name: '재활성화' })).toHaveFocus()
+})
+
+test('끊긴 메뉴의 항목을 눌렀다가 연결이 돌아오면 같은 행의 메뉴 버튼으로 초점을 돌린다', async () => {
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), () => HttpResponse.json([...roster, disableTarget])),
+  )
+
+  const input = showRoute('/admin/users')
+  const trigger = await screen.findByRole('button', { name: `${disableTarget.email} 동작` })
+  trigger.focus()
+  await input.keyboard('{ArrowDown}')
+  const reset = await screen.findByRole('menuitem', { name: '암호 재설정' })
+  await waitFor(() => expect(reset).toHaveFocus())
+  const stream = streams.current()!
+  await waitFor(() => expect(stream.opened).toBe(true))
+  streams.autoOpen = false
+  act(() => stream.fail())
+
+  const notice = await screen.findByText(/서버 연결 끊김/)
+  await input.keyboard('{Enter}')
+  expect(notice).toHaveFocus()
+  await waitFor(() => expect(streams.current()).toBeDefined())
+  act(() => streams.current()?.open())
+
+  await waitFor(() => expect(trigger).toHaveFocus())
+  expect(screen.queryByRole('menu')).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
 test('비활성화 확인 창은 취소에 초점을 두고, 성공하면 닫은 뒤 같은 행의 메뉴 버튼에 초점을 둔다', async () => {
   const { input, bodies, element, dialog } = await openDisable(() => ({ target: disabledTarget }))
   await waitFor(() => expect(dialog.getByRole('button', { name: '취소' })).toHaveFocus())
