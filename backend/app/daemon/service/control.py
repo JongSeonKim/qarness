@@ -109,7 +109,7 @@ _LOCKED_OPERATIONS = frozenset({
     'artifacts.status',
     'artifacts.fail',
 })
-# These operations cannot act on offers, so they need no owner lock.
+# Not served yet, so refuse them as stale_dispatch. Decide on owner locking when adding a handler.
 _UNSERVED_OPERATIONS = frozenset({'tasks.cancel', 'artifacts.read'})
 
 
