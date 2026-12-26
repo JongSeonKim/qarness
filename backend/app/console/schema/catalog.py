@@ -109,11 +109,12 @@ class ManagedProject(ProjectView):
 
 
 class ProjectAssignments(WireModel):
+    expected_project_ids: list[UUID] = Field(max_length=250, json_schema_extra={'uniqueItems': True})
     project_ids: list[UUID] = Field(max_length=250, json_schema_extra={'uniqueItems': True})
 
     @model_validator(mode='after')
     def unique_projects(self) -> ProjectAssignments:
-        if len(set(self.project_ids)) != len(self.project_ids):
+        if any(len(set(ids)) != len(ids) for ids in (self.expected_project_ids, self.project_ids)):
             raise ValueError('Project IDs must be unique')
         return self
 

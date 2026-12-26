@@ -15,6 +15,7 @@ import type {
   ChangeRole,
   CreateProject,
   ManagedProject,
+  ProjectAssignments,
   ProjectDetail,
   ProjectView,
   TargetList,
@@ -56,8 +57,8 @@ export const accessList = (userId: string) =>
   })
 export const saveRole = (id: string, role: ChangeRole['role']) =>
   consoleRequest<void>(`/users/${encodeURIComponent(id)}/role`, 'PUT', { role })
-export const saveAccess = (id: string, projectIds: string[]) =>
-  consoleRequest<void>(`/users/${encodeURIComponent(id)}/projects`, 'PUT', { projectIds })
+export const saveAccess = (id: string, body: ProjectAssignments) =>
+  consoleRequest<void>(`/users/${encodeURIComponent(id)}/projects`, 'PUT', body)
 
 export const testCases = (userId: string, id: string) =>
   queryOptions({
@@ -115,8 +116,8 @@ export const toolEditQuery = (userId: string, projectId: string, itemId: string)
     queryKey: ['tool', userId, projectId, itemId],
     queryFn: withAccessBlocked(({ signal }) => toolDetail(projectId, itemId, signal)),
   })
-export const createCase = (id: string, input: CaseInput) =>
-  consoleRequest<CaseDetail>(`${path(id)}/test-cases`, 'POST', input)
+export const createCase = (id: string, input: CaseInput, key: string, signal: AbortSignal) =>
+  consoleRequest<CaseDetail>(`${path(id)}/test-cases`, 'POST', input, signal, key)
 export const editCase = (id: string, item: string, input: CaseChange) =>
   consoleRequest<CaseDetail>(`${path(id)}/test-cases/${encodeURIComponent(item)}`, 'PUT', input)
 export const tools = (userId: string, id: string) =>

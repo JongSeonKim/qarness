@@ -1,12 +1,13 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 
 from backend.app.console.api.responses import CATALOG_ERRORS
 from backend.app.console.schema.catalog import CaseChange, CaseDetail, CaseInput, CatalogItem
 from backend.app.console.service import test_cases
 from backend.app.user.security.session import Principal, RequireOrigin, requires, requires_read
+from backend.common.http import IdempotencyKey
 from backend.database.db import CurrentReadSession, CurrentSessionFactory
 
 router = APIRouter()
@@ -35,11 +36,17 @@ async def read_console_test_case(
 )
 async def create_console_test_case(
     actor: Annotated[Principal, Depends(requires('console.qa.write'))],
+    request: Request,
     project_id: UUID,
     body: CaseInput,
+    key: IdempotencyKey,
     sessions: CurrentSessionFactory,
 ) -> CaseDetail:
-    return await test_cases.create_test_case(actor.identity, sessions, project_id, body)
+    # Built from the parsed ID, so one project has one operation however the request spelled it.
+    path = request.app.url_path_for(request.scope['route'].name, project_id=project_id)
+    return await test_cases.create_test_case(
+        actor.identity, sessions, project_id, body, operation=f'{request.method} {path}', key=key
+    )
 
 
 @router.put('/projects/{project_id}/test-cases/{item_id}', dependencies=[RequireOrigin], responses=CATALOG_ERRORS)

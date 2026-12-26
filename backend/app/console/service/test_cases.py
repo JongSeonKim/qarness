@@ -1,14 +1,14 @@
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 from backend.app.catalog.service import categories, definitions, revisions, test_cases
 from backend.app.console.service import catalog_responses, project_access, workload, write_access
+from backend.app.system.service import replay
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import request_transaction
 
 if TYPE_CHECKING:
-    from uuid import UUID
-
     from backend.app.console.schema.catalog import (
         CaseChange,
         CaseDetail,
@@ -33,11 +33,23 @@ async def read_test_case(
 
 
 async def create_test_case(
-    identity: SessionIdentity, sessions: SessionFactory, project_id: UUID, body: CaseInput
+    identity: SessionIdentity,
+    sessions: SessionFactory,
+    project_id: UUID,
+    body: CaseInput,
+    *,
+    operation: str,
+    key: str,
 ) -> CaseDetail:
+    """Create a TC once per key: a request sent again gets the first revision of the TC it already created."""
     async with request_transaction(sessions) as db:
         actor = await write_access.recheck_write_permission(identity, db, 'console.qa.write')
         await project_access.project_for(db, actor, project_id, lock=True)
+        # Omitted fields hash as their defaults, so leaving one out does not make another request.
+        sent = replay.settings_request(actor.account.id, operation, key, body.model_dump(mode='json', by_alias=True))
+        if (first := await replay.find_settings(db, sent)) is not None:
+            created = await test_cases.read_case(db, project_id, UUID(str(first['caseId'])), revision=1)
+            return await catalog_responses.case_detail(db, created)
         try:
             result = await test_cases.create_case(
                 db, project_id, definitions.case_content(body), actor_id=actor.account.id
@@ -48,6 +60,7 @@ async def create_test_case(
             raise ContractFailureError('CATEGORY_DELETED') from None
         except ValueError:
             raise ContractFailureError('INVALID_PAYLOAD') from None
+        replay.save(db, sent, result={'caseId': str(result.id)})
         return await catalog_responses.case_detail(db, result)
 
 
