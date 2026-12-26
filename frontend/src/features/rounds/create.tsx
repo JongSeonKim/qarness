@@ -268,7 +268,7 @@ function RoundForm({
     } catch (error) {
       if (gone()) return
       // 앞서 보낸 요청의 결과를 모르면 아래에서 같은 요청을 다시 보내게 둔다.
-      if (!retryWrite && noteUnsent(error, 'create')) return
+      if (!retryWrite && noteUnsent(error, user, 'create')) return
       let refreshed: Awaited<ReturnType<typeof refresh>> | undefined
       if (retryWrite && refusedResend(error)) {
         setRetryWrite(request)

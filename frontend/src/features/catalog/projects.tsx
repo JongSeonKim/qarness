@@ -275,7 +275,7 @@ export function NewProject({ userId }: { userId: string }) {
       await navigate({ to: '/admin/projects/$projectId', params: { projectId: id }, ignoreBlocker: true })
     },
     onError: (error) => {
-      if (!noteUnsent(error, sending.current)) confirmSession(error, reloadSession)
+      if (!noteUnsent(error, userId, sending.current)) confirmSession(error, userId, reloadSession)
     },
     onSettled: () => {
       submitting.current = false
@@ -463,8 +463,8 @@ function Targets({
       setConflict(null)
     },
     onError: (error, body) => {
-      if (noteUnsent(error, 'save')) return
-      confirmSession(error, reloadSession)
+      if (noteUnsent(error, userId, 'save')) return
+      confirmSession(error, userId, reloadSession)
       if (!(error instanceof AccountError) || error.code !== 'STALE_REVISION') return
       void client.invalidateQueries({ queryKey: projectDetail(userId, item.id).queryKey })
       if (!mounted.current) return
@@ -749,7 +749,7 @@ export function ProjectEditor({
       void client.invalidateQueries({ queryKey: projectList(userId).queryKey })
     },
     onError: (error) => {
-      if (!noteUnsent(error, 'save')) confirmSession(error, reloadSession)
+      if (!noteUnsent(error, userId, 'save')) confirmSession(error, userId, reloadSession)
     },
   })
   const failed = query.isError

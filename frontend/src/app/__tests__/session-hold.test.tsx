@@ -3,7 +3,7 @@ import '@testing-library/jest-dom/vitest'
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { toast } from 'sonner'
-import { beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import {
   consoleRequest,
@@ -45,10 +45,15 @@ const other: CurrentUser = { ...user, id: '8cb48973-03fd-46ba-a072-37c76f67d5cb'
 const typed = '저장하지 않은 이름'
 const saveFailed = '저장하지 못했습니다. 다시 시도하세요.'
 const createFailed = '만들지 못했습니다. 다시 시도하세요.'
+const noProjects = '참여한 프로젝트가 없습니다. 관리자에게 프로젝트 접근 권한을 요청하세요.'
 
 beforeEach(() => {
   resetTabUserPage()
   toast.dismiss()
+})
+
+afterEach(() => {
+  vi.useRealTimers()
 })
 
 /** 쿠키의 세션을 시험이 바꿀 수 있는 서버다. */
@@ -346,7 +351,7 @@ test('다시 로그인한 계정이 프로젝트에 접근할 수 없으면 입�
   await waitFor(() => expect(queryCover()).not.toBeInTheDocument())
   await waitFor(expectInputGone)
   expect(document.body).not.toHaveTextContent(item.name)
-  expect(await screen.findByText(/프로젝트를 찾을 수 없/)).toBeVisible()
+  expect(await within(screen.getByRole('main')).findByText(noProjects)).toBeVisible()
 })
 
 test('로그인 한도를 넘으면 덮은 화면에서 남은 초를 보인다', async () => {
@@ -451,7 +456,10 @@ test('다른 탭의 로그인으로 계정을 바꾼 뒤 늦게 온 재로그인
 })
 
 /** 관리자가 테스트 대상까지 넣어 프로젝트를 만들고, 답을 받기 전에 만료된다. */
-async function expireWhileCreatingProject(cookie: ReturnType<typeof useSession>) {
+async function expireWhileCreatingProject(
+  cookie: ReturnType<typeof useSession>,
+  answer: () => Response = () => HttpResponse.json(project, { status: 201 }),
+) {
   const created = holdRequest()
   const writes: string[] = []
   const admin = { role: 'admin', isAdmin: true, allProjectsAccess: true, adminCounts: { activeAdminCount: 2 } } as const
@@ -466,7 +474,7 @@ async function expireWhileCreatingProject(cookie: ReturnType<typeof useSession>)
     http.post(endpoint('/projects'), async ({ request }) => {
       writes.push(`만들기 ${writer(request)}`)
       await created.waitForRelease()
-      return HttpResponse.json(project, { status: 201 })
+      return answer()
     }),
     http.post(endpoint(`/projects/${project.id}/sut-targets`), ({ request }) => {
       writes.push(`대상 ${writer(request)}`)
@@ -504,6 +512,46 @@ test('프로젝트를 만드는 중 계정이 바뀌면 테스트 대상을 이�
   await finish()
   expect(writes).toEqual(['만들기 처음 계정'])
   expect(router.state.location.pathname).toBe('/admin/projects/new')
+})
+
+test('이전 계정의 늦은 만들기 응답은 다른 계정이 보내지 못한 쓰기의 알림을 바꾸지 않는다', async () => {
+  const cookie = useSession()
+  const { input, writes, finish } = await expireWhileCreatingProject(cookie)
+  await cover()
+  await input.click(screen.getByRole('button', { name: '다른 계정으로 로그인' }))
+  await signInAsOther(input)
+  server.use(
+    http.post(endpoint('/projects'), () => {
+      writes.push('만들기 거절')
+      return refusal('SESSION_EXPIRED', 401)
+    }),
+  )
+  await input.type(await screen.findByLabelText('이름'), typed)
+  await input.type(screen.getByLabelText('TC 번호 앞글자'), 'QB')
+  cookie.session = null
+  await input.click(screen.getByRole('button', { name: '만들기' }))
+  await cover()
+  await finish()
+  expect(writes).toEqual(['만들기 처음 계정', '만들기 거절'])
+
+  await signInAgain(input)
+  await waitFor(() => expect(queryCover()).not.toBeInTheDocument())
+  expect(await screen.findByText(createFailed)).toBeVisible()
+  expect(screen.queryByText(saveFailed)).not.toBeInTheDocument()
+  expect(tabUser()).toBe(other.id)
+})
+
+test('이전 계정의 쓰기가 늦게 거절돼도 다른 계정의 세션을 다시 읽지 않는다', async () => {
+  const cookie = useSession()
+  const { input, queryClient, finish } = await expireWhileCreatingProject(cookie, () => refusal('FORBIDDEN', 403))
+  await cover()
+  await input.click(screen.getByRole('button', { name: '다른 계정으로 로그인' }))
+  await signInAsOther(input)
+  await input.type(await screen.findByLabelText('이름'), typed)
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  server.use(http.get(endpoint('/me'), () => refusal('UNAVAILABLE', 503)))
+  await finish()
+  expect(screen.getByLabelText('이름')).toHaveValue(typed)
 })
 
 test('덮은 동안 프로젝트가 만들어지면 다시 로그인한 뒤 테스트 대상만 저장하게 한다', async () => {
@@ -629,7 +677,7 @@ test('다시 로그인하면 지금 권한을 확인할 때까지 화면을 덮�
   access.release()
   await waitFor(() => expect(queryCover()).not.toBeInTheDocument())
   expectInputGone()
-  expect(screen.getByText(/프로젝트를 찾을 수 없/)).toBeVisible()
+  expect(within(screen.getByRole('main')).getByText(noProjects)).toBeVisible()
 })
 
 test('덮기 전에 보낸 조회가 로그인한 뒤에 성공해도 지금 권한을 확인한 것으로 보지 않는다', async () => {
@@ -690,6 +738,64 @@ test.each([
   await input.click(retry)
   await waitFor(() => expect(dialog).not.toBeInTheDocument())
   expect(name).toBeInTheDocument()
+  expect(name).toHaveValue(typed)
+})
+
+test('다시 로그인한 뒤 권한 조회가 15초 동안 답하지 않으면 덮은 채로 다시 시도하고, 늦은 답으로 걷지 않는다', async () => {
+  const cookie = useSession()
+  const { input, name } = await expireWhileTyping(cookie)
+  const access = holdAccess()
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  await signInAgain(input)
+  await access.started
+  await act(() => vi.advanceTimersByTimeAsync(14_000))
+  expect(queryCover()).toBeVisible()
+  await act(() => vi.advanceTimersByTimeAsync(1_000))
+  const retry = await screen.findByRole('button', { name: '다시 시도' })
+  const dialog = screen.getByRole('dialog', { name: '서버 상태를 확인할 수 없습니다' })
+
+  await act(async () => {
+    access.release()
+    await vi.advanceTimersByTimeAsync(100)
+  })
+  expect(dialog).toBeVisible()
+
+  await input.click(retry)
+  await waitFor(() => expect(dialog).not.toBeInTheDocument())
+  expect(name).toHaveValue(typed)
+})
+
+test('세션은 읽히는데 조회가 계속 만료로 거절되면 다시 로그인할 때까지 한 번만 다시 보낸다', async () => {
+  const cookie = useSession()
+  let sent = 0
+  let refusing = true
+  const page = show(`/tcs/new?project=${project.key}`)
+  const name = await screen.findByLabelText('이름')
+  await page.input.type(name, typed)
+  await waitFor(() => expect(page.queryClient.isFetching()).toBe(0))
+  server.use(
+    http.get(endpoint('/projects'), () => {
+      if (!refusing) return undefined
+      sent += 1
+      return refusal('SESSION_EXPIRED', 401)
+    }),
+  )
+  const settled = () => act(() => new Promise((resolve) => setTimeout(resolve, 300)))
+  const before = cookie.sessionReads
+  readProjects(page.queryClient)
+  await cover()
+  await settled()
+  expect(sent).toBe(2)
+  expect(cookie.sessionReads).toBe(before + 1)
+
+  await signInAgain(page.input)
+  await settled()
+  expect(sent).toBe(3)
+  expect(cookie.sessionReads).toBe(before + 2)
+
+  refusing = false
+  await signInAgain(page.input)
+  await waitFor(() => expect(queryCover()).not.toBeInTheDocument())
   expect(name).toHaveValue(typed)
 })
 

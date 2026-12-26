@@ -116,7 +116,7 @@ export function ProfileEditor({
   route: ReturnType<typeof useSheetRoute>
   onSaved: (profileId: string) => void
 }) {
-  const { disconnected, beforeSave } = useEnvironment()
+  const { userId, disconnected, beforeSave } = useEnvironment()
   const { send, reread, stale } = useSettingsWrite()
   const id = useId()
   const formId = `${id}-form`
@@ -241,7 +241,7 @@ export function ProfileEditor({
 
   /** 거절을 사용자가 할 일로 바꾼다. 입력은 버리지 않는다. */
   async function refuse(error: unknown) {
-    if (noteUnsent(error, 'save')) return
+    if (noteUnsent(error, userId, 'save')) return
     const code = refusalCode(error)
     const reload = code !== null && code !== 'PROFILE_NAME_TAKEN' && code !== 'WRONG_OWNER'
     const next = reload ? await reread() : undefined

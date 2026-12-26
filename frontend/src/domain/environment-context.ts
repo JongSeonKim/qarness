@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 
-import { AccountError } from '@/api/accounts'
+import { AccountError, keepsAccount } from '@/api/accounts'
 import type { EnvironmentView, SavedProfile } from '@/api/schema.gen'
 
 /** 끊김 안내의 id다. 끊겨서 막은 조작은 `aria-describedby`로 이 안내를 가리킨다. */
@@ -36,8 +36,12 @@ export function useEnvironment() {
   return store
 }
 
-/** 서버는 권한이 없어도, 탭의 계정이 세션과 달라도 FORBIDDEN으로 답한다. 계정이 바뀌었는지 세션을 다시 읽는다. */
-export function confirmSession(error: unknown, reloadSession: () => Promise<unknown>) {
+/**
+ * 서버는 권한이 없어도, 탭의 계정이 세션과 달라도 FORBIDDEN으로 답한다. 계정이 바뀌었는지 세션을 다시 읽는다.
+ * 쓰기를 보낸 `userId`가 이미 이 탭의 계정이 아니면 지금 계정의 세션은 건드리지 않는다.
+ */
+export function confirmSession(error: unknown, userId: string, reloadSession: () => Promise<unknown>) {
+  if (!keepsAccount(userId)) return
   if (error instanceof AccountError && error.code === 'FORBIDDEN') void reloadSession().catch(() => undefined)
 }
 

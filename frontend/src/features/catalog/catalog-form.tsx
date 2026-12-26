@@ -448,8 +448,8 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   function handleSaveFailure(error: unknown) {
     const stale = error instanceof AccountError && error.code === 'STALE_REVISION'
     if (stale) void invalidate()
-    if (!mounted.current || noteUnsent(error, creating ? 'create' : 'save')) return
-    confirmSession(error, reloadSession)
+    if (!mounted.current || noteUnsent(error, userId, creating ? 'create' : 'save')) return
+    confirmSession(error, userId, reloadSession)
     const handled = stale ? beginConflict() : (onError?.(error) ?? false)
     if (!handled) {
       setActionError(error)

@@ -142,9 +142,12 @@ export function onUnsent(listener: () => void) {
   }
 }
 
-/** 덮기 전에 보낸 쓰기가 만료로 거절됐으면 맡아 둔다. 맡았으면 화면은 따로 알리지 않는다. */
-export function noteUnsent(error: unknown, action: UnsentAction) {
-  if (!hold || !keepsAccount(hold.userId) || !isSessionExpired(error)) return false
+/**
+ * `userId`의 쓰기가 만료로 거절됐으면 맡아 둔다. 맡았으면 화면은 따로 알리지 않는다. 그사이 다른 계정의 화면을
+ * 덮었으면 맡지 않는다.
+ */
+export function noteUnsent(error: unknown, userId: string, action: UnsentAction) {
+  if (hold?.userId !== userId || !keepsAccount(userId) || !isSessionExpired(error)) return false
   hold.unsent = action
   if (!isCovered()) unsentNoted?.()
   return true

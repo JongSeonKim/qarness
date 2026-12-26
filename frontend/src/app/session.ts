@@ -55,6 +55,9 @@ export function clearAccountCaches(client: QueryClient) {
 /** 쓰기를 거절당한 뒤의 확인은 이 시간 안에 답이 없으면 서버에 닿지 않는 것으로 본다. */
 const confirmTimeout = 10_000
 
+/** 다시 로그인한 뒤의 권한 확인은 이 시간 안에 끝나지 않으면 읽지 못한 것으로 본다. */
+const accessTimeout = 15_000
+
 async function readSession({ signal, client }: { signal: AbortSignal; client: QueryClient }): Promise<SessionData> {
   const previous = client.getQueryData<SessionData>(sessionKey)
   try {
@@ -102,9 +105,12 @@ export function useSession(enabled = true) {
   async function refresh() {
     if (isInputHeld()) {
       await client.cancelQueries({ queryKey: sessionQuery.queryKey })
+      const shown = client.getQueryData<SessionData>(sessionKey)
       client.setQueryData<SessionData>(sessionKey, (current) =>
         current?.state === 'full' ? { ...current, ended: 'expired' } : current,
       )
+      // 세션을 읽고 다시 보낸 조회도 거절됐다. 되풀이하지 않고 다시 로그인하기를 기다린다.
+      if (shown?.state === 'full' && shown.ended === 'confirming') return
       // 다른 탭에서 이미 로그인했을 수 있다. 읽지 못하면 화면을 덮은 채 로그인을 기다린다.
       await readNow().catch(() => undefined)
       return
@@ -146,12 +152,22 @@ export function useSession(enabled = true) {
   async function confirmAccess() {
     const cover = currentCover()
     const unread = ({ state }: Query) => state.status === 'success' && state.isInvalidated
+    let timedOut = false
+    const timer = setTimeout(() => {
+      // 다시 만료돼 로그인을 기다리는 조회는 끊지 않는다.
+      if (cover !== currentCover()) return
+      timedOut = true
+      void client.cancelQueries({ predicate: isScreenAccess })
+    }, accessTimeout)
     await client.invalidateQueries({ predicate: isScreenAccess }, { cancelRefetch: false })
     // 덮기 전에 보낸 쓰기의 답이 와서 화면이 취소한 조회는 답을 받지 못했다.
-    await client.refetchQueries(
-      { type: 'active', predicate: (query) => isScreenAccess(query) && unread(query) },
-      { cancelRefetch: false },
-    )
+    if (!timedOut)
+      await client.refetchQueries(
+        { type: 'active', predicate: (query) => isScreenAccess(query) && unread(query) },
+        { cancelRefetch: false },
+      )
+    clearTimeout(timer)
+    if (timedOut) return false
     const failed = client
       .getQueryCache()
       .findAll({ type: 'active', predicate: isScreenAccess })
