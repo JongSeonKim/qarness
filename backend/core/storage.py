@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import os
 
 from functools import lru_cache
 from itertools import count
@@ -11,6 +13,7 @@ from botocore.exceptions import ClientError, ConnectTimeoutError, ReadTimeoutErr
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from mypy_boto3_s3 import S3Client
 
@@ -19,6 +22,7 @@ if TYPE_CHECKING:
 
 EVIDENCE_INSTANCE_MARKER = '.qarness/installation-id'
 _REUSE_SECONDS = 30
+_DOWNLOAD_PIECE_BYTES = 131_072
 
 
 class EvidenceBucketOwnerMismatchError(Exception):
@@ -38,7 +42,7 @@ def evidence_failure_reason(
         return 'marker_mismatch'
     if isinstance(exc, (InvalidEvidenceBucketMarkerError, UnicodeDecodeError)):
         return 'marker_invalid'
-    if isinstance(exc, ClientError) and exc.response.get('Error', {}).get('Code') in {'NoSuchKey', 'NotFound', '404'}:
+    if is_missing_object(exc):
         return 'marker_missing'
     return 'unreadable'
 
@@ -87,6 +91,29 @@ def get_object(storage: S3Client, bucket: str, key: str, size: int) -> bytes:
         return body.read(size + 1)
     finally:
         body.close()
+
+
+def is_missing_object(exc: Exception) -> bool:
+    return isinstance(exc, ClientError) and exc.response.get('Error', {}).get('Code') in {
+        'NoSuchKey',
+        'NotFound',
+        '404',
+    }
+
+
+def download_object(storage: S3Client, bucket: str, key: str, path: Path, *, size: int, sha256: bytes) -> bool:
+    body = storage.get_object(Bucket=bucket, Key=key)['Body']
+    digest = hashlib.sha256()
+    received = 0
+    try:
+        with os.fdopen(os.open(path, os.O_CREAT | os.O_WRONLY | os.O_EXCL, 0o600), 'wb') as target:
+            while received <= size and (piece := body.read(_DOWNLOAD_PIECE_BYTES)):
+                received += len(piece)
+                digest.update(piece)
+                target.write(piece)
+    finally:
+        body.close()
+    return received == size and digest.digest() == sha256
 
 
 def _check_evidence_marker(storage: S3Client, bucket: str, instance_id: str) -> None:

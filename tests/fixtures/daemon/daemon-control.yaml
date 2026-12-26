@@ -1,7 +1,7 @@
 $schema: https://json-schema.org/draft/2020-12/schema
 title: qarness PC 제어 계약
 description: qarness 서버가 agent-daemon과 모의 대몬에서 받는 등록·인증·제어 메시지의 규격이다. 웹 API는 contract.yaml이 맡는다.
-x-contract-version: 1.8.0
+x-contract-version: 1.9.0
 x-source:
   repository: agent-daemon-bmad
   commit: d754668
@@ -43,8 +43,8 @@ x-open:
     chunk_bytes: {value: 131072, ref: OQ-4}
     upload_rounds: {value: 2, ref: OQ-4, note: 최초 한 번과 전체 재전송 한 번}
     result_retry_seconds: {value: [1, 2, 4, 8, 16, 30], ref: OQ-4}
-    finish_retry_seconds: {value: [1, 2, 4, 8, 16, 30], ref: OQ-4, note: artifacts.finish가 unavailable일 때 같은 요청을 다시 보내는 간격. 마지막 값을 되풀이하며 upload_rounds에 넣지 않는다}
-    artifact_max_bytes: {value: 10485760, ref: 보류한 결정 · E03, note: qarness 임시 상한}
+    finish_retry_seconds: {value: [1, 2, 4, 8, 16, 30], ref: OQ-4, note: artifacts.finish나 artifacts.read가 unavailable일 때 같은 요청을 다시 보내는 간격. 마지막 값을 되풀이하며 upload_rounds에 넣지 않는다}
+    artifact_max_bytes: {value: 10485760, ref: 보류한 결정 · E03, note: qarness 임시 상한. PC와 맞춘 값이므로 배포 설정으로 바꾸지 않는다}
   formats:
     start_denied:
       interim: "ok=true와 body {granted: false, reason}"
@@ -113,6 +113,8 @@ x-qarness-values:
   termination_updates_per_reconcile: 50
   # idle_seconds 동안 조각도 finish도 오지 않은 회차는 다른 begin이 자리를 찾을 때 버린다. 버린 회차는 임시 파일을 잃은 회차와 같다.
   upload_temp: {max_concurrent: 4, max_total_bytes: 41943040, idle_seconds: 300}
+  # artifacts.read가 저장소에서 내려받아 둔 파일. 서버 전체의 상한이며 idle_seconds 동안 요청이 없으면 지운다. 재지 않은 임시값이다.
+  read_temp: {max_concurrent: 2, max_total_bytes: 20971520, idle_seconds: 300}
   step_artifact_slots: {png: 2, txt: 1}
 
 # 웹 이름과 제어 이름의 대응. 서버의 변환 함수 한 곳에서만 쓴다.
@@ -168,6 +170,11 @@ x-http:
 
 # 위에 없는 /v1 경로나 메서드로 온 요청. 대몬은 404와 405를 구분하지 않고 다시 보내지 않는다.
 x-http-unmatched: {basis: qarness, story: '1.1', status: [404, 405], body: PlainError, error: invalid_request}
+
+# 서버가 처리하지 못한 예외로 끝난 /v1 HTTP 요청. OAuth 오류를 쓰는 경로도 같다. WSS는 응답 없이 연결이 끊긴다.
+# 대몬은 응답을 잃은 요청과 같게 처리한다. 커밋됐는지 알 수 없으므로 tasks.start의 500은 허가도 거절도 아니며 대조로 확인한다.
+# 앞단 프록시가 답한 5xx처럼 PlainError가 아닌 5xx도 같게 처리한다.
+x-http-failure: {basis: qarness, status: 500, body: PlainError, error: internal, daemon_action: same_as_lost_response, other_5xx_bodies: same_as_lost_response}
 
 x-http-rules:
   - {basis: daemon, rule: '코드·검증자·토큰·사용자 코드·기기 코드는 URL, 명령 인자, 로그에 넣지 않는다.'}
@@ -252,9 +259,9 @@ x-operations:
      replay: 파일별 한 건,
      rule: 완료한 파일은 실패로 바꾸지 않는다. 결과에 적히지 않은 자리는 x-artifact-slots를 따른다.}
   artifacts.read:
-    {from: daemon, story: E03, basis: daemon, body: ReadBody, result: ReadResult, errors: [stale_dispatch, evidence_unavailable, capability_missing, invalid_request],
+    {from: daemon, story: E03, basis: daemon, body: ReadBody, result: ReadResult, errors: [stale_dispatch, evidence_unavailable, unavailable, capability_missing, invalid_request],
      replay: 조회,
-     rule: '매 요청에서 검토 배정, 원 실행, 승인한 참조, 요청자의 현재 권한을 다시 확인한다.'}
+     rule: '매 요청에서 x-evidence-read를 위에서부터 확인한다. 조각은 업로드와 같은 크기이고 index는 0부터다. 대몬은 last까지 받은 바이트 수가 size_bytes와 같은지 확인한다. unavailable이면 같은 조각을 다시 요청한다.'}
 
 # 서버가 모든 제어 요청에 이 순서로 적용한다. 앞 단계에서 끝나면 상태를 바꾸지 않는다.
 # 1.1부터 모든 연산에 적용한다. 처리가 뒤 스토리에 있는 연산도 만료된 자격은 auth_expired, 지난 세션은 stale_session이다.
@@ -296,6 +303,25 @@ x-artifact-slots:
   # 결과에 없는 자리는 배정이 열려 있든 결과로 닫혔든 같다. 행을 만들지 않고 누락으로 세지 않는다.
   unused: {artifacts.begin: conflict, artifacts.chunk: conflict, artifacts.finish: conflict, artifacts.status: failed, artifacts.fail: failed}
 
+# 검토 PC가 증거 원본을 읽을 때의 규칙. 공통 순서(x-processing-order)를 마친 뒤 적용하며 처음 맞는 줄로 답한다.
+x-evidence-read:
+  basis: qarness
+  assignment: open  # 허가 전에도 읽을 수 있다.
+  checks:
+    - {when: not_review_assignment, error: invalid_request}
+    - {when: review_attempt_ended, error: evidence_unavailable}  # 회차 확정이나 검토 보류로 이미 끝난 시도다.
+    - {when: requester_access_lost, error: evidence_unavailable}
+    - {when: source_attempt_differs, error: evidence_unavailable}
+    - {when: ref_not_in_job_spec, error: evidence_unavailable}
+    - {when: index_past_end, error: invalid_request}
+    - {when: temp_full, error: unavailable}
+    - {when: storage_failed, error: unavailable}
+    - {when: object_missing_or_differs, error: evidence_unavailable}  # 등록할 때 적은 크기나 SHA-256과 다르다.
+  # 첫 요청에서 파일 전체를 한 번 내려받아 확인하고 나머지 조각은 임시 파일에서 보낸다. 임시 파일을 잃었으면 다시 내려받는다.
+  download: {once: true, verify: [size, sha256], release_db_connection_first: true, temp: x-qarness-values.read_temp}
+  # 마지막 조각을 답하기 전에 배정이 열려 있는지 다시 보고 한 번만 적는다. 모든 조각을 보냈다는 증명은 아니다.
+  record: {table: review_evidence, when: last_chunk, once: true}
+
 x-errors:
   invalid_request: {basis: daemon, retryable: false}
   conflict: {basis: daemon, retryable: false}
@@ -320,6 +346,7 @@ x-errors:
   expired_token: {basis: daemon, retryable: false}
   stale_session: {basis: open, retryable: false}
   unavailable: {basis: qarness, retryable: true}
+  internal: {basis: qarness, retryable: true}
   rate_limited: {basis: qarness, retryable: true}
 
 # 대몬이 보고한 상태를 서버 작업과 Run에 반영하는 규칙.
@@ -368,7 +395,7 @@ $defs:
       code: {type: string, pattern: '^[a-z][a-z0-9_]{0,63}$'}
       retryable: {type: boolean}
   PlainError:
-    description: 등록 요청과, 제어 봉투를 읽기 전에 끝난 요청의 오류다.
+    description: 등록 요청과, 제어 봉투를 읽기 전에 끝난 요청의 오류다. 500은 봉투를 읽은 뒤에도 이 형식이다.
     type: object
     additionalProperties: false
     required: [error]
@@ -652,7 +679,7 @@ $defs:
       effort: {$ref: '#/$defs/Effort'}
       config_version: {$ref: '#/$defs/Token'}
       source_attempt: {$ref: '#/$defs/TaskKey'}
-      evidence_refs: {type: array, uniqueItems: true, items: {$ref: '#/$defs/Token'}}
+      evidence_refs: {type: array, uniqueItems: true, items: {$ref: '#/$defs/Token'}, description: 원 실행이 등록한 증거의 artifact_id다. artifacts.read로 받을 수 있는 것만 적는다.}
       deadline_at: {$ref: '#/$defs/Time'}
       mcp_bridge:
         type: object
@@ -990,32 +1017,66 @@ $defs:
       evidence_issues: {type: array, items: {type: string, minLength: 1}}
   ReviewInput:
     type: object
-    required: [format, verdict, steps]
+    required: [format, verdict, evidence_issues, steps]
     properties:
       format: {const: qarness.review/1}
       instructions: {type: string, minLength: 1, description: 검토 규칙과 결과 형식을 적은 지침이다. 서버는 항상 채운다. 통신 예시는 생략한다.}
       verdict: {$ref: '#/$defs/ExecOutput/properties/verdict'}
+      evidence_issues: {type: array, items: {type: string, minLength: 1}, description: 원 실행이 필요한 증거를 만들지 못했다고 적은 글이다. 하나라도 있으면 confirmed를 받지 않는다. 없으면 빈 배열이다.}
+      proposal_targets:
+        description: 검토 Agent가 수정안을 낼 수 있는 TC와 Tool이다. 서버가 검토 제안을 받을 때부터 보낸다. 없거나 비어 있으면 제안하지 않는다.
+        type: array
+        uniqueItems: true
+        items:
+          type: object
+          additionalProperties: false
+          required: [entity, target_id, base_revision, content]
+          properties:
+            entity: {enum: [tc, tool]}
+            target_id: {$ref: '#/$defs/Token'}
+            base_revision: {type: integer, minimum: 1}
+            content: {type: object, description: 실행에 고정한 버전의 전체 본문이다. 제안의 replacement와 같은 모양이다.}
       steps:
         type: array
         minItems: 1
         items:
           type: object
-          required: [step_id, title, body, status, observed, evidence_refs]
+          required: [step_id, title, body, status, observed, evidence_refs, unavailable_evidence]
           properties:
             step_id: {$ref: '#/$defs/Token'}
             title: {$ref: '#/$defs/ExecInput/properties/steps/items/properties/title'}
             body: {$ref: '#/$defs/ExecInput/properties/steps/items/properties/body'}
             status: {$ref: '#/$defs/ExecOutput/properties/steps/items/properties/status'}
             observed: {type: string}
-            evidence_refs: {type: array, uniqueItems: true, items: {$ref: '#/$defs/Token'}}
+            evidence_refs: {type: array, uniqueItems: true, items: {$ref: '#/$defs/Token'}, description: 이 단계에 등록된 증거다. 모든 단계의 값을 합하면 JobSpec.evidence_refs다.}
+            unavailable_evidence:
+              description: 결과에는 적혔지만 격리되거나 누락되어 보낼 수 없는 증거다. artifacts.read로 요청하지 않는다.
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required: [evidence_ref, state]
+                properties: {evidence_ref: {$ref: '#/$defs/Token'}, state: {enum: [quarantined, missing]}}
   ReviewOutput:
-    description: result와 cause_suggestion의 값은 E03 설계를 따른다.
+    description: 저장 규칙과 confirmed의 조건은 E03 계약의 x-review-result를 따른다.
     type: object
-    required: [format, result, summary, cause_suggestion]
+    required: [format, result, summary, steps, cause_suggestion]
     properties:
       format: {const: qarness.review-result/1}
       result: {enum: [confirmed, insufficient_evidence, verdict_mismatch, missing_procedure]}
-      summary: {type: string, minLength: 1}
+      summary: {type: string, pattern: '\S'}
+      steps:
+        description: 입력의 모든 단계가 한 번씩 있어야 한다. 순서는 보지 않는다.
+        type: array
+        minItems: 1
+        items:
+          type: object
+          additionalProperties: false
+          required: [step_id, check, note]
+          properties:
+            step_id: {$ref: '#/$defs/Token'}
+            check: {enum: [matched, mismatched, insufficient], description: 단계의 1차 결과가 증거와 맞음 · 어긋남 · 증거로 알 수 없음}
+            note: {type: string, description: 대조한 내용이다. 비어 있을 수 있다.}
       cause_suggestion:
         oneOf:
           - type: 'null'
@@ -1025,3 +1086,6 @@ $defs:
             properties:
               cause: {enum: [tc_defect, tool_env, agent_run]}
               rationale: {type: string, pattern: '\S', not: {pattern: '[\r\n]'}}
+      proposals:
+        description: 변경 제안이다. 없으면 생략하거나 빈 배열로 보낸다. 항목의 형식은 E03 계약의 ReviewProposal이다. 서버가 항목마다 따로 검사하므로 대몬은 항목이 틀려도 결과를 거절하지 않고 그대로 보낸다. 항목의 처리 결과는 PC에 알리지 않는다.
+        type: array

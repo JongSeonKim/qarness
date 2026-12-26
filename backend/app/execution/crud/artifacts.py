@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import and_, func, select, text
+from sqlalchemy import and_, func, or_, select, text
 
 from backend.app.execution.crud import launches as launches_crud
 from backend.app.execution.domain.results import FILES_PENDING
@@ -47,6 +47,46 @@ async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID,
         job_id=job_id,
         run_id=run_id,
         no=no,
+    )
+    return (await db.execute(query)).one_or_none()
+
+
+async def open_assignment(
+    db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID, attempt_id: UUID, no: int
+) -> Row | None:
+    query = (
+        select(
+            Job.role,
+            Job.spec,
+            Job.run_id,
+            Job.review_attempt_id,
+            Round.id.label('round_id'),
+            Round.project_id,
+        )
+        .select_from(Job)
+        .join(Assignment, Assignment.job_id == Job.id)
+        .join(Run, Run.id == Job.run_id)
+        .join(RoundCase, RoundCase.id == Run.case_id)
+        .join(Round, Round.id == RoundCase.round_id)
+        .where(
+            Job.id == job_id,
+            Job.owner_id == owner_id,
+            Assignment.no == no,
+            Assignment.generation == generation,
+            Assignment.closed_at.is_(None),
+            # A review is named by its attempt, an execution by its run.
+            or_(
+                and_(Job.role == 'tc', Job.run_id == attempt_id),
+                and_(Job.role == 'review', Job.review_attempt_id == attempt_id),
+            ),
+        )
+    )
+    return (await db.execute(query)).one_or_none()
+
+
+async def registered_evidence(db: AsyncSession, run_id: UUID, artifact_id: str) -> Row | None:
+    query = select(Evidence.id, Evidence.object_key, Evidence.bytes, Evidence.sha256).where(
+        Evidence.run_id == run_id, Evidence.artifact_id == artifact_id
     )
     return (await db.execute(query)).one_or_none()
 

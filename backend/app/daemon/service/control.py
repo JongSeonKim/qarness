@@ -11,6 +11,7 @@ from backend.app.console.service import (
     run_actions,
     task_artifacts,
     task_claims,
+    task_evidence,
     task_launches,
     task_wake,
 )
@@ -31,6 +32,7 @@ from backend.app.daemon.schema.control import (
     ParsedControlRequest,
     ProgressBody,
     RawControlEnvelope,
+    ReadBody,
     ReconcileBody,
     ResultBody,
     StartBody,
@@ -40,7 +42,7 @@ from backend.app.daemon.schema.control import (
     protocol_version_supported,
     validate_control_request,
 )
-from backend.app.daemon.service import artifact_finish
+from backend.app.daemon.service import artifact_finish, evidence_read
 from backend.app.execution.service import device_work as execution_work
 from backend.app.execution.service import launches as execution_launches
 from backend.app.execution.service import results as execution_results
@@ -76,6 +78,7 @@ if TYPE_CHECKING:
     from backend.app.user.service.daemon_control import LockedControlCredential
     from backend.common.control_connections import CancelNotice, WakeTarget
     from backend.common.recent_requests import RecentRequests
+    from backend.core.evidence_reads import EvidenceReads
     from backend.core.evidence_uploads import EvidenceUploads
     from backend.database import AsyncSession
     from backend.database.db import SessionFactory
@@ -108,9 +111,10 @@ _LOCKED_OPERATIONS = frozenset({
     'artifacts.finish',
     'artifacts.status',
     'artifacts.fail',
+    'artifacts.read',
 })
 # Not served yet, so refuse them as stale_dispatch. Decide on owner locking when adding a handler.
-_UNSERVED_OPERATIONS = frozenset({'tasks.cancel', 'artifacts.read'})
+_UNSERVED_OPERATIONS = frozenset({'tasks.cancel'})
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +123,7 @@ class _Server:
     person_tc_limit: int
     uploads: EvidenceUploads
     upload_client: S3Client | None
+    reads: EvidenceReads
     bucket: str
     wake: task_wake.Wake
 
@@ -127,6 +132,16 @@ class _FinishReadyError(Exception):
     # Unwind the precheck transaction before waiting for a finish slot or calling S3.
 
     def __init__(self, plan: task_artifacts.FinishPlan, envelope: RawControlEnvelope, session_id: str) -> None:
+        super().__init__()
+        self.plan = plan
+        self.envelope = envelope
+        self.session_id = session_id
+
+
+class _ReadReadyError(Exception):
+    # Unwind the authorization transaction before reading from storage.
+
+    def __init__(self, plan: evidence_read.Plan, envelope: RawControlEnvelope, session_id: str) -> None:
         super().__init__()
         self.plan = plan
         self.envelope = envelope
@@ -333,18 +348,19 @@ async def handle_message(
     person_tc_limit: int,
     uploads: EvidenceUploads,
     upload_client: S3Client | None,
+    reads: EvidenceReads,
     bucket: str,
     wake: task_wake.Wake,
 ) -> ControlOutcome:
     handle = _handle_http_message if transport == 'http' else _handle_ws_message
-    server = _Server(review_dispatch_enabled, person_tc_limit, uploads, upload_client, bucket, wake)
+    server = _Server(review_dispatch_enabled, person_tc_limit, uploads, upload_client, reads, bucket, wake)
 
-    async def prepare(memory: AdmittedRequests) -> ControlOutcome | _FinishReadyError:
+    async def prepare(memory: AdmittedRequests) -> ControlOutcome | _FinishReadyError | _ReadReadyError:
         try:
             return await handle(
                 factory, token=token, raw=raw, memory=memory, now=daemon_control.now_utc(), server=server
             )
-        except _FinishReadyError as deferred:
+        except (_FinishReadyError, _ReadReadyError) as deferred:
             return deferred
 
     # Publishing a request hash before commit would let a rollback cause a false replay conflict.
@@ -359,8 +375,37 @@ async def handle_message(
                 outcome = await prepare(admitted)
             if isinstance(outcome, _FinishReadyError):
                 outcome = await run_to_completion(_finish_after_precheck(factory, outcome, token=token, server=server))
+    if isinstance(outcome, _ReadReadyError):
+        outcome = await _read_after_precheck(factory, outcome, token=token, server=server)
     admitted.keep()
     return outcome
+
+
+async def _read_after_precheck(
+    factory: SessionFactory, ready: _ReadReadyError, *, token: object, server: _Server
+) -> ControlOutcome:
+    envelope = ready.envelope
+    result = await evidence_read.complete(
+        factory,
+        ready.plan,
+        connection=evidence_read.Connection(token, envelope.device_id, envelope.device_epoch, ready.session_id),
+        reads=server.reads,
+        client=server.upload_client,
+        bucket=server.bucket,
+    )
+    if isinstance(result, ControlPlainError):
+        return result
+    if isinstance(result, str):
+        return _error_reply(envelope, result, session_id=ready.session_id)
+    request = ready.plan.request
+    body: dict[str, object] = {
+        'evidence_ref': request.evidence_ref,
+        'index': request.index,
+        'size_bytes': result.size,
+        'data_base64': base64.b64encode(result.data).decode('ascii'),
+        'last': result.last,
+    }
+    return _ok_reply(envelope, body, session_id=ready.session_id)
 
 
 async def _finish_after_precheck(
@@ -565,9 +610,29 @@ async def _handle_task(
         return await _handle_progress(db, envelope=envelope, locked=locked, session=admitted, progress=body)
     if isinstance(body, ResultBody):
         return await _handle_result(db, envelope=envelope, locked=locked, session=admitted, result=body)
+    if isinstance(body, ReadBody):
+        return await _handle_read(db, envelope=envelope, locked=locked, session=admitted, body=body)
     return await _handle_artifact_task(
         db, envelope=envelope, locked=locked, session=admitted, body=body, uploads=server.uploads
     )
+
+
+async def _handle_read(
+    db: AsyncSession,
+    *,
+    envelope: RawControlEnvelope,
+    locked: LockedControlCredential,
+    session: daemon_control.SessionSnapshot,
+    body: ReadBody,
+) -> ControlOutcome:
+    key = task_launches.offer_key((body.task_id, body.attempt_id, body.dispatch_gen))
+    if key is None:
+        return _error_reply(envelope, 'stale_dispatch', session_id=session.session_id)
+    request = task_evidence.ReadRequest(key, body.source_attempt.model_dump(), body.evidence_ref, body.index)
+    grant = await task_evidence.authorize(db, locked.owner_id, locked.epoch, request)
+    if isinstance(grant, str):
+        return _error_reply(envelope, grant, session_id=session.session_id)
+    raise _ReadReadyError(evidence_read.Plan(request, grant), envelope, session.session_id)
 
 
 async def _handle_artifact_task(

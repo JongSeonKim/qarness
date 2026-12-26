@@ -48,6 +48,7 @@ async def control_http(
         person_tc_limit=request.app.state.person_tc_limit,
         uploads=request.app.state.evidence_uploads,
         upload_client=request.app.state.evidence_upload_client,
+        reads=request.app.state.evidence_reads,
         bucket=request.app.state.evidence_bucket,
         wake=request.app.state.control_connections.wake,
     )
@@ -141,6 +142,7 @@ async def _serve_frames(
             person_tc_limit=websocket.app.state.person_tc_limit,
             uploads=websocket.app.state.evidence_uploads,
             upload_client=websocket.app.state.evidence_upload_client,
+            reads=websocket.app.state.evidence_reads,
             bucket=websocket.app.state.evidence_bucket,
             wake=connections.wake,
         )

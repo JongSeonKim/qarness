@@ -29,6 +29,7 @@ from backend.core import install_guide as guide_assets
 from backend.core.audit_cursor import AuditCursorSettings
 from backend.core.conf import settings
 from backend.core.console_assets import ConsoleAssets
+from backend.core.evidence_reads import EvidenceReads
 from backend.core.evidence_uploads import EvidenceUploads
 from backend.core.health import router as health_router
 from backend.core.path_conf import FRONTEND_DIST_DIR, PROJECT_ROOT
@@ -60,6 +61,9 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None]:
     from backend.database.db import async_db_session, async_engine
 
     app.state.evidence_uploads.reset()
+    reads: EvidenceReads = app.state.evidence_reads
+    reads.reset()
+    sweep_task = asyncio.create_task(reads.sweep_periodically())
     streams: ChangeStreams = app.state.change_streams
     task = asyncio.create_task(app.state.run_system_checks())
     purge_task = asyncio.create_task(streams.purge_periodically())
@@ -87,11 +91,12 @@ async def register_init(app: FastAPI) -> AsyncGenerator[None]:
             yield
     finally:
         await streams.aclose()
-        for worker in (purge_task, view_task, audit_task, task):
+        for worker in (purge_task, view_task, audit_task, sweep_task, task):
             if worker is not None:
                 worker.cancel()
                 with suppress(asyncio.CancelledError):
                     await worker
+        await reads.aclose()
         if app.state.evidence_client is not None:
             app.state.evidence_client.close()
         if (
@@ -165,6 +170,7 @@ def configure_app_state(
     store = uploads if uploads is not None else EvidenceUploads.for_settings(settings)
     store.reset()
     app.state.evidence_uploads = store
+    app.state.evidence_reads = EvidenceReads.for_settings(settings)
     app.state.read_entry_state = partial(entry_gate.read_entry_state, check_storage=check_storage)
     app.state.read_readiness = partial(entry_gate.read_entry_state, check_storage=check_storage_now)
     checks = system_checks.SystemChecks()
