@@ -1,11 +1,7 @@
-"""Where one open run stands for its requester, and what a change to it is called."""
-
 from typing import Literal
 
 from backend.app.execution.domain import stop as stop_rules
 
-# A run that started or ended being open work, one allowed to start, one the PC came to hold or no longer holds
-# before its start, and what else reads differently of a run that stays where it was.
 type WorkChange = Literal['membership', 'state', 'reserved', 'phase', 'wait_reason']
 type Phase = Literal[
     'queued', 'offered', 'reserved', 'starting', 'executing', 'stopping', 'finishing', 'exit_unconfirmed'
@@ -23,11 +19,6 @@ def phase(
     termination: str | None,
     connection: str,
 ) -> Phase:
-    """The phase of a run that has not ended.
-
-    A waiting one is offered once the PC was given it and reserved once the PC reports holding it. A running one is
-    said to have an unconfirmed exit first, then to be stopping, then to be finishing its files.
-    """
     if run_status == 'waiting':
         if not offered:
             return 'queued'

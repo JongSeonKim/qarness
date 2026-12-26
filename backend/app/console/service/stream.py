@@ -1,10 +1,4 @@
-"""The change stream: its open connections and the one publisher that feeds them.
-
-A stream holds no database connection. It is checked and positioned in one short transaction, and the publisher
-reads for every open stream together: the heads of their scopes, the changes of the scopes that advanced and the
-sessions of the streams about to receive something. Committed writes wake it, and it polls for what a wake missed.
-A poll that finds no scope advanced and no session to check is one statement outside a transaction.
-"""
+# Commit notifications can be missed, so poll as well. Release the database connection between polls.
 
 import asyncio
 
@@ -43,14 +37,13 @@ QUEUE_MAX = 256
 HEARTBEAT_SECONDS = 5.0
 IDLE_CHECK_SECONDS = 60.0
 POLL_SECONDS = 1.0
-# How long an ending stream may take to hand over its last bytes to a client that stopped reading.
 CLOSE_GRACE_SECONDS = 5.0
 RETENTION = timedelta(seconds=86400)
 RETENTION_INTERVAL_SECONDS = 3600.0
 
 
 async def position(db: AsyncSession, user_id: UUID, project_id: UUID) -> rules.Cursor:
-    """Where the streams of one person and project stand in the snapshot the session reads."""
+    # Read both heads in the view's snapshot so a change between the view and subscription cannot be skipped.
     heads = await changes_crud.read_heads(db, [('project', project_id), ('self', user_id)])
     return rules.Cursor(user_id, project_id, heads['project', project_id], heads['self', user_id])
 
@@ -60,9 +53,7 @@ class Clock(Protocol):
 
     def monotonic(self) -> float: ...
 
-    async def wait(self, event: asyncio.Event, seconds: float) -> None:
-        """Return when ``event`` is set or ``seconds`` have passed."""
-        ...
+    async def wait(self, event: asyncio.Event, seconds: float) -> None: ...
 
 
 class SystemClock:
@@ -84,13 +75,10 @@ class _Read:
     heads: dict[changes_crud.Scope, int]
     found: dict[changes_crud.Scope, list[changes_crud.ChangeRow]]
     live: dict[UUID, sessions.LiveSession]
-    # Streams further behind than their queue holds; their backlog was not read.
     overflowed: set[Stream]
 
 
 class Stream:
-    """One connection: what it still has to send and how far it has been fed."""
-
     def __init__(
         self,
         clock: Clock,
@@ -106,12 +94,11 @@ class Stream:
         self.expires_at = expires_at
         self.user_id = cursor.user_id
         self.project_id = cursor.project_id
-        # The last change queued for each scope, as a cursor.
         self.cursor = cursor
         self.checked_at: float | None = None
         self.released = False
         self._clock = clock
-        # What the stream opened with. It was read with the access check and does not count as backlog.
+        # Initial replay has its own limit and must not consume the live queue's capacity.
         self._replay: deque[wire.Message] = deque()
         self._pending: deque[wire.Message] = deque()
         self._last: wire.Message | None = None
@@ -141,7 +128,6 @@ class Stream:
         self._ready.set()
 
     def _take(self, row: changes_crud.ChangeRow) -> wire.Message:
-        """Advance past one change and return the message carrying it."""
         project = row.scope == 'project'
         self.cursor = replace(self.cursor, **{'project_seq' if project else 'self_seq': row.seq})
         data = wire.Change(
@@ -158,14 +144,12 @@ class Stream:
         return wire.Message('change', data, rules.encode(self.cursor))
 
     def reset(self, reason: wire.ResetReason) -> None:
-        """Drop what is waiting and end after telling the client to read everything again."""
         self._pending.clear()
         self._replay.clear()
         self._last = wire.Message('reset', wire.Reset(reason=reason))
         self._end()
 
     def close(self) -> None:
-        """Drop what is waiting and end without another message."""
         self._closed = True
         self._pending.clear()
         self._replay.clear()
@@ -201,18 +185,14 @@ class Stream:
             yield message.encode()
 
     def release(self) -> None:
-        """End the stream and give back its slot, once."""
         self._on_release(self)
 
     async def overdue(self) -> None:
-        """Return once the stream has been ending for longer than its last bytes should take."""
         await self.stopping.wait()
         await self._clock.wait(asyncio.Event(), CLOSE_GRACE_SECONDS)
 
 
 class ChangeStreams:
-    """The streams of one application and their publisher."""
-
     def __init__(self, sessions_factory: SessionFactory, *, clock: Clock | None = None) -> None:
         self.clock: Clock = clock or SystemClock()
         self._factory = sessions_factory
@@ -236,10 +216,7 @@ class ChangeStreams:
         after: str | None,
         verify: Callable[[sessions.Principal], None],
     ) -> Stream:
-        """Check the session, the access and the cursor in one transaction and admit a stream.
-
-        The caller releases the returned stream when its response ends.
-        """
+        # Authorize and position in the same snapshot. Hold the slot until the response ends, even for a reset.
         if self._shut_down or self._admitted >= MAX_STREAMS:
             raise ContractFailureError('RETRY_LATER')
         self._admitted += 1
@@ -284,7 +261,6 @@ class ChangeStreams:
         if after is None:
             return stream(head)
         cursor = rules.decode(after)
-        # A cursor of another person or project is no position in this stream.
         if cursor is not None and (cursor.user_id, cursor.project_id) != (user, project_id):
             cursor = None
         behind: dict[changes_crud.Scope, int] = {}
@@ -307,7 +283,6 @@ class ChangeStreams:
         return opened
 
     def _release(self, stream: Stream) -> None:
-        """Give back the slot of a stream whose response has ended."""
         if stream.released:
             return
         stream.released = True
@@ -319,7 +294,6 @@ class ChangeStreams:
             self._wake.set()
 
     def shut_down(self) -> None:
-        """End every stream and admit no more, so that the server can stop."""
         self._shut_down = True
         for stream in tuple(self._streams):
             stream.close()
@@ -363,7 +337,7 @@ class ChangeStreams:
                 await self.clock.wait(self._wake, POLL_SECONDS)
 
     async def publish(self) -> None:
-        """Queue what the open streams have not had, after checking who is about to receive it."""
+        # Access can be revoked on an open stream. Recheck it before queuing changes.
         for stream in self._streams:
             if stream.expires_at <= self.clock.now():
                 stream.close()
@@ -384,10 +358,7 @@ class ChangeStreams:
                 self._feed(stream, read, now)
 
     async def _read(self, streams: list[Stream], *, recheck: bool, now: float) -> _Read | None:
-        """Read for all streams from one snapshot: heads, the changes behind them and the sessions to check.
-
-        Return ``None``, without opening the snapshot, when no scope advanced and no session is due.
-        """
+        # The peek only detects idle polls. Read heads, changes and sessions in one snapshot to avoid false gaps.
         scopes = {scope for item in streams for scope in item.positions}
         idle = {item for item in streams if item.checked_at is None or now - item.checked_at >= IDLE_CHECK_SECONDS}
         if not recheck and not idle:
@@ -433,7 +404,7 @@ class ChangeStreams:
             stream.close()
             return
         rows: list[changes_crud.ChangeRow] = []
-        # Project changes first, then personal ones.
+        # Iterate in insertion order so live delivery matches replay, with project changes before personal ones.
         for scope, seq in stream.positions.items():
             behind = read.heads[scope] - seq
             if behind <= 0:
@@ -447,7 +418,7 @@ class ChangeStreams:
             stream.queue(rows)
 
     async def purge_expired(self) -> None:
-        """Delete the changes kept longer than the stream replays them. The sequence numbers stay."""
+        # Keep the heads when pruning history so old cursors cannot match reused sequence numbers.
         async with request_transaction(self._factory) as db:
             await changes_crud.delete_recorded_before(db, self.clock.now() - RETENTION)
 
@@ -468,5 +439,4 @@ async def subscribe(
     after: str | None,
     verify: Callable[[sessions.Principal], None],
 ) -> Stream:
-    """Open one stream of the application."""
     return await streams.open(token, project_id=project_id, after=after, verify=verify)

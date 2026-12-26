@@ -95,7 +95,7 @@ async def decide_proposal(
             now=now,
         )
         if renamed is not None:
-            # What was decided is written before the stream heads are taken.
+            # Flush the decision first so its writes cannot acquire business locks after the stream heads.
             await db.flush()
             await workload.signal_label(db, renamed.project_id, tc_id=renamed.tc_id, now=now)
         return DecisionResult.model_validate(asdict(result))

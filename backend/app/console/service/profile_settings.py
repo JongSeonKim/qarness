@@ -1,9 +1,5 @@
-"""Save the signed-in person's Agent profiles and provider switches.
-
-Each write is judged against what their PC offers now and commits the value, its audit record, the stored answer for
-a resent request and one change signal together. Rows are locked in the order account, daemon owner, provider,
-profile; the time is taken once the first two are held.
-"""
+# Lock account, daemon owner, provider and profile in that order to avoid deadlocks.
+# Read the clock after the first two locks because PC readiness can expire while waiting.
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -27,7 +23,6 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
     from backend.database.db import SessionFactory
 
-# A provider whose installation or login nobody currently knows cannot be shown as signed in.
 _FAULT_CODES: dict[judgement.CandidateFault, str] = {
     'provider_disabled': 'PROVIDER_DISABLED',
     'provider_not_installed': 'PROVIDER_NOT_INSTALLED',
@@ -40,8 +35,6 @@ _FAULT_CODES: dict[judgement.CandidateFault, str] = {
 
 @dataclass(frozen=True, slots=True)
 class SettingsRequest:
-    """Who asked, under which idempotency key, and how this deployment judges reviews."""
-
     identity: SessionIdentity
     operation: str
     key: str
@@ -55,7 +48,7 @@ async def _save(
     body: schema.CurrentPc,
     apply: Callable[[AsyncSession, UUID, datetime], Awaitable[dict[str, object]]],
 ) -> dict[str, object]:
-    """Apply one write once: a resent request gets the first answer and changes nothing."""
+    # Check for a replay under the owner lock before validating a revision the first write may have changed.
     async with request_transaction(factory) as db:
         actor = await sessions.recheck_session(db, request.identity)
         owner_id = actor.account.id
@@ -83,7 +76,6 @@ async def _save(
 async def _current_pc(
     db: AsyncSession, owner_id: UUID, body: schema.CurrentPc, *, now: datetime
 ) -> judgement.Surroundings:
-    """Require that the screen's PC is still the registered one and is connected."""
     facts = await daemon_view.read_environment_facts(db, owner_id, now=now)
     device = facts.device
     if device is None or (body.generation, body.device_id) != (facts.last_epoch, device.device_id):
@@ -140,7 +132,7 @@ async def update_profile(
     async def apply(db: AsyncSession, owner_id: UUID, now: datetime) -> dict[str, object]:
         value = body.value
         added = value if isinstance(value, schema.ProfileInput) else None
-        # A profile's kind never changes, so the payload's shape is judged before anything is locked.
+        # Profile kind is immutable, so we can check the shape before locking the provider and profile.
         if ((await _own_profile(db, owner_id, profile_id)).kind == 'custom') != (added is not None):
             raise ContractFailureError('INVALID_PAYLOAD')
         surroundings = await _current_pc(db, owner_id, body, now=now)
@@ -186,7 +178,6 @@ async def archive_profile(
 async def change_provider(
     factory: SessionFactory, request: SettingsRequest, provider: str, body: schema.ProviderChange
 ) -> None:
-    """Switch one provider on or off without touching saved profiles, logins or history."""
     if provider not in judgement.WEB_PROVIDERS:
         raise ContractFailureError('NOT_FOUND')
 

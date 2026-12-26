@@ -16,7 +16,6 @@ Count = Annotated[int, Field(ge=0)]
 
 class Approval(WireModel):
     expected_generation: Count
-    # True when the screen approved without asking the person.
     automatic: StrictBool = Field(default_factory=bool)
 
 

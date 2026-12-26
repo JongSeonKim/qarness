@@ -27,8 +27,6 @@ Model = Annotated[str, StringConstraints(pattern=r'^[A-Za-z0-9][A-Za-z0-9._:-]{0
 
 
 class BuiltinSettings(WireModel):
-    """The whole editable value of a built-in profile. A null effort means the model's own default."""
-
     provider: ProviderName
     model: Model
     reasoning_effort: ProfileEffort | None
@@ -40,8 +38,6 @@ class ProfileInput(BuiltinSettings):
 
 
 class CurrentPc(WireModel):
-    """The PC whose reported candidates the screen showed."""
-
     device_id: DeviceId
     generation: Generation
 
@@ -56,7 +52,6 @@ class UpdateProfile(CurrentPc):
 
     @model_validator(mode='after')
     def validate_first_write(self) -> UpdateProfile:
-        # Only a built-in profile exists without a saved value.
         if self.expected_revision == 0 and isinstance(self.value, ProfileInput):
             raise ValueError('The first save of a built-in profile takes its settings only')
         return self
@@ -69,7 +64,6 @@ class ArchiveProfile(CurrentPc):
 class ProviderChange(CurrentPc):
     expected_revision: ExpectedRevision
     enabled: StrictBool
-    # The default roles the person saw when confirming to switch off; left out, it means none.
     acknowledged_defaults: list[ProfileRole] = Field(default_factory=list, max_length=2)
 
     @model_validator(mode='after')

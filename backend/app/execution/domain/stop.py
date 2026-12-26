@@ -1,5 +1,3 @@
-"""How a stop request is delivered, shown, and turns an end report into a run's outcome."""
-
 from typing import Literal
 
 from backend.app.execution.domain import results
@@ -18,7 +16,6 @@ def exit_unconfirmed(
     termination: str | None,
     later_confirmed: bool,
 ) -> bool:
-    """Whether a running attempt's exit was not confirmed yet."""
     if run_status != 'running' or not granted or later_confirmed or termination == 'confirmed':
         return False
     return termination == 'unconfirmed' or connection in PC_CUT
@@ -32,7 +29,6 @@ def phase(
     termination: str | None,
     later_confirmed: bool,
 ) -> StopPhase:
-    """The stop's display phase, decided at read time instead of being stored."""
     if run_ended:
         return 'aborted'
     if termination == 'confirmed' or later_confirmed:
@@ -45,7 +41,6 @@ def phase(
 
 
 def pending_evidence(*, run_ended: bool, stop_requested: bool, has_result: bool, count: int) -> int | None:
-    """The files left to settle, or nothing before a stopped run's result is stored."""
     if run_ended:
         return 0
     if stop_requested and not has_result:
@@ -61,7 +56,6 @@ def evidence_recovery(
     unsettled_files: int,
     session_started_after_result: bool,
 ) -> RecoveryState:
-    """Whether files of a running attempt are being recovered in a new session of its PC."""
     if run_status != 'running' or not granted:
         return 'idle'
     if connection != 'connected':
@@ -74,7 +68,6 @@ def evidence_recovery(
 
 
 def cancel_requested(*, stop_requested: bool, waiting_cancelled: bool) -> bool:
-    """Whether tasks.reconcile asks the PC to cancel this assignment."""
     return stop_requested or waiting_cancelled
 
 
@@ -89,7 +82,6 @@ def stopping_cause(
     exit_confirmed: bool,
     valid_output: bool,
 ) -> str | None:
-    """Why a stopped run may show an abort cause while its files are still coming."""
     if state is None or not exit_confirmed or state == 'canceled':
         return None
     judgment = results.judge(

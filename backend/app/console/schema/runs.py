@@ -1,8 +1,3 @@
-"""One attempt as the round screens list it, and everything the run screen shows of it.
-
-A field with a default is left out of the response until there is something to say; every other field is always sent.
-"""
-
 from typing import Literal
 from uuid import UUID
 
@@ -71,15 +66,12 @@ type Effort = Literal['low', 'medium', 'high', 'xhigh']
 
 
 class ProfileSnapshot(WireOutput):
-    """The profile as requested when the run was accepted. The observed model is recorded separately."""
-
     profile_id: UUID
     kind: Literal['tc_default', 'review_default', 'custom']
     revision: int
     name: str
     provider: Provider
     requested_model: str
-    # Only a review whose model's default effort nobody reported keeps none until it is first assigned.
     reasoning_effort: Effort | None
 
 
@@ -150,8 +142,6 @@ class Step(WireOutput):
 
 
 class Assignment(WireOutput):
-    """The PC the run was given to and the profile it was asked to use, as recorded then."""
-
     device_id: str
     generation: int
     assignment_no: int

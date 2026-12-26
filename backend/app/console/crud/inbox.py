@@ -1,5 +1,3 @@
-"""Queries of the inbox items and of what their recipients did with them."""
-
 from dataclasses import dataclass
 from itertools import starmap
 from typing import TYPE_CHECKING, Any
@@ -20,7 +18,6 @@ if TYPE_CHECKING:
 
     from backend.database import AsyncSession
 
-# A resolved or completed item is done whatever else is set, and a snoozed one is put aside.
 _tab = case(
     (or_(InboxItem.resolved_at.is_not(None), InboxState.completed_at.is_not(None)), 'done'),
     (InboxState.snoozed_at.is_not(None), 'snoozed'),
@@ -31,8 +28,6 @@ _OPEN = and_(InboxItem.resolved_at.is_(None), InboxItem.withdrawn_at.is_(None))
 
 @dataclass(frozen=True, slots=True)
 class Listed:
-    """An item of one of the recipient's tabs."""
-
     id: UUID
     kind: str
     grade: str
@@ -47,7 +42,6 @@ class Listed:
 
 
 def _listed(project_id: UUID, recipient_id: UUID, *columns: Any) -> Select:
-    """What the recipient's tabs of one project show."""
     return (
         select(*columns)
         .select_from(InboxItem)
@@ -62,7 +56,6 @@ def _listed(project_id: UUID, recipient_id: UUID, *columns: Any) -> Select:
 
 
 def _shown(project_id: UUID, recipient_id: UUID) -> Select:
-    """The columns an item is shown from."""
     return _listed(
         project_id,
         recipient_id,
@@ -87,7 +80,6 @@ async def find_listed(db: AsyncSession, project_id: UUID, recipient_id: UUID, it
 
 
 async def counts(db: AsyncSession, project_id: UUID, recipient_id: UUID) -> tuple[int, int]:
-    """How many items of the inbox tab need action, and how many are snoozed."""
     query = _listed(
         project_id,
         recipient_id,
@@ -108,7 +100,6 @@ async def page(
     action_only: bool = False,
     limit: int,
 ) -> list[Listed]:
-    """The newest items of a tab following ``after``, each with its state."""
     query = _shown(project_id, recipient_id).where(_tab == tab)
     if action_only:
         query = query.where(InboxItem.grade == 'action_required')
@@ -120,7 +111,6 @@ async def page(
 
 
 async def lock_item(db: AsyncSession, item_id: UUID, project_id: UUID, recipient_id: UUID) -> InboxItem | None:
-    """Lock the recipient's item of the project that was not withdrawn."""
     query = select(InboxItem).where(
         InboxItem.id == item_id,
         InboxItem.project_id == project_id,
@@ -136,14 +126,12 @@ async def read_state(db: AsyncSession, item_id: UUID, recipient_id: UUID) -> Inb
 
 
 async def write_state(db: AsyncSession, item_id: UUID, recipient_id: UUID, field: str, value: datetime | None) -> None:
-    """Set one of the recipient's marks and leave the other two."""
     name = f'{field}_at'
     written = insert(InboxState).values({'item_id': item_id, 'recipient_id': recipient_id, name: value})
     await db.execute(written.on_conflict_do_update(index_elements=['item_id', 'recipient_id'], set_={name: value}))
 
 
 async def add_failures(db: AsyncSession, failures: Sequence[tuple[UUID, UUID, UUID]], now: datetime) -> None:
-    """Deliver any number of failed runs with one statement; each holds its project, requester and run ID."""
     projects, recipients, runs = zip(*failures, strict=True)
     new = (
         func
@@ -175,7 +163,6 @@ async def add_failures(db: AsyncSession, failures: Sequence[tuple[UUID, UUID, UU
 
 
 async def resolve_failure(db: AsyncSession, project_id: UUID, recipient_id: UUID, run_id: UUID, now: datetime) -> bool:
-    """Resolve the open item of a failed run, found by the unique index of open items."""
     found = await db.execute(
         update(InboxItem)
         .where(
@@ -192,7 +179,6 @@ async def resolve_failure(db: AsyncSession, project_id: UUID, recipient_id: UUID
 
 
 async def add_stalled(db: AsyncSession, recipient_id: UUID, project_ids: Sequence[UUID], now: datetime) -> bool:
-    """Deliver a stalled wait to each project that has none open, with one statement, and say whether one was."""
     rows = [
         {
             'id': uuid4(),
@@ -218,7 +204,6 @@ async def add_stalled(db: AsyncSession, recipient_id: UUID, project_ids: Sequenc
 
 
 async def withdraw_stalled(db: AsyncSession, recipient_id: UUID, now: datetime) -> bool:
-    """Withdraw every open stalled wait of the recipient."""
     found = await db.execute(
         update(InboxItem)
         .where(InboxItem.recipient_id == recipient_id, InboxItem.kind == 'wait_stalled', _OPEN)
@@ -231,7 +216,6 @@ async def withdraw_stalled(db: AsyncSession, recipient_id: UUID, now: datetime) 
 async def recount_stalled(
     db: AsyncSession, recipient_id: UUID, *, left: Collection[UUID], waiting: Collection[UUID], now: datetime
 ) -> bool:
-    """Say whether a project that lost waiting work has an open stalled wait, and withdraw it if nothing waits."""
     found = await db.execute(
         update(InboxItem)
         .where(

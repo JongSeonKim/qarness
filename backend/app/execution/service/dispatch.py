@@ -1,9 +1,5 @@
-"""Give the requester's PC one piece of waiting work and hold a slot for it.
-
-The caller holds the requester's account, daemon owner and registration locks, which serialize everything done for one
-person. Work is found without further locks; the rounds of what is about to change are then locked shared and
-everything is read again, so that a round cannot be finalized in between. The stream head is last and is the caller's.
-"""
+# The caller locks account, daemon owner and registration before dispatch and takes stream heads last.
+# Replan under shared round locks because a round may have been finalized since the first read.
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
@@ -26,8 +22,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class Device:
-    """The current registration work is offered to."""
-
     device_id: str
     generation: int
     name: str
@@ -37,8 +31,6 @@ class Device:
 
 @dataclass(frozen=True, slots=True)
 class Profile:
-    """The requested profile the run froze at acceptance, under the web's names."""
-
     profile_id: UUID
     revision: int
     provider: str
@@ -56,16 +48,12 @@ class Offer:
 
 @dataclass(frozen=True, slots=True)
 class Unstarted:
-    """An offer the PC does not hold, and the project whose work it carries."""
-
     project_id: UUID
     offer: Offer
 
 
 @dataclass(frozen=True, slots=True)
 class Ending:
-    """Why a run ended without a verdict, for whoever is told of it."""
-
     requester_id: UUID
     cause: str
     stop_requested: bool = False
@@ -74,21 +62,15 @@ class Ending:
 
 @dataclass(frozen=True, slots=True)
 class RunChange:
-    """A run whose screen reads differently."""
-
     project_id: UUID
     run_id: UUID
     version: int
-    # The PC had reported holding the offer that was taken back.
     unreserved: bool = False
-    # Set when this change ended the run without a verdict.
     ended: Ending | None = None
-    # The run was waiting for a PC before this change and no longer is.
     left_waiting: bool = False
 
 
 def work_of(changes: Sequence[RunChange]) -> set[WorkChange]:
-    """What giving, taking back or explaining the wait of these runs changes of the owner's work."""
     if not changes:
         return set()
     return {'phase', 'reserved'} if any(item.unreserved for item in changes) else {'phase'}
@@ -111,7 +93,6 @@ class _Candidate:
     project_id: UUID
     exclusive: bool
     profile: Profile | None
-    # A cleaned attempt of the TC may still be running.
     cleanup_held: bool
 
 
@@ -128,7 +109,6 @@ def _profile(snapshot: dict[str, object] | None) -> Profile | None:
 
 
 async def unstarted(db: AsyncSession, owner_id: UUID, generation: int, *, held: Collection[str]) -> Unstarted | None:
-    """The oldest offer the PC does not say it holds, under the same assignment number."""
     for job_id, run_id, no, spec, project_id in await dispatch_crud.unstarted(db, owner_id, generation):
         if str(job_id) not in held:
             return Unstarted(project_id, Offer(job_id, run_id, no, spec))
@@ -196,10 +176,6 @@ async def give(
     claim: bool,
     now: datetime,
 ) -> Turn:
-    """Assign at most one job and record why the rest waits.
-
-    ``readiness`` judges the PC against a frozen profile. ``claim`` is false when the PC asks for no new work.
-    """
     found = await _candidates(db, owner_id, roles=roles, projects=projects)
     plan = await _plan(db, owner_id, found, readiness=readiness, person_limit=person_limit, claim=claim)
     locked = {job.round_id for job in _touched(found, plan)}
@@ -209,7 +185,7 @@ async def give(
     found = await _candidates(db, owner_id, roles=roles, projects=projects)
     plan = await _plan(db, owner_id, found, readiness=readiness, person_limit=person_limit, claim=claim)
     if plan.chosen is not None and not any(job.job_id == plan.chosen and job.round_id in locked for job in found):
-        # The rest was judged as if the chosen work were taken; the next claim judges it again.
+        # Discard all wait reasons if the new choice is outside the locked rounds. They assume it was assigned.
         return Turn(None, [])
 
     offer: Offer | None = None
@@ -227,7 +203,7 @@ async def give(
 
 async def _assign(db: AsyncSession, owner_id: UUID, device: Device, job: _Candidate, *, now: datetime) -> Offer:
     profile = job.profile
-    assert profile is not None  # Work without a profile is judged as blocked and never chosen.
+    assert profile is not None
     no = await dispatch_crud.next_assignment_no(db, job.job_id)
     await dispatch_crud.insert_assignment(
         db,
@@ -255,11 +231,7 @@ async def _assign(db: AsyncSession, owner_id: UUID, device: Device, job: _Candid
 
 
 async def owners_to_wake(db: AsyncSession) -> list[UUID]:
-    """The owners whose queue this transaction changed and who have a TC run waiting, to be told after it commits.
-
-    That is work queued, a waiting run removed, a slot freed, or a retry opened. An owner is returned once, so call
-    this when the transaction has made its changes.
-    """
+    # Taking the changed owners drains the set. Do it after all queue changes and wake PCs only after commit.
     changed = queue_changes_crud.take(db)
     if not changed:
         return []
@@ -267,18 +239,12 @@ async def owners_to_wake(db: AsyncSession) -> list[UUID]:
 
 
 async def unstarted_rounds(db: AsyncSession, owner_id: UUID) -> set[UUID]:
-    """The rounds ``return_unstarted`` writes to when it returns everything the owner holds unstarted."""
     return {row.round_id for row in await dispatch_crud.open_offers(db, owner_id)}
 
 
 async def return_unstarted(
     db: AsyncSession, owner_id: UUID, *, now: datetime, before: int | None = None, job_id: UUID | None = None
 ) -> list[RunChange]:
-    """Close offers that were never allowed to start and queue their work again where it was.
-
-    The next offer of the work takes a higher number. A run that has already ended only loses the offer and its slot.
-    ``before`` and ``job_id`` narrow which offers are closed.
-    """
     found = await dispatch_crud.open_offers(db, owner_id, before=before, job_id=job_id)
     if not found:
         return []

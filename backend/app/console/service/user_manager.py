@@ -1,5 +1,3 @@
-"""Checks and rejection audit shared by the administrator's account actions."""
-
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -38,7 +36,7 @@ async def recheck_user_manager(
 
 @asynccontextmanager
 async def audit_rejection(sessions: SessionFactory, rejection: Rejection) -> AsyncGenerator[None]:
-    """Record a refused action in its own transaction, after the change has rolled back."""
+    # Audit after rollback in a separate transaction so the rejected change cannot erase its audit record.
     try:
         yield
     except ContractFailureError as exc:

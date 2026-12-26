@@ -1,10 +1,4 @@
-"""Accept a batch of TC runs into the requester's queue.
-
-The request is first recorded with every item pending and the one profile per role that all of them run with, after
-checking that these are the profiles the person saw. Each item is then accepted or refused in its own transaction, so a
-failure part way leaves the rest pending for a resend of the same request. Rows are locked in the order account, daemon
-owner, round, round case, run, catalog; the stream head is last.
-"""
+# Lock account, daemon owner, round, case, run and catalog in order. Take stream heads last to avoid deadlocks.
 
 from collections.abc import Mapping  # ruff:ignore[typing-only-standard-library-import]
 from dataclasses import dataclass
@@ -55,7 +49,6 @@ def _result_item(item: replay.Item) -> BatchResultItem:
 
 
 async def restore(db: AsyncSession, request: replay.Request) -> BatchResult:
-    """The batch as far as it got. The caller has checked who asks."""
     return BatchResult(items=[_result_item(item) for item in await replay.read_items(db, request)])
 
 
@@ -69,10 +62,7 @@ async def submit(
     operation: str,
     wake: task_wake.Wake,
 ) -> BatchResult:
-    """Record the request, then settle every pending item. A resend settles only what is still pending.
-
-    An item whose own transaction fails on a server fault stays pending, and the others are still settled.
-    """
+    # Commit each item separately so a resend can resume pending work after a partial failure.
     recorded = await _record(factory, identity, round_id, body, key, operation=operation)
     sent = {item.item_key: item for item in body.items}
     items: list[replay.Item] = []
@@ -83,7 +73,7 @@ async def submit(
         try:
             items.append(await _settle(factory, identity, round_id, recorded, item, sent[item.item_key], wake=wake))
         except ContractFailureError:
-            # The requester lost the session or the access; that answers the whole request.
+            # Loss of access invalidates the whole request. Do not treat it as a retryable item failure.
             raise
         except Exception as exc:
             log.warning('A run request item is left pending: {} {}', item.item_id, type(exc).__name__)
@@ -155,18 +145,13 @@ async def _record(
 
 
 def _generation(facts: daemon_view.EnvironmentFacts) -> int | None:
-    """The generation of the registration that is in force, if any."""
     if facts.device is None or facts.device.connection == 'disconnected':
         return None
     return facts.history[0].generation
 
 
 def _profiles(batch: Batch, own: dict[str, UUID], profiles: tuple[daemon_view.ProfileRecord, ...]) -> RunProfiles:
-    """The profile each role runs with: the person's choice for the round, else the built-in one.
-
-    The whole request is refused when these are not what the person saw. A review that was not compared is left empty
-    when its chosen profile was removed, so that a choice the confirmation does not show cannot block the run.
-    """
+    # Compare only roles shown at confirmation. A removed, unseen review profile must not block execution.
     live = {profile.profile_id: profile for profile in profiles}
     builtins = {profile.kind: profile for profile in profiles if profile.kind != 'custom'}
     chosen: dict[runs.Role, ProfileSnapshot | None] = {}
@@ -187,12 +172,11 @@ def _profiles(batch: Batch, own: dict[str, UUID], profiles: tuple[daemon_view.Pr
     if code := judgement.profile_refusal(used, removed, seen):
         raise ContractFailureError(code)
     tc = chosen['tc']
-    assert tc is not None  # An unset or removed execution profile is refused above.
+    assert tc is not None
     return RunProfiles(tc=tc, review=chosen['review'])
 
 
 def _snapshot(profile: daemon_view.ProfileRecord) -> ProfileSnapshot | None:
-    """The copy to keep, or nothing while a built-in profile has no model."""
     if profile.provider is None or profile.model is None:
         return None
     return ProfileSnapshot(
@@ -256,7 +240,6 @@ def _refusal(code: str) -> dict[str, object]:
 class _Accepted:
     run_id: UUID
     result: dict[str, object]
-    # The latest attempt the new one comes after, if the case was run before.
     replaced: runs.Latest | None
 
 
@@ -271,7 +254,7 @@ async def _accept(
     *,
     now: datetime,
 ) -> _Accepted | str:
-    """Queue the run, or return the code that refuses the item without having written anything."""
+    # Return refusals before writing anything because the caller commits the refusal in this transaction.
     if row.phase == 'finalized':
         return 'ROUND_FROZEN'
     if row.account_targets:
@@ -300,7 +283,7 @@ async def _accept(
     )
     stored = profiles.model_dump(mode='json', by_alias=True)
     effort = profiles.tc.reasoning_effort
-    assert effort is not None  # A model without a default effort is refused above.
+    assert effort is not None
     run_id = await runs.queue(
         db,
         runs.NewRun(
@@ -330,10 +313,7 @@ async def _accept(
 def _with_effort(
     profile: ProfileSnapshot, surroundings: judgement.Surroundings, role: Literal['tc', 'review']
 ) -> ProfileSnapshot:
-    """Replace the model's own default with the effort the PC reports for it now.
-
-    A review of a model the PC does not offer keeps none until it is first assigned.
-    """
+    # Resolve default effort at acceptance. A review can still acquire its missing default at assignment.
     if profile.reasoning_effort is not None:
         return profile
     reported = judgement.default_effort(surroundings.providers[profile.provider], profile.requested_model, role)

@@ -28,7 +28,6 @@ async def list_categories(db: AsyncSession, actor: Principal, project_id: UUID) 
 async def _managed_project(
     identity: SessionIdentity, sessions: SessionFactory, project_id: UUID
 ) -> AsyncGenerator[tuple[AsyncSession, Principal, ProjectRecord]]:
-    """Recheck the administrator and hold the project lock for one category write."""
     async with request_transaction(sessions) as db:
         actor = await write_access.recheck_write_permission(identity, db, 'console.project.manage', admin=True)
         project = await project_access.project_for(db, actor, project_id, lock=True)

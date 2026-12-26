@@ -25,15 +25,11 @@ class ProfileRef(WireModel):
 
 
 class ProfileChoices(WireModel):
-    """The added profile to run each role with; a role left out or null uses its built-in default."""
-
     tc: UUID | None = None
     review: UUID | None = None
 
 
 class MyProfiles(WireOutput):
-    """The reader's own choices for a round; a role without one is null."""
-
     tc: UUID | None
     review: UUID | None
 
@@ -49,11 +45,6 @@ class ChosenProfile(WireOutput):
 
 
 class SeenProfiles(WireModel):
-    """The profiles the confirmation showed; a role left out is not compared.
-
-    A null review is the built-in review profile with no model.
-    """
-
     tc: ProfileRef
     review: ProfileRef | None = None
 
@@ -139,12 +130,6 @@ class Reason(WireModel):
 
 
 class StoredBatch(WireOutput):
-    """What a batch request fixes before its items are settled.
-
-    The profiles are as saved: the default effort of a model is filled in when each item is accepted.
-    """
-
-    # The requester's registration generation when the request was first recorded.
     generation: int | None
     profiles: RunProfiles
 
@@ -205,11 +190,9 @@ type RoundPhase = Literal['in_progress', 'awaiting_review', 'finalized']
 
 class RoundQuery(WireModel):
     screen: Literal['S3', 'S4', 'S6', 'S7']
-    # Compared with the phase of each listed round.
     filter: RoundPhase | None = None
     search: str | None = None
     round_id: UUID | None = None
-    # The number of the round within the project, taken by S6 in place of the ID.
     round_no: int | None = Field(default=None, ge=1, le=2_147_483_647)
     run_id: UUID | None = None
 
@@ -243,8 +226,6 @@ class CauseCounts(WireOutput):
 
 
 class RoundSummary(WireOutput):
-    """The cases of a round counted by the newest attempt of each."""
-
     waiting: int
     running: int
     stopping: int
@@ -252,7 +233,6 @@ class RoundSummary(WireOutput):
     ended: int
     unexecuted: int
     verdict_counts: VerdictCounts
-    # Null, not zero, until there are AI reviews and human judgements to count.
     reviewing: int | None
     attention: int | None
     attention_pct: int | None
@@ -285,13 +265,11 @@ class RoundView(WireOutput):
 class ExecutionView(WireOutput):
     can_write_rounds: bool
     screen: Literal['S3', 'S4', 'S6', 'S7']
-    # Where the change stream continues from the snapshot this was read in.
     cursor: str = Field(pattern=r'^[A-Za-z0-9_-]{1,1024}$')
     project_seq: int = Field(ge=0)
     self_seq: int = Field(ge=0)
     rounds: list[RoundView]
     detail: RunDetail | SkipJsonSchema[None] = None
-    # The home screen only: when it was read, the reader's inbox and how many rounds are still open.
     as_of: UtcOutput | SkipJsonSchema[None] = None
     inbox: InboxSummary | SkipJsonSchema[None] = None
     open_round_count: int | SkipJsonSchema[None] = None

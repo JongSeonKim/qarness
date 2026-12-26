@@ -1,5 +1,3 @@
-"""The latest run of each TC and the run history of one TC, as anyone who may read the project's QA work sees them."""
-
 from typing import TYPE_CHECKING
 
 import msgspec
@@ -70,13 +68,10 @@ async def read_history(
     await project_access.project_for(db, actor, project_id)
     if not await test_cases.case_labels(db, project_id, {tc_id}):
         raise ContractFailureError('NOT_FOUND')
-    # A key answers only the TC of the project it was issued for.
     context = msgspec.json.encode(['qarness-web/case-runs-cursor/v1', instance_id, project_id, tc_id])
     after = None
     if query.page_after is not None:
-        # Only this server writes a payload that its signature accepts.
         after = msgspec.json.decode(page_cursor.unseal(cursor_key, context, query.page_after), type=history.Position)
-    # One more than a page says whether another one follows.
     found = await history.read(db, project_id, tc_id, after=after, limit=PAGE_SIZE + 1)
     page = found[:PAGE_SIZE]
     attempts = await _attempts(db, [entry.run_id for entry in page])

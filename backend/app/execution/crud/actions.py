@@ -18,7 +18,6 @@ if TYPE_CHECKING:
 
 
 async def target(db: AsyncSession, run_id: UUID) -> Row | None:
-    """The run's requester, project, round and TC job, without locking anything."""
     return (
         await db.execute(
             select(
@@ -76,7 +75,6 @@ async def insert_stop(db: AsyncSession, row: Stop) -> None:
 
 
 async def record_stop_received(db: AsyncSession, run_id: UUID, now: datetime) -> bool:
-    """Record the first time a stop was received; return whether this call recorded it."""
     found = await db.scalar(
         update(Stop)
         .where(Stop.run_id == run_id, Stop.received_at.is_(None))
@@ -87,10 +85,7 @@ async def record_stop_received(db: AsyncSession, run_id: UUID, now: datetime) ->
 
 
 async def open_retries(db: AsyncSession, run_ids: Collection[UUID], now: datetime) -> None:
-    """Let new attempts of the TCs of these cleaned runs be given to a PC; an earlier time stays.
-
-    The new attempt may be another person's than the one who ran or cleaned up the earlier one.
-    """
+    # Wake the new attempt's owner, who may differ from the person whose PC was cleaned up.
     opened = list(
         await db.scalars(
             update(Closure)
@@ -112,7 +107,6 @@ async def open_retries(db: AsyncSession, run_ids: Collection[UUID], now: datetim
 
 
 async def held_cleanups(db: AsyncSession, owner_id: UUID) -> Sequence[Row]:
-    """The owner's cleaned runs that still hold their TC back, with the provider each was given to."""
     return (
         await db.execute(
             select(Closure.run_id, Closure.at, Job.spec['provider'].astext.label('provider'))
@@ -123,7 +117,6 @@ async def held_cleanups(db: AsyncSession, owner_id: UUID) -> Sequence[Row]:
 
 
 async def cancelled_offers(db: AsyncSession, owner_id: UUID, generation: int) -> Sequence[Row]:
-    """Open offers whose run was cancelled before it started."""
     return (
         await db.execute(
             select(Job.id.label('job_id'), Assignment.no)

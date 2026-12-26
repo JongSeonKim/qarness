@@ -1,9 +1,4 @@
-"""The attempts of a round as the round screens list and count them, and the run screen of one of them.
-
-Other people read these, so of a requester's PC only its name and offer as recorded, whether it is connected and when
-it was last heard are used. Of what was reported in words, only what the executing agent wrote of its verdict and steps
-is shown; the reason a PC gave for an end and the specification it was sent are not read.
-"""
+# Other project members can read these views. Keep raw PC failure messages and job specifications private.
 
 from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, cast
@@ -30,7 +25,6 @@ if TYPE_CHECKING:
     from backend.app.console.schema.runs import Provider, RunAbortCause, TcWaitReason
     from backend.database import AsyncSession
 
-# Why a run cannot be cleaned up now, as the screen says it.
 _CLEANUP_DENIALS = {
     'ended': '이미 끝난 실행입니다.',
     'waiting': '아직 시작하지 않은 실행입니다.',
@@ -41,8 +35,6 @@ _CLEANUP_DENIALS = {
 
 @dataclass(frozen=True, slots=True)
 class _Reading:
-    """What every attempt of one response is said from."""
-
     emails: dict[UUID, str]
     links: dict[UUID, daemon_view.Link]
 
@@ -55,7 +47,6 @@ def _attempt(item: runs.Attempt, reading: _Reading) -> Attempt:
         run_id=item.run_id,
         attempt_no=item.attempt_no,
         status=item.status,
-        # Kept with a verdict only, which a run waiting for its files or ended without one does not have.
         verdict=item.verdict,
         abort_cause=cast('RunAbortCause | None', item.end_cause) if item.status == 'aborted' else None,
         requester_id=item.requester_id,
@@ -83,7 +74,6 @@ def _attempt(item: runs.Attempt, reading: _Reading) -> Attempt:
             connected=connection == 'connected',
         )
         if reason is not None:
-            # The work of a TC never waits for the reasons only a review has.
             shown.wait_reason = cast('TcWaitReason', reason)
         if reason == 'cleanup':
             shown.wait_device_name = item.cleaned_device_name
@@ -99,7 +89,6 @@ def _step(
     result: runs.StepResult | None,
     evidence: tuple[runs.EvidenceItem, ...],
 ) -> Step:
-    """A step with the fields of its result only once there is one, and then only those it has."""
     said: dict[str, object] = {}
     if result is not None:
         said = {name: value for name, value in asdict(result).items() if value is not None}
@@ -112,7 +101,6 @@ async def _detail(
 ) -> RunDetail:
     record = await runs.read_record(db, item.run_id)
     offer = record.offer
-    # The PC of a run that has ended is not followed any more.
     link = reading.links.get(item.requester_id) if offer is not None and item.status in runs.OPEN_STATUSES else None
     connection = link.connection if link is not None else 'none'
     denial = runs.cleanup_denial_for_record(record, connection, can_write=can_write)
@@ -173,10 +161,6 @@ async def _reading(db: AsyncSession, items: list[runs.Attempt], emails: dict[UUI
 async def summaries(
     db: AsyncSession, finalized: Mapping[UUID, bool], *, now: datetime
 ) -> dict[UUID, tuple[runs.RoundPhase, RoundSummary]]:
-    """The phase and summary of each round, told whether it is finalized.
-
-    Cases are counted in the database, so neither the queries made nor the rows read grow with the attempts.
-    """
     groups = await runs.latest_run_groups(db, finalized)
     followed = {group.requester_id for found in groups.values() for group in found if group.requester_id is not None}
     links = await daemon_view.read_links(db, followed, now=now) if followed else {}
@@ -208,7 +192,6 @@ async def summaries(
 
 
 async def listed(db: AsyncSession, items: Collection[runs.Attempt], *, now: datetime) -> dict[UUID, Attempt]:
-    """Each attempt by run ID, said as the round screens say it; the queries made do not depend on how many."""
     found = list(items)
     emails = await accounts.account_emails(db, [item.requester_id for item in found])
     reading = await _reading(db, found, emails, now=now)
@@ -224,11 +207,6 @@ async def read(
     can_write: bool,
     now: datetime,
 ) -> tuple[dict[UUID, list[Attempt]], RunDetail | None]:
-    """Each TC's attempts, and the detail of ``run_id``, which the caller found among them.
-
-    ``emails`` has every requester, and ``can_write`` is whether the reader may change the round. The queries made do
-    not depend on how many attempts there are.
-    """
     selected = next((item for items in found.values() for item in items if item.run_id == run_id), None)
     reading = await _reading(db, [item for items in found.values() for item in items], emails, now=now)
     attempts = {tc: [_attempt(item, reading) for item in items] for tc, items in found.items()}

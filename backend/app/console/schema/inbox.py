@@ -1,8 +1,3 @@
-"""A person's inbox of one project.
-
-A field with a default is left out of the response until there is something to say; every other field is always sent.
-"""
-
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -30,15 +25,13 @@ class InboxQuery(WireModel):
 
 
 def _only_true(value: object) -> object:
-    # A literal alone takes 1 for true.
+    # Pydantic accepts 1 for Literal[True] unless we check identity before validation.
     if value is not True:
         raise ValueError('An item is only marked read')
     return value
 
 
 class InboxChange(WireModel):
-    """One of the person's own marks on an item."""
-
     model_config = ConfigDict(json_schema_extra={'minProperties': 1, 'maxProperties': 1})
 
     read: Annotated[Literal[True], BeforeValidator(_only_true)] | SkipJsonSchema[None] = None
@@ -53,8 +46,6 @@ class InboxChange(WireModel):
 
 
 class InboxTarget(WireOutput):
-    """The parts of what an item points at, which the web puts into one line."""
-
     round_no: int | SkipJsonSchema[None] = None
     tc_key: str | SkipJsonSchema[None] = None
     tc_name: str | SkipJsonSchema[None] = None
@@ -62,8 +53,6 @@ class InboxTarget(WireOutput):
 
 
 class InboxItem(WireOutput):
-    """The web words the title from the kind and the abort cause or notice code."""
-
     item_id: UUID
     tab: Tab
     grade: Literal['action_required', 'warning', 'info']

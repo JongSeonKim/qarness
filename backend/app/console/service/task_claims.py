@@ -1,8 +1,4 @@
-"""Answer a PC that asks for work: judge the requester and the PC, assign, and signal what changed.
-
-The caller holds the account, daemon owner and registration locks and has checked that the PC speaks for the current
-registration.
-"""
+# The caller verifies the registration under account, daemon owner and registration locks to prevent replacement.
 
 from typing import TYPE_CHECKING, cast
 
@@ -22,7 +18,7 @@ if TYPE_CHECKING:
 
 
 async def requester_access(db: AsyncSession, owner_id: UUID) -> tuple[bool, list[UUID] | None]:
-    """Whether the requester may still run QA work, and in which projects; no projects means every one."""
+    # None means all projects. Treating an empty list the same way would broaden access.
     role = await accounts.find_human_role(db, owner_id)
     if role is None:
         return False, []
@@ -41,12 +37,7 @@ async def claim(
     review_dispatch_enabled: bool,
     now: datetime,
 ) -> dispatch.Offer | None:
-    """One assignment for this generation of the owner's PC, or nothing.
-
-    What the PC was given, was not allowed to start and does not hold comes back first, so that a lost answer is
-    recovered; only ``limit`` above zero adds a new one. Someone who may no longer see that work gets nothing, and the
-    offer is withdrawn. A PC that is not connected is given nothing new and no wait reason is recorded for it.
-    """
+    # Recover a lost reply before applying the new-work limit, even at zero. Recheck access before resending the offer.
     again = await dispatch.unstarted(db, owner_id, generation, held=held)
     permitted, projects = await requester_access(db, owner_id)
     if again is not None:
@@ -91,19 +82,12 @@ async def claim(
 
 
 async def signal_runs(db: AsyncSession, owner_id: UUID, changes: list[dispatch.RunChange], now: datetime) -> None:
-    """Signal the owner's runs that were given, taken back or wait for another reason.
-
-    No business row is locked after this.
-    """
+    # Call last because signaling takes stream heads and no business locks may follow.
     await signal(db, owner_id, launches.Changes(runs=changes, work=dispatch.work_of(changes)), now)
 
 
 async def signal(db: AsyncSession, owner_id: UUID, changes: launches.Changes, now: datetime) -> None:
-    """Record one signal for each round and run whose screen changed, and one for the owner's work.
-
-    The inbox items these changes cause are written first, and no business row is locked after them. One call signals
-    everything a transaction changed, so that stream heads are taken in one order.
-    """
+    # Write the inbox first and signal all changes together so each stream head is locked once in a consistent order.
     told = await inbox.note_runs(db, owner_id, changes.runs, now)
     await changes_crud.record_changes(
         db,

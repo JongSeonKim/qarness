@@ -1,8 +1,3 @@
-"""The latest run of each TC and every run of one TC, over all rounds of a project.
-
-A field with a default is left out of the response until there is something to say; every other field is always sent.
-"""
-
 from typing import Literal
 from uuid import UUID
 
