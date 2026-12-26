@@ -1,7 +1,15 @@
 import { useQuery } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
 import { InboxIcon, X } from 'lucide-react'
-import { type CompositionEvent, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type CompositionEvent,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 
 import { testCases, tools } from '@/api/catalog'
 import { caseRuns } from '@/api/rounds'
@@ -10,9 +18,11 @@ import { useAccessBlocked } from '@/domain/access-blocked'
 import { catalogToolOptions, filterCases, filterTools } from '@/domain/catalog-filter'
 import { categoryFilterText, filterIds, UNCATEGORIZED } from '@/domain/category'
 import { CategoryFilter } from '@/domain/category-filter'
+import { useServerConnection } from '@/domain/environment-context'
 import { useListFocus } from '@/domain/list-focus'
 import { useFollowProject } from '@/domain/live-context'
 import { useTcCategories } from '@/domain/tc-categories'
+import { WriteLink } from '@/domain/write-link'
 import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/ui/empty'
 import { EmptyNotice } from '@/ui/empty-notice'
@@ -69,6 +79,9 @@ function CatalogItems({
   const pendingFocusRef = useRef<FilterFocus | null>(null)
   const cases = useQuery({ ...testCases(user.id, project.id), enabled: kind === 'tc', retry: false })
   const definitions = useQuery({ ...tools(user.id, project.id), enabled: kind === 'tool', retry: false })
+  const { reconnecting } = useServerConnection()
+  const refreshCreateNoticeId = useId()
+  const refreshingCases = kind === 'tc' && reconnecting
   const active = kind === 'tc' ? cases : definitions
   const createLabel = kind === 'tc' ? 'TC 만들기' : 'Tool 만들기'
   const refusal = refusalNotice(active.error)
@@ -206,13 +219,33 @@ function CatalogItems({
     container.current?.focus()
   }
 
-  function createLink(className?: string) {
+  function createLink(inHeading = false) {
     return (
-      <Button asChild className={className}>
-        <Link to={kind === 'tc' ? '/tcs/new' : '/tools/new'} search={{ project: project.key }}>
+      <div
+        className={
+          inHeading
+            ? 'ml-auto flex min-w-0 items-center gap-3'
+            : 'grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-3'
+        }
+      >
+        {refreshingCases && (
+          <p
+            id={refreshCreateNoticeId}
+            className="text-muted-foreground sr-only text-right text-sm leading-4 sm:not-sr-only"
+          >
+            목록을 다시 확인한 뒤 만들 수 있습니다.
+          </p>
+        )}
+        <WriteLink
+          button="default"
+          className={inHeading ? undefined : 'col-start-2 row-start-1'}
+          to={kind === 'tc' ? '/tcs/new' : '/tools/new'}
+          search={{ project: project.key }}
+          aria-describedby={refreshingCases ? refreshCreateNoticeId : undefined}
+        >
           {createLabel}
-        </Link>
-      </Button>
+        </WriteLink>
+      </div>
     )
   }
 
@@ -408,7 +441,7 @@ function CatalogItems({
             </>
           )}
         </div>
-        {hasItems && createLink('ml-auto')}
+        {hasItems && createLink(true)}
       </div>
       <CatalogProjectNotices
         user={user}

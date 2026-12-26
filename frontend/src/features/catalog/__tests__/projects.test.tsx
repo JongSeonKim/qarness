@@ -22,8 +22,9 @@ import type {
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { environmentHandler, workloadHandler } from '@/test/environment'
+import { streams } from '@/test/event-source'
 import { forbidWrite, sessions } from '@/test/forbidden-write'
-import { holdResponse } from '@/test/hold-response'
+import { holdRequest, holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -492,6 +493,67 @@ test('주소를 넣으면 프로젝트와 테스트 대상을 차례로 저장�
     expectedVersion: 0,
     targets: [{ name: 'default', url: 'https://test.example.org', kind: 'none' }],
   })
+})
+
+test('프로젝트 생성 응답이 복구 뒤에 와도 첫 테스트 대상은 다시 눌러야 저장한다', async () => {
+  const creation = holdRequest()
+  const created: ProjectView = { id: createdId, key: 'NEW', name: '새 품질', tcCount: 0 }
+  const target = { name: 'shop', url: 'https://test.example.org', kind: 'none', testAccountRef: null } as const
+  const creates: unknown[] = []
+  const targets: unknown[] = []
+  server.use(
+    http.get(endpoint('/admin/projects'), () => HttpResponse.json<ManagedProject[]>([])),
+    http.post(endpoint('/projects'), async ({ request }) => {
+      creates.push(await request.json())
+      await creation.waitForRelease()
+      return HttpResponse.json(created, { status: 201 })
+    }),
+    http.post(endpoint(`/projects/${createdId}/sut-targets`), async ({ request }) => {
+      targets.push(await request.json())
+      return HttpResponse.json<TargetList>({ version: 1, targets: [target] })
+    }),
+    http.get(endpoint(`/projects/${createdId}`), () => HttpResponse.json(detail(created))),
+  )
+  const { input } = show('/admin/projects/new')
+  const main = await loadedMain()
+  await input.type(await main.findByLabelText('이름'), created.name)
+  await input.type(main.getByLabelText('TC 번호 앞글자'), created.key)
+  const name = main.getByLabelText('대상 이름')
+  const url = main.getByLabelText('SUT 주소')
+  await input.clear(name)
+  await input.type(name, target.name)
+  await input.type(url, target.url)
+
+  try {
+    await input.click(main.getByRole('button', { name: '만들기' }))
+    await creation.started
+    await waitFor(() => expect(streams.current()?.opened).toBe(true))
+    streams.autoOpen = false
+    act(() => streams.current()?.fail())
+    const notice = await screen.findByText(/^서버 연결 끊김/)
+    await input.click(screen.getByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(streams.current()).toBeDefined())
+    act(() => streams.current()?.open())
+    await waitFor(() => expect(notice).not.toBeInTheDocument())
+  } finally {
+    creation.release()
+  }
+
+  expect(await main.findByRole('alert')).toHaveTextContent(
+    '프로젝트를 만들었습니다. 테스트 대상만 다시 저장할 수 있습니다.',
+  )
+  expect(main.getByRole('link', { name: '프로젝트 열기' })).toHaveAttribute('href', `/admin/projects/${createdId}`)
+  expect(name).toHaveValue(target.name)
+  expect(url).toHaveValue(target.url)
+  expect(targets).toEqual([])
+
+  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await waitFor(() =>
+    expect(targets).toEqual([
+      { expectedVersion: 0, targets: [{ name: target.name, url: target.url, kind: target.kind }] },
+    ]),
+  )
+  expect(creates).toEqual([{ name: created.name, key: created.key }])
 })
 
 test('대상 저장만 실패하면 프로젝트 입력은 읽기 전용으로 남고 다시 저장해도 프로젝트 생성은 한 번이다', async () => {

@@ -16,7 +16,9 @@ import { createCategory, deleteCategory, renameCategory, tcCategories } from '@/
 import { uncertain } from '@/api/rounds'
 import type { CategoryItem } from '@/api/schema.gen'
 import { categoryError, categoryKey, categoryLabel, cleanCategory, sortCategories } from '@/domain/category'
-import { confirmSession } from '@/domain/environment-context'
+import { ConnectionNotice } from '@/domain/connection-notice'
+import { confirmSession, useServerConnection } from '@/domain/environment-context'
+import { offlineButton } from '@/domain/offline-button'
 import { useTcCategories } from '@/domain/tc-categories'
 import { useUnsent } from '@/domain/unsent'
 import { CatalogRefusalNotice } from '@/features/catalog/catalog-notice'
@@ -74,6 +76,7 @@ function RowButton({
   onClick: () => void
   children: ReactNode
 }) {
+  const { writeBlocked } = useServerConnection()
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -86,11 +89,12 @@ function RowButton({
           aria-disabled={locked || undefined}
           className={lockedButtonClass}
           onClick={onClick}
+          {...(writeBlocked && !locked ? offlineButton('ghost') : undefined)}
         >
           {children}
         </Button>
       </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
+      {!writeBlocked && <TooltipContent>{label}</TooltipContent>}
     </Tooltip>
   )
 }
@@ -109,6 +113,9 @@ export function CategoryCard({
   onDirtyChange: (dirty: boolean) => void
 }) {
   const client = useQueryClient()
+  const dialogNoticeId = useId()
+  const { writeBlocked, blockWrite } = useServerConnection()
+  const { blockWrite: blockDialogWrite } = useServerConnection(dialogNoticeId)
   const id = useId()
   const unsent = useUnsent(userId)
   const hintId = `${id}-hint`
@@ -250,7 +257,7 @@ export function CategoryCard({
   }
 
   async function save() {
-    if (!draft || busy.current) return
+    if (blockWrite() || !draft || busy.current) return
     const name = cleanCategory(draft.value)
     const taken = items.some((item) => item.id !== draft.id && categoryKey(item.name) === categoryKey(name))
     const message = categoryError(draft.value) ?? (taken ? takenMessage : '')
@@ -338,7 +345,7 @@ export function CategoryCard({
   }
 
   async function remove() {
-    if (!removal || busy.current) return
+    if (blockDialogWrite() || !removal || busy.current) return
     const { item, position } = removal
     busy.current = true
     setDeleting(true)
@@ -457,6 +464,7 @@ export function CategoryCard({
         aria-disabled={saving || undefined}
         className={lockedButtonClass}
         onClick={() => void save()}
+        {...(writeBlocked && !saving ? offlineButton() : undefined)}
       >
         {saving ? '저장 중…' : '저장'}
       </Button>
@@ -485,6 +493,7 @@ export function CategoryCard({
           aria-disabled={locked || undefined}
           className={`self-start ${lockedButtonClass}`}
           onClick={() => startEdit({ expectedName: '', value: '' })}
+          {...(writeBlocked && !locked ? offlineButton('default', undefined, 'self-start') : undefined)}
         >
           분류 추가
         </Button>
@@ -613,6 +622,7 @@ export function CategoryCard({
                 </p>
               )}
             </DialogHeader>
+            <ConnectionNotice id={dialogNoticeId} />
             <DialogFooter>
               <Button
                 type="button"
@@ -631,6 +641,7 @@ export function CategoryCard({
                 aria-disabled={deleting || undefined}
                 className={lockedButtonClass}
                 onClick={() => void remove()}
+                {...(writeBlocked && !deleting ? offlineButton('destructive', dialogNoticeId) : undefined)}
               >
                 {deleting ? '삭제 중…' : '삭제'}
               </Button>
@@ -655,6 +666,7 @@ export function CategoryCard({
               <DialogTitle>저장하지 않은 변경을 버릴까요?</DialogTitle>
               <DialogDescription>다른 분류를 편집하면 지금 입력한 변경이 사라집니다.</DialogDescription>
             </DialogHeader>
+            <ConnectionNotice id={dialogNoticeId} />
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setSwitching(null)}>
                 편집 계속
@@ -665,6 +677,7 @@ export function CategoryCard({
                   open(switching.to)
                   setSwitching(null)
                 }}
+                {...(writeBlocked ? offlineButton('default', dialogNoticeId) : undefined)}
               >
                 변경 버리기
               </Button>

@@ -2,7 +2,7 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Inbox, User, X } from 'lucide-react'
-import { Fragment, type RefObject, useEffect, useRef, useState } from 'react'
+import { Fragment, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
 import { AccountError, tabUser } from '@/api/accounts'
 import { tools } from '@/api/catalog'
@@ -11,9 +11,11 @@ import type { AppliedRevision, Proposal } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { categoryLabel } from '@/domain/category'
 import { CategoryBadges } from '@/domain/category-tags'
+import { ConnectionNotice } from '@/domain/connection-notice'
 import { DefinitionDiff } from '@/domain/definition-diff'
-import { confirmSession, useEnvironment } from '@/domain/environment-context'
+import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { objectParticle } from '@/domain/korean-particle'
+import { offlineButton } from '@/domain/offline-button'
 import { useTcCategories } from '@/domain/tc-categories'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
@@ -317,7 +319,8 @@ function CompareCard({ row, userId, categories }: { row: Proposal; userId: strin
 
 function DecisionCard({
   row,
-  canDecide,
+  decisionAllowed,
+  checking,
   permission,
   deciding,
   stale,
@@ -334,7 +337,8 @@ function DecisionCard({
   onReject,
 }: {
   row: Proposal
-  canDecide: boolean
+  decisionAllowed: boolean
+  checking: boolean
   permission: boolean
   deciding: boolean
   stale: boolean
@@ -351,11 +355,15 @@ function DecisionCard({
   onApprove: () => void
   onReject: () => void
 }) {
+  const { writeBlocked } = useServerConnection()
   const state = row.state
   const rejectionReason = row.rejectionReason
   const longReason =
     !!rejectionReason && (Array.from(rejectionReason).length > 160 || rejectionReason.split('\n').length > 3)
   const categoryDeleted = deletedCategories.length > 0
+  const decisionDisabled = !decisionAllowed || deciding || (checking && !writeBlocked)
+  const categoriesUnconfirmed = categoryCheck !== null && (categoryCheck !== 'refreshing' || !writeBlocked)
+  const approvalDisabled = decisionDisabled || stale || blankUsage || categoryDeleted || categoriesUnconfirmed
   const describedBy = [
     stale ? staleNoticeId : null,
     blankUsage ? blankUsageNoticeId : null,
@@ -410,16 +418,18 @@ function DecisionCard({
               variant="outline"
               type="button"
               id="proposal-reject-trigger"
-              disabled={!canDecide || deciding}
+              disabled={decisionDisabled}
               onClick={onReject}
+              {...(writeBlocked && !decisionDisabled ? offlineButton('outline') : undefined)}
             >
               거절
             </Button>
             <Button
               type="button"
-              disabled={!canDecide || deciding || stale || blankUsage || categoryDeleted || categoryCheck !== null}
+              disabled={approvalDisabled}
               aria-describedby={describedBy === '' ? undefined : describedBy}
               onClick={onApprove}
+              {...(writeBlocked && !approvalDisabled ? offlineButton() : undefined)}
             >
               승인
             </Button>
@@ -497,6 +507,8 @@ function RejectDialog({
   close: () => void
   reject: (reason: string) => void
 }) {
+  const noticeId = useId()
+  const { writeBlocked, blockWrite } = useServerConnection(noticeId)
   const [draft, setDraft] = useState('')
   const reason = draft.trim()
   const length = Array.from(reason).length
@@ -527,10 +539,11 @@ function RejectDialog({
               거절한 제안은 사유와 함께 남고 다시 승인할 수 없습니다.
             </Dialog.Description>
           </div>
+          <ConnectionNotice id={noticeId} className="mx-4 mt-3" />
           <form
             onSubmit={(event) => {
               event.preventDefault()
-              if (valid && !pending && decidable) reject(reason)
+              if (!blockWrite() && valid && !pending && decidable) reject(reason)
             }}
           >
             <div className="grid gap-1.5 p-4">
@@ -560,9 +573,10 @@ function RejectDialog({
               <Button
                 type="submit"
                 variant="destructive"
-                disabled={!valid}
+                disabled={!valid && !writeBlocked}
                 aria-disabled={pending || !decidable || undefined}
                 className={lockedButtonClass}
+                {...(writeBlocked && !pending ? offlineButton('destructive', noticeId) : undefined)}
               >
                 거절
               </Button>
@@ -697,7 +711,8 @@ export function ProposalPage({
   const state = row?.state
   const conflictDecided = conflictPending && state === 'pending'
   const permission = !!row?.canDecide && state === 'pending'
-  const canDecide = permission && !conflictDecided && !proposal.isError && !proposal.isFetching && tabUser() === userId
+  const decisionAllowed = permission && !conflictDecided && !proposal.isError && tabUser() === userId
+  const canDecide = decisionAllowed && !proposal.isFetching
   const stale = row?.operation === 'update' && row.current?.revision !== row.baseRevision
   const blankUsage = row ? hasBlankToolUsage(row) : false
   const categoryList = useTcCategories(userId, row?.projectId ?? '', row?.entity === 'tc')
@@ -848,7 +863,8 @@ export function ProposalPage({
             <div className="flex min-w-0 flex-col gap-4">
               <DecisionCard
                 row={row}
-                canDecide={canDecide}
+                decisionAllowed={decisionAllowed}
+                checking={proposal.isFetching}
                 permission={permission}
                 deciding={decision.isPending}
                 stale={stale}

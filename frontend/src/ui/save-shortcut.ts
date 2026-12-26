@@ -50,7 +50,7 @@ function reserveSubmit(form: HTMLFormElement, target: Element) {
  * 폼 안의 Ctrl/⌘+Enter를 한 곳에서 받아 제출을 요청한다. 저장할 수 없는 동안(`blocked`) 누른 것은 버리고,
  * 예약한 뒤 저장할 수 없게 되어도 버린다. 반환값은 `<form>`의 `onKeyDown`이다.
  */
-export function useSaveShortcut(blocked: boolean) {
+export function useSaveShortcut(blocked: boolean, onBlocked?: () => void) {
   const reservation = useRef<ReturnType<typeof reserveSubmit>>(undefined)
   useLayoutEffect(() => {
     if (blocked) reservation.current?.cancel()
@@ -64,7 +64,11 @@ export function useSaveShortcut(blocked: boolean) {
     // 포털로 띄운 창의 키 입력도 React 트리를 따라 폼까지 올라온다.
     if (!form.contains(target) || !target.matches(SHORTCUT_TARGETS)) return
     event.preventDefault()
-    if (event.repeat || blocked) return
+    if (event.repeat) return
+    if (blocked) {
+      onBlocked?.()
+      return
+    }
     const composing = event.nativeEvent.isComposing
     const reserved = reservation.current
     // 조합을 마치고 기다리는 중에 같은 단축키가 다시 오면 예약을 두고 뒤따르는 입력 뒤로 미룬다.

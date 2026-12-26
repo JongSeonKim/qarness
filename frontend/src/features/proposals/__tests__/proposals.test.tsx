@@ -20,6 +20,7 @@ import type {
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { environmentHandler, workloadHandler } from '@/test/environment'
+import { streams } from '@/test/event-source'
 import { forbidWrite, sessionsWithExpiry } from '@/test/forbidden-write'
 import { holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
@@ -3091,3 +3092,23 @@ test.each(sessionsWithExpiry.flatMap((session) => ['승인', '거절'].map((acti
     await check('이 제안을 처리할 권한이 없습니다.', '요청을 완료하지 못했습니다. 다시 시도하세요.')
   },
 )
+
+test.each([
+  { row: blankToolCreate, reason: '사용법이 비어 있어 승인할 수 없습니다.' },
+  { row: update, reason: '기준 리비전이 바뀌었습니다. 현재 내용과 비교하세요.' },
+  { row: tcCreate, reason: '삭제된 분류가 있어 승인할 수 없습니다. 판촉' },
+])('끊겨도 승인할 수 없는 이유를 유지한다 · $reason', async ({ row, reason }) => {
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(row)),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json<ToolListItem[]>([])),
+  )
+  show(`/proposals/${proposalId}`)
+  const approve = await screen.findByRole('button', { name: '승인' })
+  await waitFor(() => expect(approve).toHaveAccessibleDescription(reason))
+  await waitFor(() => expect(streams.current()?.opened).toBe(true))
+  streams.autoOpen = false
+  act(() => streams.current()?.fail())
+  await screen.findByText(/^서버 연결 끊김/)
+  expect(approve).toHaveAccessibleDescription(reason)
+  expect(approve).toBeDisabled()
+})

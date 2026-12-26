@@ -6,6 +6,7 @@ import { type MouseEvent, useEffect, useRef } from 'react'
 import { proposalList } from '@/api/proposals'
 import type { ProjectView } from '@/api/schema.gen'
 import { noProject } from '@/domain/project-messages'
+import { WriteLink } from '@/domain/write-link'
 import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/ui/empty'
 import { EmptyNotice } from '@/ui/empty-notice'
@@ -154,7 +155,7 @@ export function ProposalsPage({
       {!!projectsError && <p role="alert">{proposalError(projectsError)}</p>}
       {projects?.length === 0 && (
         <p>
-          {noProject(isAdmin)} {isAdmin && <Link to="/admin/projects/new">프로젝트 만들기</Link>}
+          {noProject(isAdmin)} {isAdmin && <WriteLink to="/admin/projects/new">프로젝트 만들기</WriteLink>}
         </p>
       )}
       {missingProject && projects?.length !== 0 && (

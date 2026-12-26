@@ -25,9 +25,12 @@ import {
 } from '@/api/catalog'
 import type { ManagedProject, ProjectDetail, TargetInput } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
-import { confirmSession, useEnvironment } from '@/domain/environment-context'
+import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
+import { useLive } from '@/domain/live-context'
+import { offlineButton } from '@/domain/offline-button'
 import { SessionCovered, useUnsent } from '@/domain/unsent'
+import { WriteLink } from '@/domain/write-link'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
@@ -174,9 +177,9 @@ export function Projects({ userId }: { userId: string }) {
         title="아직 프로젝트가 없습니다."
         description="프로젝트를 만든 뒤 테스트할 대상을 등록하세요."
         action={
-          <Button asChild>
-            <Link to="/admin/projects/new">프로젝트 만들기</Link>
-          </Button>
+          <WriteLink button="default" to="/admin/projects/new">
+            프로젝트 만들기
+          </WriteLink>
         }
       />
     )
@@ -231,9 +234,9 @@ export function Projects({ userId }: { userId: string }) {
       <div className="flex items-center justify-between gap-4">
         <h1>프로젝트</h1>
         {hasItems && (
-          <Button asChild>
-            <Link to="/admin/projects/new">프로젝트 만들기</Link>
-          </Button>
+          <WriteLink button="default" to="/admin/projects/new">
+            프로젝트 만들기
+          </WriteLink>
         )}
       </div>
       <div
@@ -262,17 +265,24 @@ export function NewProject({ userId }: { userId: string }) {
   const keyInput = useRef<HTMLInputElement>(null)
   const submitting = useRef(false)
   const mounted = useMountedRef()
+  const live = useLive()
   const { reloadSession } = useEnvironment()
+  const { writeBlocked, blockWrite } = useServerConnection()
   /** 지금 보내는 쓰기다. */
   const sending = useRef<UnsentAction>('create')
   const action = useMutation({
     mutationFn: async (form: FormData) => {
       let id = created
+      let lostDuringCreate = false
       if (id === null) {
+        // 생성 응답이 복구 뒤에 와도 이 제출에서 테스트 대상 요청은 이어 보내지 않는다.
+        const unsubscribe = live.subscribe(() => {
+          lostDuringCreate ||= live.state().lost
+        })
         id = (
-          await createProject({ name: formText(form, 'name'), key: formText(form, 'key') }).catch(
-            projectFailure(userId, reloadSession),
-          )
+          await createProject({ name: formText(form, 'name'), key: formText(form, 'key') })
+            .finally(unsubscribe)
+            .catch(projectFailure(userId, reloadSession))
         ).id
         setCreated(id)
         sending.current = 'save'
@@ -282,6 +292,7 @@ export function NewProject({ userId }: { userId: string }) {
       if (url) {
         // 만드는 사이 계정이 바뀌었거나 화면이 덮였으면 이어 보내지 않는다.
         if (!mayFollowUp(userId)) throw new AccountError('SESSION_EXPIRED', 0, 401)
+        if (lostDuringCreate || live.state().lost) return null
         await saveTargets(id, {
           expectedVersion: 0,
           targets: [{ name: formText(form, 'target'), url, kind: 'none' }],
@@ -291,7 +302,7 @@ export function NewProject({ userId }: { userId: string }) {
       return id
     },
     onSuccess: async (id) => {
-      if (!mounted.current || !keepsAccount(userId)) return
+      if (id === null || !mounted.current || !keepsAccount(userId)) return
       unsent.dismiss()
       await navigate({ to: '/admin/projects/$projectId', params: { projectId: id }, ignoreBlocker: true })
     },
@@ -303,6 +314,7 @@ export function NewProject({ userId }: { userId: string }) {
     },
   })
   const pending = action.isPending
+  const targetsDeferred = action.isSuccess && action.data === null
   // 만료로 거절된 쓰기는 다시 로그인한 뒤에 알린다.
   const failure = isSessionExpired(action.error) ? '' : catalogError(action.error)
   const keyError =
@@ -347,7 +359,7 @@ export function NewProject({ userId }: { userId: string }) {
             onChange={(event) => setDirty(hasInput(new FormData(event.currentTarget)))}
             onSubmit={(event) => {
               event.preventDefault()
-              if (submitting.current || pending) return
+              if (blockWrite() || submitting.current || pending) return
               submitting.current = true
               action.mutate(new FormData(event.currentTarget))
             }}
@@ -396,14 +408,18 @@ export function NewProject({ userId }: { userId: string }) {
                 </label>
               </div>
             </fieldset>
-            {action.isError && !keyError && (created !== null || failure !== '') && (
+            {(targetsDeferred || (action.isError && !keyError && (created !== null || failure !== ''))) && (
               <p role="alert">
                 {created ? '프로젝트를 만들었습니다. 테스트 대상만 다시 저장할 수 있습니다. ' : ''}
-                {failure}
+                {action.isError && failure}
               </p>
             )}
             <div className="flex items-center gap-3">
-              <Button aria-disabled={pending || undefined} className={lockedButtonClass}>
+              <Button
+                aria-disabled={pending || undefined}
+                className={lockedButtonClass}
+                {...(writeBlocked && !pending ? offlineButton() : undefined)}
+              >
                 {created ? '테스트 대상 저장' : '만들기'}
               </Button>
               {created && (
@@ -461,6 +477,7 @@ function Targets({
   const [conflict, setConflict] = useState<TargetsConflict | null>(null)
   const [accountOpen, setAccountOpen] = useState<number | null>(null)
   const { reloadSession } = useEnvironment()
+  const { writeBlocked, blockWrite } = useServerConnection()
   const submitting = useRef(false)
   const reloading = useRef(false)
   const mounted = useRef(true)
@@ -593,7 +610,7 @@ function Targets({
       className="stack"
       onSubmit={(event) => {
         event.preventDefault()
-        if (submitting.current || pending || conflictLocked) return
+        if (blockWrite() || submitting.current || pending || conflictLocked) return
         submitting.current = true
         focusOrigin.current = document.activeElement
         action.mutate({ version: baseVersion, targets })
@@ -756,6 +773,7 @@ function Targets({
           onClick={(event) => {
             if (pending || conflictLocked) event.preventDefault()
           }}
+          {...(writeBlocked && !pending && !conflictLocked ? offlineButton() : undefined)}
         >
           목록 저장
         </Button>
@@ -781,6 +799,7 @@ export function ProjectEditor({
   reloadSession: () => Promise<string | null>
 }) {
   const client = useQueryClient()
+  const { writeBlocked, blockWrite } = useServerConnection()
   const unsent = useUnsent(userId)
   const options = projectDetail(userId, projectId)
   const query = useQuery({ ...options, retry: false })
@@ -835,7 +854,7 @@ export function ProjectEditor({
   }
   function rename(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (submitting.current || mutation.isPending) return
+    if (blockWrite() || submitting.current || mutation.isPending) return
     submitting.current = true
     mutation.mutate(formText(new FormData(event.currentTarget), 'name'))
   }
@@ -877,6 +896,7 @@ export function ProjectEditor({
                     variant="outline"
                     aria-disabled={mutation.isPending || undefined}
                     className={lockedButtonClass}
+                    {...(writeBlocked && !mutation.isPending ? offlineButton('outline') : undefined)}
                   >
                     프로젝트 이름 저장
                   </Button>
