@@ -575,7 +575,8 @@ async def missing(db: AsyncSession, owner_id: UUID, generation: int, *, held: Co
 
 
 async def end_replaced(db: AsyncSession, owner_id: UUID, *, before: int, now: datetime) -> Changes:
-    # Interleave shared and write locks in round ID order to avoid deadlocks with other writers.
+    # Lock every round the replacement writes to here, in one ID-ordered pass. This includes rounds that only have
+    # offers closed or handed over later, because locking those in a second pass could deadlock with other writers.
     # Reread under lock so a run that ended while we waited keeps its outcome.
     kept = await launches_crud.kept_offers(db, owner_id, before=before)
     changing = {row.round_id: row.project_id for row in kept if row.run_status == 'running'}
