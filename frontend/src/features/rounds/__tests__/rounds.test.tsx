@@ -11,6 +11,7 @@ import { endpoint, item, project, projectB, setupCatalogServer, show, user } fro
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { returnToTab, roundChanged, streamPosition, streams } from '@/test/event-source'
+import { forbidWrite, sessions } from '@/test/forbidden-write'
 import { holdRequest } from '@/test/hold-response'
 import { chooseTableView, runRound, runTc } from '@/test/runs'
 
@@ -1264,3 +1265,39 @@ test('첫 TC를 선택하면 안내 자리를 유지하고 버튼 설명을 해�
   expect(hint).toBeEmptyDOMElement()
   expect(button).not.toHaveAccessibleDescription()
 })
+
+test.each(sessions)('회차 만들기가 거절되면 세션을 확인한다 · %s', async (session) => {
+  const { deny, check } = forbidWrite(server, user, session)
+  server.use(
+    http.get(path + '/round-options', () => HttpResponse.json(data)),
+    http.post(path + '/rounds', deny),
+  )
+  const { input } = show('/rounds/new')
+  await input.type(await screen.findByLabelText('SUT 버전'), 'v1')
+  await input.click(submit())
+  await check('회차 만들기 요청이 거절되었습니다. 다시 시도하세요.')
+})
+
+test.each(sessions.flatMap((session) => ['TC 추가', '담당자 변경'].map((action) => ({ action, session }))))(
+  '$action 요청이 거절되면 세션을 확인한다 · $session',
+  async ({ session, action }) => {
+    const { deny, check } = forbidWrite(server, user, session)
+    const adding = action === 'TC 추가'
+    const next = { userId: projectB.id, email: 'second@example.org' }
+    server.use(
+      views(),
+      http.get(path + '/round-options', () =>
+        HttpResponse.json<RoundOptions>({ ...data, assigneeCandidates: [...team, next] }),
+      ),
+      adding
+        ? http.post(endpoint('/rounds/' + row.roundId + '/cases'), deny)
+        : http.put(endpoint('/rounds/' + row.roundId + '/assignees'), deny),
+    )
+    const { input } = show('/rounds/12')
+    await input.click(await screen.findByRole('button', { name: action }))
+    const dialog = within(await screen.findByRole('dialog'))
+    await input.click(await dialog.findByRole('checkbox', { name: adding ? /QA-002/ : next.email }))
+    await input.click(dialog.getByRole('button', { name: adding ? action : '저장' }))
+    await check('저장 요청이 거절되었습니다. 다시 시도하세요.')
+  },
+)

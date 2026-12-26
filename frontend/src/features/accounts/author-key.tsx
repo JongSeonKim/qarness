@@ -11,6 +11,7 @@ import {
   tabUser,
 } from '@/api/accounts'
 import type { Issued } from '@/api/schema.gen'
+import { confirmSession, useEnvironment } from '@/domain/environment-context'
 import { AccountCard, cardTitleClass } from '@/features/accounts/account-card'
 import { Button } from '@/ui/button'
 import { formatShortDateTime } from '@/ui/date-time'
@@ -54,6 +55,7 @@ export function AuthorKey({
   const [notice, setNotice] = useState('')
   const pendingRef = useRef(false)
   const mountedRef = useRef(false)
+  const { reloadSession: confirmUserId } = useEnvironment()
   const sessionErrorRef = useRef<unknown>(null)
   const focusedWriteButton = useRef<HTMLButtonElement | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -183,8 +185,8 @@ export function AuthorKey({
         revalidateStatus()
       }
     } catch (error) {
-      pendingRef.current = false
-      setPending(false)
+      const session = await confirmSession(error, userId, confirmUserId)
+      if (session.state === 'left') return
       const code = error instanceof AccountError ? error.code : 'UNAVAILABLE'
       if (code === 'SESSION_EXPIRED' || code === 'PASSWORD_CHANGE_REQUIRED') {
         if (mountedRef.current || currentSessionUserId() === userId) {
@@ -192,14 +194,14 @@ export function AuthorKey({
           await refreshSession()
         }
       } else {
-        const message = writeFailureMessage(code)
+        const message = writeFailureMessage(session.state === 'failed' ? 'UNAVAILABLE' : code)
         if (mountedRef.current) {
           open(null)
           setFeedback(message)
-          revalidateStatus()
+          if (session.state !== 'failed') revalidateStatus()
         } else if (currentSessionUserId() === userId) {
           toast(message)
-          revalidateStatus()
+          if (session.state !== 'failed') revalidateStatus()
         }
       }
     } finally {

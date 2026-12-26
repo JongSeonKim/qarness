@@ -35,6 +35,14 @@ import { useMountedRef } from '@/ui/use-mounted-ref'
 
 import { CategoryCard } from './category-card'
 
+/** 세션을 확인하지 못한 경우에는 권한 안내 대신 저장 실패를 보인다. */
+function projectFailure(userId: string, reloadSession: () => Promise<string | null>) {
+  return async (error: Error): Promise<never> => {
+    const session = await confirmSession(error, userId, reloadSession)
+    throw session.state === 'failed' ? session.error : error
+  }
+}
+
 interface Refusal {
   icon: LucideIcon
   title: string
@@ -253,7 +261,11 @@ export function NewProject({ userId }: { userId: string }) {
     mutationFn: async (form: FormData) => {
       let id = created
       if (id === null) {
-        id = (await createProject({ name: formText(form, 'name'), key: formText(form, 'key') })).id
+        id = (
+          await createProject({ name: formText(form, 'name'), key: formText(form, 'key') }).catch(
+            projectFailure(userId, reloadSession),
+          )
+        ).id
         setCreated(id)
         sending.current = 'save'
         void client.invalidateQueries({ queryKey: projectList(userId).queryKey })
@@ -265,7 +277,7 @@ export function NewProject({ userId }: { userId: string }) {
         await saveTargets(id, {
           expectedVersion: 0,
           targets: [{ name: formText(form, 'target'), url, kind: 'none' }],
-        })
+        }).catch(projectFailure(userId, reloadSession))
         void client.invalidateQueries({ queryKey: managedProjects(userId).queryKey })
       }
       return id
@@ -275,7 +287,7 @@ export function NewProject({ userId }: { userId: string }) {
       await navigate({ to: '/admin/projects/$projectId', params: { projectId: id }, ignoreBlocker: true })
     },
     onError: (error) => {
-      if (!noteUnsent(error, userId, sending.current)) confirmSession(error, userId, reloadSession)
+      noteUnsent(error, userId, sending.current)
     },
     onSettled: () => {
       submitting.current = false
@@ -441,7 +453,10 @@ function Targets({
     return () => onDirtyChange(false)
   }, [dirty, onDirtyChange])
   const action = useMutation({
-    mutationFn: (body: TargetsDraft) => saveTargets(item.id, { expectedVersion: body.version, targets: body.targets }),
+    mutationFn: (body: TargetsDraft) =>
+      saveTargets(item.id, { expectedVersion: body.version, targets: body.targets }).catch(
+        projectFailure(userId, reloadSession),
+      ),
     onSuccess: (updated) => {
       client.setQueryData<ProjectDetail>(projectDetail(userId, item.id).queryKey, (current) =>
         !current
@@ -464,7 +479,6 @@ function Targets({
     },
     onError: (error, body) => {
       if (noteUnsent(error, userId, 'save')) return
-      confirmSession(error, userId, reloadSession)
       if (!(error instanceof AccountError) || error.code !== 'STALE_REVISION') return
       void client.invalidateQueries({ queryKey: projectDetail(userId, item.id).queryKey })
       if (!mounted.current) return
@@ -724,7 +738,7 @@ export function ProjectEditor({
   userId: string
   projectId: string
   sessionReadAt: number
-  reloadSession: () => Promise<void>
+  reloadSession: () => Promise<string | null>
 }) {
   const client = useQueryClient()
   const options = projectDetail(userId, projectId)
@@ -734,8 +748,9 @@ export function ProjectEditor({
   // 고치지 않은 칸은 `null`이라 다시 읽은 이름을 따른다.
   const [nameDraft, setNameDraft] = useState<string | null>(null)
   const mutation = useMutation({
-    mutationFn: (name: string) => renameProject(projectId, name),
+    mutationFn: (name: string) => renameProject(projectId, name).catch(projectFailure(userId, reloadSession)),
     onSuccess: (result, name) => {
+      if (!keepsAccount(userId)) return
       // 서버가 다듬은 이름을 보인다. 보낸 뒤 더 고친 입력은 둔다.
       setNameDraft((current) => (current === name ? result.name : current))
       const detailKey = projectDetail(userId, projectId).queryKey
@@ -749,7 +764,7 @@ export function ProjectEditor({
       void client.invalidateQueries({ queryKey: projectList(userId).queryKey })
     },
     onError: (error) => {
-      if (!noteUnsent(error, userId, 'save')) confirmSession(error, userId, reloadSession)
+      noteUnsent(error, userId, 'save')
     },
   })
   const failed = query.isError

@@ -17,6 +17,7 @@ import {
   show,
   user,
 } from '@/test/catalog-page'
+import { forbidWrite, sessions } from '@/test/forbidden-write'
 
 const server = setupCatalogServer()
 const failureMessage = '요청을 완료하지 못했습니다. 다시 시도하세요.'
@@ -35,7 +36,10 @@ async function fillDraft(input: ReturnType<typeof show>['input']) {
   await input.type(screen.getByLabelText('제목'), caseOutput.steps[0]!.title)
 }
 
-function dropFirstCreateResponse({ failReplay = false } = {}) {
+function dropFirstCreateResponse({
+  failReplay = false,
+  refuseReplay,
+}: { failReplay?: boolean; refuseReplay?: (args: { request: Request }) => Response } = {}) {
   const requests: { key: string | null; body: CaseInput; actor: string | null }[] = []
   const created = new Map<string, CaseInput>()
   server.use(
@@ -49,6 +53,7 @@ function dropFirstCreateResponse({ failReplay = false } = {}) {
         return HttpResponse.error()
       }
       if (JSON.stringify(body) !== JSON.stringify(created.get(key))) return rejected('REQUEST_CHANGED', 409)
+      if (refuseReplay) return refuseReplay({ request })
       return failReplay ? HttpResponse.error() : HttpResponse.json<CaseDetail>(caseOutput, { status: 201 })
     }),
     caseDetailResponse(),
@@ -196,4 +201,26 @@ test('편집으로 옮긴 미저장 입력은 계정을 바꾸면 사라진다',
   await input.click(screen.getByRole('button', { name: '로그인' }))
   expect(await screen.findByLabelText('이름')).toHaveValue(caseOutput.name)
   expect(router.state.location.pathname).toBe(`/tcs/${item.id}/edit`)
+})
+
+test.each(sessions)('이미 만든 TC의 번호 확인이 거절되면 세션을 확인한다 · %s', async (session) => {
+  const { deny, check } = forbidWrite(server, user, session)
+  const { requests } = dropFirstCreateResponse({ refuseReplay: deny })
+  const { input } = await startDraft()
+  const save = screen.getByRole('button', { name: '만들기' })
+  await input.click(save)
+  await screen.findByText(failureMessage)
+  await input.type(screen.getByLabelText('이름'), ' 수정')
+  await input.click(save)
+  await check('TC 목록 보기')
+  expect(requests).toHaveLength(3)
+  expect(requests[2]).toEqual(requests[0])
+})
+
+test.each(sessions)('TC 만들기가 거절되면 세션을 확인한다 · %s', async (session) => {
+  const { deny, check } = forbidWrite(server, user, session)
+  server.use(http.post(endpoint(caseEditor.listPath), deny))
+  const { input } = await startDraft()
+  await input.click(screen.getByRole('button', { name: '만들기' }))
+  await check('이 화면에 접근할 권한이 없습니다.', failureMessage)
 })

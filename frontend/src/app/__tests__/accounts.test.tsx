@@ -25,6 +25,7 @@ import { makeRouter } from '@/app/router'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { environmentHandler, workloadHandler } from '@/test/environment'
+import { forbidWrite, sessions } from '@/test/forbidden-write'
 import { holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 
@@ -302,33 +303,6 @@ test('내 정보 조회에서 세션이 만료되면 로그인 상태와 나머�
   expect(tabUser()).toBeNull()
   expect(client.getQueryData(['another-protected-query'])).toBeUndefined()
   expect(client.getMutationCache().getAll()).toEqual([])
-})
-
-test('다른 탭에서 계정을 바꾸면 현재 탭 쓰기를 새 계정으로 재전송하지 않는다', async () => {
-  const sent = vi.fn()
-  let signedIn = fullAdmin
-  sessionStorage.setItem('qarness-web:tab-user', adminId)
-  server.use(
-    http.get(endpoint('/me'), () => HttpResponse.json(signedIn)),
-    http.get(endpoint('/users'), () => HttpResponse.json(roster)),
-    http.post(endpoint('/users'), ({ request }) => {
-      sent(request.headers.get('X-QA-User'))
-      expect(request.headers.get('X-QA-User')).not.toBe(signedIn.id)
-      return HttpResponse.json<ContractError>(
-        { code: 'FORBIDDEN', reason: 'wrong account', retryable: false },
-        { status: 403 },
-      )
-    }),
-  )
-  const input = showRoute('/admin/users')
-  await input.click(await screen.findByRole('button', { name: '사용자 만들기' }))
-  const form = within(screen.getByRole('dialog', { name: '사용자 만들기' }))
-  await input.type(form.getByLabelText('이메일'), 'new@example.org')
-  signedIn = { ...fullAdmin, id: memberId, email: 'other@example.org' }
-  await input.click(form.getByRole('button', { name: '만들기' }))
-  expect(await form.findByRole('alert')).toHaveTextContent('권한이 없습니다')
-  await waitFor(() => expect(sent).toHaveBeenCalledExactlyOnceWith(adminId))
-  expect(tabUser()).toBe(adminId)
 })
 
 test('관리자 사용자 목록은 본인 표시와 재설정 동작, 만료 시각과 없음 낭독을 보인다', async () => {
@@ -3809,7 +3783,10 @@ test('A의 요청 중 세션이 B로 바뀌면 늦은 발급 성공은 토스트
   expect(document.body.innerHTML).not.toContain(issued.secret)
 })
 
-test('A의 요청 중 세션이 B로 바뀌면 늦은 세션 오류는 로그인 화면을 건드리지 않는다', async () => {
+test.each([
+  ['SESSION_EXPIRED', 401],
+  ['FORBIDDEN', 403],
+] as const)('A의 요청 중 세션이 B로 바뀌면 늦은 %s 응답은 로그인 화면을 건드리지 않는다', async (code, status) => {
   const keyPath = endpoint('/me/author-key')
   const postGate = holdResponse()
   let signedIn: CurrentUser = fullAdmin
@@ -3826,10 +3803,7 @@ test('A의 요청 중 세션이 B로 바뀌면 늦은 세션 오류는 로그인
       posts += 1
       if (posts === 1) {
         await postGate.pending
-        return HttpResponse.json<ContractError | Issued>(
-          { code: 'SESSION_EXPIRED', reason: 'expired', retryable: false },
-          { status: 401 },
-        )
+        return refusal(code, status)
       }
       return HttpResponse.json<ContractError | Issued>(
         {
@@ -4048,4 +4022,53 @@ test('쓰기 뒤 상태 조회가 실패해도 사용자가 초점을 옮겼으�
   expect(await within(panel).findByText('작성 키 상태를 불러오지 못했습니다.')).toBeVisible()
   await waitFor(() => expect(within(panel).getByRole('heading', { name: '작성 Agent 키' })).not.toHaveFocus())
   expect(currentField).toHaveFocus()
+})
+
+test.each(sessions)('사용자 만들기가 거절되면 세션을 확인하고 재전송하지 않는다 · %s', async (session) => {
+  const { deny, check } = forbidWrite(server, fullAdmin, session)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), () => HttpResponse.json(roster)),
+    http.post(endpoint('/users'), deny),
+  )
+  const input = showRoute('/admin/users')
+  await input.click(await screen.findByRole('button', { name: '사용자 만들기' }))
+  const form = within(screen.getByRole('dialog'))
+  await input.type(form.getByLabelText('이메일'), 'new@example.org')
+  await input.click(form.getByRole('button', { name: '만들기' }))
+  await check('이 사용자에 대해 작업할 권한이 없습니다.', '요청을 완료하지 못했습니다. 다시 시도하세요.')
+})
+
+test.each(sessions)('작성 키 발급이 거절되면 세션을 확인한다 · %s', async (session) => {
+  accountFixtures()
+  const { deny, check } = forbidWrite(server, fullAdmin, session)
+  server.use(http.post(endpoint('/me/author-key'), deny))
+  const input = showRoute('/account')
+  await input.click(await screen.findByRole('button', { name: '작성 키 발급' }))
+  await check(
+    '이 탭에서 다시 로그인한 뒤 시도하세요.',
+    '작성 키 요청을 완료하지 못했습니다. 상태를 확인한 뒤 다시 시도하세요.',
+  )
+})
+
+test.each(sessions)('암호 변경이 거절되면 세션을 확인한다 · %s', async (session) => {
+  accountFixtures()
+  const { deny, check } = forbidWrite(server, fullAdmin, session)
+  server.use(http.put(endpoint('/me/password'), deny))
+  const input = showRoute('/account')
+  await input.type(await screen.findByLabelText('현재 암호'), 'old-pass1')
+  await input.type(screen.getByLabelText('새 암호'), 'abcd1234')
+  await input.type(screen.getByLabelText('새 암호 확인'), 'abcd1234')
+  await input.click(screen.getByRole('button', { name: '암호 변경' }))
+  await check('암호를 바꾸지 못했습니다. 연결 상태를 확인한 뒤 다시 시도하세요.')
+})
+
+test.each(sessions)('로그아웃이 거절되면 세션을 확인한다 · %s', async (session) => {
+  accountFixtures()
+  const { deny, check } = forbidWrite(server, fullAdmin, session)
+  server.use(http.delete(endpoint('/session'), deny))
+  const input = showRoute('/account')
+  await input.click(await screen.findByRole('button', { name: '계정 메뉴' }))
+  await input.click(await screen.findByRole('menuitem', { name: '로그아웃' }))
+  await check('로그아웃하지 못했습니다. 다시 시도하세요.')
 })

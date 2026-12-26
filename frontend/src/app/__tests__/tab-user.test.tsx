@@ -430,3 +430,24 @@ test('다른 탭의 계정 전환을 세션 조회로 알면 이전 계정의 �
   expect(client.getQueryData(['author-key-status', ids.A])).toBeUndefined()
   expect(tabUser()).toBe(ids.A)
 })
+
+test('이전 계정의 로그아웃 성공이 늦게 와도 새로 로그인한 계정의 탭 ID를 지우지 않는다', async () => {
+  const received = holdResponse()
+  const response = holdResponse()
+  server.use(
+    http.delete(endpoint('/session'), async () => {
+      received.release()
+      await response.pending
+      return new HttpResponse(null, { status: 204 })
+    }),
+    http.post(endpoint('/login'), () => HttpResponse.json<LoginResult>({ userId: ids.B, mustChangePassword: false })),
+  )
+  resetTabUserPage()
+  sessionStorage.setItem(tabUserKey, ids.A)
+  const late = logout()
+  await received.pending
+  await login({ email: users.B.email, password: 'fixture-password' })
+  response.release()
+  await late
+  expect(tabUser()).toBe(ids.B)
+})

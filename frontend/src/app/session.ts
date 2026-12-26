@@ -22,6 +22,7 @@ import {
 } from '@/api/accounts'
 import type { CurrentUser } from '@/api/schema.gen'
 import { forgetWorkload } from '@/api/workload'
+import { confirmSession } from '@/domain/environment-context'
 
 const sessionKey = ['console-session'] as const
 
@@ -126,6 +127,8 @@ export function useSession(enabled = true) {
   /** 지금 계정의 ID를 다시 확인한다. `reload`와 달리 읽지 못하면 던진다. */
   async function confirmUserId() {
     if (isInputHeld()) return null
+    // 다른 계정의 세션을 이미 확인한 뒤에도 탭 ID는 이전 계정일 수 있다.
+    if (session.data?.state === 'full' && currentSessionUserId(client) !== session.data.user.id) return null
     await readNow()
     return currentSessionUserId(client)
   }
@@ -195,7 +198,13 @@ export function useSession(enabled = true) {
   /** 쓰던 입력을 버리고 로그인 화면을 연다. */
   const discard = () => end('anonymous')
   async function signOut() {
-    await logout()
+    const userId = tabUser()
+    try {
+      if (!(await logout())) return
+    } catch (error) {
+      if (userId) await confirmSession(error, userId, confirmUserId)
+      throw error
+    }
     await refresh()
   }
   return { query: session, refresh, reload, confirmUserId, expire, resume, confirmAccess, readAgain, discard, signOut }

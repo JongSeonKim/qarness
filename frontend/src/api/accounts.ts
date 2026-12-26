@@ -351,14 +351,18 @@ export async function login(input: Login) {
   return result
 }
 
+/** 로그아웃하는 사이 이 탭에서 다시 로그인했으면 새 계정은 그대로 둔다. */
 export async function logout() {
+  const sentIn = generation
   let answered!: () => void
   signingOut = new Promise((resolve) => {
     answered = resolve
   })
   try {
     await consoleRequest<void>('/session', 'DELETE')
+    if (sentIn !== generation) return false
     forgetTabUser('announced')
+    return true
   } finally {
     signingOut = null
     answered()

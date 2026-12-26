@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react'
 
-import { AccountError, keepsAccount } from '@/api/accounts'
+import { AccountError, keepsAccount, tabUser } from '@/api/accounts'
 import type { EnvironmentView, SavedProfile } from '@/api/schema.gen'
 
 /** 끊김 안내의 id다. 끊겨서 막은 조작은 `aria-describedby`로 이 안내를 가리킨다. */
@@ -38,11 +38,25 @@ export function useEnvironment() {
 
 /**
  * 서버는 권한이 없어도, 탭의 계정이 세션과 달라도 FORBIDDEN으로 답한다. 계정이 바뀌었는지 세션을 다시 읽는다.
+ * 다른 오류는 화면이 원래대로 처리한다. 확인 실패는 권한 부족으로 단정하지 않고 조회 오류를 돌려준다.
  * 쓰기를 보낸 `userId`가 이미 이 탭의 계정이 아니면 지금 계정의 세션은 건드리지 않는다.
  */
-export function confirmSession(error: unknown, userId: string, reloadSession: () => Promise<unknown>) {
-  if (!keepsAccount(userId)) return
-  if (error instanceof AccountError && error.code === 'FORBIDDEN') void reloadSession().catch(() => undefined)
+export async function confirmSession(
+  error: unknown,
+  userId: string,
+  reloadSession: EnvironmentStore['reloadSession'],
+): Promise<{ state: 'other' | 'same' | 'left' } | { state: 'failed'; error: Error }> {
+  const currentTabUser = tabUser()
+  if (currentTabUser !== null && currentTabUser !== userId) return { state: 'left' }
+  if (!(error instanceof AccountError) || error.code !== 'FORBIDDEN') return { state: 'other' }
+  if (!keepsAccount(userId)) return { state: 'left' }
+  try {
+    const current = await reloadSession()
+    return { state: current === userId && keepsAccount(userId) ? 'same' : 'left' }
+  } catch (cause) {
+    if (!keepsAccount(userId)) return { state: 'left' }
+    return { state: 'failed', error: cause instanceof Error ? cause : new Error() }
+  }
 }
 
 /** 서버 연결이 끊긴 동안 쓰기를 막을지 판단한다. */

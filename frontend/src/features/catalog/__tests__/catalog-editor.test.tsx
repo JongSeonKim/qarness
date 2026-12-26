@@ -32,6 +32,7 @@ import {
   user,
   visibilityRefetch,
 } from '@/test/catalog-page'
+import { forbidWrite, sessions } from '@/test/forbidden-write'
 import { holdRequest, holdResponse } from '@/test/hold-response'
 import { waitForProjects } from '@/test/wait-for-projects'
 
@@ -988,4 +989,29 @@ test.each(['저장', '덮어쓰기'])('감춘 TC 폼은 %s 요청을 보내지 �
   else fireEvent.click(within(form).getByText('내 수정으로 덮어쓰기'))
   await new Promise((resolve) => setTimeout(resolve, 50))
   expect(puts).toBe(sent)
+})
+
+test.each([caseEditor, toolEditor].flatMap((editor) => sessions.map((session) => ({ editor, session }))))(
+  '$editor.heading 저장이 거절되면 세션을 확인한다 · $session',
+  async ({ editor, session }) => {
+    const { deny, check } = forbidWrite(server, user, session)
+    server.use(caseDetailResponse(), toolDetailResponse(), http.put(endpoint(editor.detailPath), deny))
+    const { input } = await openEditor(editor)
+    await input.type(screen.getByLabelText('이름'), ' 수정')
+    await input.click(screen.getByRole('button', { name: '저장' }))
+    await check('이 화면에 접근할 권한이 없습니다.', '요청을 완료하지 못했습니다. 다시 시도하세요.')
+  },
+)
+
+test.each(sessions)('Tool 만들기가 거절되면 세션을 확인한다 · %s', async (session) => {
+  const { deny, check } = forbidWrite(server, user, session)
+  server.use(http.post(endpoint(toolEditor.listPath), deny))
+  const { input } = await openEditor({ path: '/tools/new?project=' + project.key, heading: '새 Tool' })
+  await input.type(screen.getByLabelText('이름'), '주문')
+  await input.type(screen.getByLabelText('용도'), '확인')
+  await input.click(screen.getByRole('combobox', { name: '실행에 필요한 브라우저' }))
+  await input.click(await screen.findByRole('option', { name: '불필요' }))
+  await input.type(screen.getByLabelText('사용법'), '실행')
+  await input.click(screen.getByRole('button', { name: '만들기' }))
+  await check('이 화면에 접근할 권한이 없습니다.', '요청을 완료하지 못했습니다. 다시 시도하세요.')
 })

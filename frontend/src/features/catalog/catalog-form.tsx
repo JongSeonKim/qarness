@@ -445,14 +445,15 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
     readConflict('retry')
   }
 
-  function handleSaveFailure(error: unknown) {
+  async function handleSaveFailure(error: unknown) {
     const stale = error instanceof AccountError && error.code === 'STALE_REVISION'
     if (stale) void invalidate()
     if (!mounted.current || noteUnsent(error, userId, creating ? 'create' : 'save')) return
-    confirmSession(error, userId, reloadSession)
+    const session = await confirmSession(error, userId, reloadSession)
+    if (session.state === 'left' || !mounted.current) return
     const handled = stale ? beginConflict() : (onError?.(error) ?? false)
     if (!handled) {
-      setActionError(error)
+      setActionError(session.state === 'failed' ? session.error : error)
       setFailureCount((count) => count + 1)
     }
   }
@@ -471,7 +472,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
       await invalidate()
       if (mounted.current && !onSaved?.(detail)) goToList(true)
     } catch (error) {
-      handleSaveFailure(error)
+      await handleSaveFailure(error)
     } finally {
       submitting.current = false
       if (mounted.current) setPending(false)
@@ -495,7 +496,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
       await invalidate()
       if (mounted.current) goToList(true)
     } catch (error) {
-      handleSaveFailure(error)
+      await handleSaveFailure(error)
     } finally {
       submitting.current = false
       if (mounted.current) setPending(false)

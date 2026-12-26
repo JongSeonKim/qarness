@@ -23,6 +23,7 @@ import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment } from '@/test/environment'
 import { roundChanged, streamPosition } from '@/test/event-source'
+import { forbidWrite, sessions } from '@/test/forbidden-write'
 import { holdRequest } from '@/test/hold-response'
 import { builtinProfile, chooseTableView, runAttempt as attempt, runDetail, runRound, runTc } from '@/test/runs'
 
@@ -1010,3 +1011,15 @@ test('「이 TC 실행」은 다른 TC의 선택을 바꾸지 않는다', async 
   expect(sent).toHaveLength(1)
   expect(screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' })).toBeChecked()
 })
+
+test.each(sessions.filter((session) => session !== '다른 계정'))(
+  '회차 프로필 저장이 거절되면 세션을 확인한다 · %s',
+  async (session) => {
+    serve()
+    const { deny, check } = forbidWrite(server, user, session)
+    server.use(http.put(myProfile, deny))
+    const page = await openRound()
+    await choose(page, /빠른 확인/)
+    await check(/저장하지 못해 이전 프로필로 되돌렸습니다/)
+  },
+)

@@ -14,6 +14,7 @@ import type { ContractError, CurrentUser, ProjectAssignments, ProjectView, UserA
 import { makeRouter } from '@/app/router'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { environmentHandler, workloadHandler } from '@/test/environment'
+import { forbidWrite, sessions } from '@/test/forbidden-write'
 import { holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 
@@ -1309,4 +1310,24 @@ test('권한 충돌 뒤 프로젝트 읽기가 실패하면 다시 시도로 두
     expectedProjectIds: [projectAId, projectBId],
     projectIds: [projectAId, projectBId, projectCId],
   })
+})
+
+test.each(sessions)('권한 저장이 거절되면 세션을 확인한다 · %s', async (session) => {
+  const { deny, check } = forbidWrite(server, fullAdmin, session)
+  server.use(http.put(endpoint('/users/' + secondId + '/role'), deny))
+  const { input } = show()
+  const dialog = await openMemberDialog(input, secondAccess.email)
+  await chooseRole(input, '관리자')
+  await input.click(dialog.getByRole('button', { name: '역할 저장' }))
+  await check('이 화면에 접근할 권한이 없습니다.', '요청을 완료하지 못했습니다. 다시 시도하세요.')
+})
+
+test.each(sessions)('프로젝트 접근 범위 저장이 거절되면 세션을 확인한다 · %s', async (session) => {
+  const { deny, check } = forbidWrite(server, fullAdmin, session)
+  server.use(http.put(endpoint('/users/' + secondId + '/projects'), deny))
+  const { input } = show()
+  const dialog = await openMemberDialog(input, secondAccess.email)
+  await input.click(dialog.getByRole('checkbox', { name: '프로젝트 B' }))
+  await input.click(dialog.getByRole('button', { name: '접근 범위 저장' }))
+  await check('이 화면에 접근할 권한이 없습니다.', '요청을 완료하지 못했습니다. 다시 시도하세요.')
 })

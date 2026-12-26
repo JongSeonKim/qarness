@@ -7,7 +7,7 @@ export const Route = createFileRoute('/admin/projects/$projectId')({
   component: function Screen() {
     const {
       query: { data, dataUpdatedAt },
-      reload,
+      confirmUserId,
     } = useSession()
     const { projectId } = Route.useParams()
     if (data?.state !== 'full') return null
@@ -18,7 +18,7 @@ export const Route = createFileRoute('/admin/projects/$projectId')({
         userId={data.user.id}
         projectId={projectId}
         sessionReadAt={dataUpdatedAt}
-        reloadSession={reload}
+        reloadSession={confirmUserId}
       />
     )
   },

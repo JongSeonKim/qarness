@@ -23,6 +23,7 @@ import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment, environmentHandler, workloadHandler } from '@/test/environment'
 import { environmentChanged } from '@/test/event-source'
+import { forbidWrite } from '@/test/forbidden-write'
 import { holdRequest, holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 import { approvalProgress as progress, approvalPrompt as prompt } from '@/test/pairing'
@@ -1463,4 +1464,15 @@ test('끝난 요청의 주소를 다시 열면 화면만 옮기고 연결 알림
     expect(screen.queryByRole('button', { name: '이전 PC 안내 닫기' })).not.toBeInTheDocument()
     again.view.unmount()
   }
+})
+
+test.each(['approve', 'cancel'])('PC 연결 %s 거절 뒤 세션을 읽지 못하면 실패를 알린다', async (kind) => {
+  const { deny, check } = forbidWrite(server, user, '조회 실패')
+  server.use(
+    http.get(pairingPath, () => HttpResponse.json(prompt())),
+    http.post(pairingPath + '/' + kind, deny),
+  )
+  showRoute('/daemon/connect?request=' + requestId)
+  fireEvent.click(await screen.findByRole('button', { name: kind === 'approve' ? '연결' : '취소' }))
+  await check('요청을 완료하지 못했습니다. 다시 시도하세요.')
 })

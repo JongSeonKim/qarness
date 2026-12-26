@@ -3,7 +3,7 @@ import { useState } from 'react'
 
 import { AccountError, isSessionFailure, tabUser } from '@/api/accounts'
 import { chooseRunProfile, type detail, uncertain } from '@/api/rounds'
-import { useEnvironment } from '@/domain/environment-context'
+import { confirmSession, useEnvironment } from '@/domain/environment-context'
 import { useMountedRef } from '@/ui/use-mounted-ref'
 
 import { rereadEnvironment } from './run-request'
@@ -21,23 +21,27 @@ export function useProfileSave(user: string, roundId: string, config: ReturnType
     if (state.status === 'saving' || tabUser() !== user) return
     setState({ status: 'saving', value })
     let failure: unknown
+    let switched = false
     try {
       await chooseRunProfile(roundId, { profileId: value }, crypto.randomUUID())
     } catch (error) {
+      const session = await confirmSession(error, user, reloadSession)
+      if (session.state === 'failed') {
+        if (active.current) setState({ status: 'failed' })
+        return
+      }
+      switched = session.state === 'left'
+      if (!switched && isSessionFailure(error)) {
+        const current = await reloadSession().catch(() => undefined)
+        switched = current !== undefined && current !== user
+      }
       failure = error
-    }
-    const code = failure instanceof AccountError ? failure.code : null
-    // 저장하는 사이 다른 탭에서 계정이 바뀌었을 수 있다. 다른 계정이면 그 계정의 값을 읽어 오지 않는다.
-    // 탭의 계정이 세션과 다르면 서버는 FORBIDDEN으로 답한다.
-    let switched = false
-    if (isSessionFailure(failure) || code === 'FORBIDDEN') {
-      const current = await reloadSession().catch(() => undefined)
-      switched = current !== undefined && current !== user
     }
     if (switched || tabUser() !== user) {
       if (active.current) setState({ status: 'idle' })
       return
     }
+    const code = failure instanceof AccountError ? failure.code : null
     if (code === 'PROFILE_UNAVAILABLE') rereadEnvironment(client, user)
     // 회차 버전이 그대로라 먼저 보낸 조회의 답을 거를 수 없으므로 취소하고 다시 읽는다.
     await client.cancelQueries({ queryKey: config.queryKey })

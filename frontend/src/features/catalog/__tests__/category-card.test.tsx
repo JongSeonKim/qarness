@@ -13,6 +13,7 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 import type { CategoryItem, ContractError, CurrentUser, ProjectDetail, ProjectView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { environmentHandler, workloadHandler } from '@/test/environment'
+import { forbidWrite, sessions } from '@/test/forbidden-write'
 import { holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 
@@ -517,4 +518,16 @@ test('거절 뒤 현재 사용자를 읽지 못해도 다시 시도하면 관리
   await input.click(screen.getByRole('button', { name: '다시 시도' }))
   const reopened = within(await screen.findByRole('region', { name: 'TC 분류' }))
   expect(await reopened.findByRole('button', { name: '주문 삭제' })).not.toHaveAttribute('aria-disabled')
+})
+
+test.each(
+  writes.flatMap((write) =>
+    sessions.filter((session) => session !== '같은 계정').map((session) => ({ ...write, session })),
+  ),
+)('분류 $action 요청이 거절되면 세션을 확인한다 · $session', async ({ session, path, method, run }) => {
+  const { deny, check } = forbidWrite(server, admin, session)
+  server.use(method(endpoint(path), deny))
+  const { card, input } = await openCard(() => [order])
+  await run(card, input)
+  await check('접근 권한이 없습니다.', '저장하지 못했습니다. 다시 시도하세요.')
 })

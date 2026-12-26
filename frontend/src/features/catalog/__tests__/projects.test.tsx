@@ -20,6 +20,7 @@ import type {
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { environmentHandler, workloadHandler } from '@/test/environment'
+import { forbidWrite, sessions } from '@/test/forbidden-write'
 import { holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 
@@ -2597,4 +2598,51 @@ test('테스트 대상을 되돌린 뒤 다른 곳의 변경을 다시 읽어도
   expect(await screen.findByDisplayValue('https://orders.example.invalid')).toBeVisible()
   await input.click(screen.getByRole('link', { name: '홈' }))
   await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+})
+
+test.each(sessions)('프로젝트 이름 저장이 거절되면 세션을 확인한다 · %s', async (session) => {
+  const { deny, check } = forbidWrite(server, admin, session)
+  server.use(
+    http.get(endpoint('/projects/' + projectId), () => HttpResponse.json(detail())),
+    http.post(endpoint('/projects/' + projectId), deny),
+  )
+  const { input } = show('/admin/projects/' + projectId)
+  await input.type(await screen.findByLabelText('프로젝트 이름'), ' 수정')
+  await input.click(screen.getByRole('button', { name: '이름 저장' }))
+  await check('이 화면에 접근할 권한이 없습니다.', '요청을 완료하지 못했습니다. 다시 시도하세요.')
+})
+
+test.each(sessions)('프로젝트 만들기가 거절되면 세션을 확인한다 · %s', async (session) => {
+  const { deny, check } = forbidWrite(server, admin, session)
+  server.use(
+    http.get(endpoint('/admin/projects'), () => HttpResponse.json([])),
+    http.post(endpoint('/projects'), deny),
+  )
+  const { input } = show('/admin/projects/new')
+  await input.type(await screen.findByLabelText('이름'), '주문')
+  await input.type(screen.getByLabelText('TC 번호 앞글자'), 'QA')
+  await input.click(screen.getByRole('button', { name: '만들기' }))
+  await check('이 화면에 접근할 권한이 없습니다.', '요청을 완료하지 못했습니다. 다시 시도하세요.')
+})
+
+test.each(sessions)('테스트 대상 저장이 거절되면 세션을 확인한다 · %s', async (session) => {
+  const { deny, check } = forbidWrite(server, admin, session)
+  const path = '/projects/' + projectId
+  server.use(
+    http.get(endpoint(path), () =>
+      HttpResponse.json(
+        detail({
+          sutTargets: {
+            version: 1,
+            targets: [{ name: 'orders', url: 'https://example.org', kind: 'none', testAccountRef: null }],
+          },
+        }),
+      ),
+    ),
+    http.post(endpoint(path + '/sut-targets'), deny),
+  )
+  const { input } = show('/admin' + path)
+  await input.type(await screen.findByLabelText('SUT 주소'), '/new')
+  await input.click(screen.getByRole('button', { name: '테스트 대상 저장' }))
+  await check('이 화면에 접근할 권한이 없습니다.', '요청을 완료하지 못했습니다. 다시 시도하세요.')
 })

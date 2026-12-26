@@ -28,6 +28,7 @@ import {
 import type { CaseDetail, CaseInput, ProjectView } from '@/api/schema.gen'
 import { categoryKey, categoryLabel, DELETED_CATEGORY_MESSAGE, sortCategories } from '@/domain/category'
 import { DefinitionDiff } from '@/domain/definition-diff'
+import { confirmSession, useEnvironment } from '@/domain/environment-context'
 import { useTcCategories } from '@/domain/tc-categories'
 import {
   CatalogEditLookup,
@@ -180,6 +181,7 @@ function CaseForm({
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const draftScope = useContext(CaseDraftContext)
+  const { reloadSession } = useEnvironment()
   const createRequest = useRef<AbortController | null>(null)
   const createToastId = useId()
   useEffect(
@@ -356,7 +358,9 @@ function CaseForm({
         if (first) {
           try {
             detail = await createCase(project.id, first.input, createKey, controller.signal)
-          } catch {
+          } catch (replayError) {
+            const session = await confirmSession(replayError, userId, reloadSession)
+            if (session.state === 'left') throw error
             // 만들었다는 응답은 받았으므로 번호 없이 안내한다.
           }
         }

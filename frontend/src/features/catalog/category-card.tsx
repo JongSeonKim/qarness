@@ -4,11 +4,12 @@ import { PencilIcon, Trash2Icon } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { AccountError, isAccessDenied } from '@/api/accounts'
+import { AccountError, isAccessDenied, keepsAccount } from '@/api/accounts'
 import { createCategory, deleteCategory, renameCategory, tcCategories } from '@/api/catalog'
 import { uncertain } from '@/api/rounds'
 import type { CategoryItem } from '@/api/schema.gen'
 import { categoryError, categoryKey, categoryLabel, cleanCategory, sortCategories } from '@/domain/category'
+import { confirmSession } from '@/domain/environment-context'
 import { useTcCategories } from '@/domain/tc-categories'
 import { CatalogRefusalNotice } from '@/features/catalog/catalog-notice'
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
@@ -98,7 +99,7 @@ export function CategoryCard({
   projectId: string
   /** 현재 사용자를 마지막으로 읽은 시각. */
   sessionReadAt: number
-  reloadSession: () => Promise<void>
+  reloadSession: () => Promise<string | null>
   /** 화면을 떠날 때의 확인은 프로젝트 상세가 한 번에 묻는다. */
   onDirtyChange: (dirty: boolean) => void
 }) {
@@ -116,7 +117,7 @@ export function CategoryCard({
   const [removal, setRemoval] = useState<{ item: CategoryItem; position: number } | null>(null)
   const [removalError, setRemovalError] = useState('')
   const [deleting, setDeleting] = useState(false)
-  const [refusal, setRefusal] = useState<{ error: unknown; readAt: number } | null>(null)
+  const [refusal, setRefusal] = useState<{ error: unknown; readAt: number; failed?: boolean } | null>(null)
   // 쓰기가 거절되면 그 뒤에 현재 사용자를 다시 읽을 때까지 관리 조작을 막는다. 목록 조회 성공은 관리 권한을 뜻하지 않는다.
   const locked = refusal?.readAt === sessionReadAt
   const latestReadAt = useRef(sessionReadAt)
@@ -217,11 +218,15 @@ export function CategoryCard({
   }
 
   function refuse(error: unknown) {
-    setRefusal({ error, readAt: latestReadAt.current })
+    const refused = { error, readAt: latestReadAt.current }
+    setRefusal(refused)
     discardOpen()
     pendingFocus.current = 'refusal'
-    invalidate()
-    void reloadSession()
+    void confirmSession(error, userId, reloadSession).then((session) => {
+      if (session.state === 'same') invalidate()
+      if (session.state === 'failed')
+        setRefusal((current) => (current === refused ? { ...current, failed: true } : current))
+    })
   }
 
   /** 쓰기 뒤에 시작한 조회가 성공했을 때의 목록만 돌려준다. */
@@ -258,13 +263,14 @@ export function CategoryCard({
       finish('add')
     }
     try {
-      complete(
-        draft.id
-          ? await renameCategory(projectId, draft.id, { name, expectedName: draft.expectedName })
-          : await createCategory(projectId, { name }),
-      )
+      const saved = draft.id
+        ? await renameCategory(projectId, draft.id, { name, expectedName: draft.expectedName })
+        : await createCategory(projectId, { name })
+      if (!keepsAccount(userId)) return
+      complete(saved)
       invalidate()
     } catch (error) {
+      if (!keepsAccount(userId)) return
       const code = error instanceof AccountError ? error.code : null
       if (code === 'FORBIDDEN') {
         refuse(error)
@@ -335,6 +341,7 @@ export function CategoryCard({
         expectedName: item.name,
         expectedTcCount: item.tcCount,
       })
+      if (!keepsAccount(userId)) return
       toast(
         `${quoted(item.name)}${particle(item.name, '을')} 삭제했습니다.` +
           (result.removedCount ? ` TC ${result.removedCount}개에서 이 분류가 빠졌습니다.` : ''),
@@ -342,6 +349,7 @@ export function CategoryCard({
       done()
       invalidate()
     } catch (error) {
+      if (!keepsAccount(userId)) return
       const code = error instanceof AccountError ? error.code : null
       if (code === 'FORBIDDEN') {
         refuse(error)
@@ -482,7 +490,11 @@ export function CategoryCard({
       )}
       {(listRefused || refusal) && (
         <div ref={refusalArea} tabIndex={-1} className="outline-none">
-          <CatalogRefusalNotice error={listRefused ? list.error : refusal?.error} />
+          {!listRefused && refusal?.failed ? (
+            <p role="alert">{failedMessage}</p>
+          ) : (
+            <CatalogRefusalNotice error={listRefused ? list.error : refusal?.error} />
+          )}
         </div>
       )}
       {listRefused ? null : !list.data ? (

@@ -3,7 +3,7 @@ import { useRef } from 'react'
 
 import { AccountError, isUnreachable, tabUser } from '@/api/accounts'
 import { environmentQuery } from '@/api/daemon'
-import { useEnvironment } from '@/domain/environment-context'
+import { confirmSession, useEnvironment } from '@/domain/environment-context'
 
 const unansweredWrite = '저장 결과를 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.'
 
@@ -39,6 +39,7 @@ export function useSettingsWrite() {
   async function send<T>(content: unknown, write: (key: string) => Promise<T>) {
     const fingerprint = JSON.stringify(content)
     if (attempt.current?.fingerprint !== fingerprint) attempt.current = { fingerprint, key: crypto.randomUUID() }
+    switched.current = false
     startedAs.current = tabUser()
     try {
       const result = await write(attempt.current.key)
@@ -47,18 +48,16 @@ export function useSettingsWrite() {
     } catch (error) {
       const code = refusalCode(error)
       if (code === 'REQUEST_CHANGED') attempt.current = null
-      // 탭의 계정이 세션과 다르면 서버는 FORBIDDEN으로 답한다. 무엇을 읽기 전에 세션부터 확인한다.
-      if (code === 'FORBIDDEN') {
-        if ((await reloadSession()) !== userId) switched.current = true
-        else if (tabUser() !== userId) throw new AccountError('WRONG_OWNER', 0, 403)
-      }
+      const session = await confirmSession(error, userId, reloadSession)
+      if (session.state === 'left') switched.current = true
+      if (session.state === 'failed') throw session.error
       throw error
     }
   }
 
   /** 칩, 현황, 홈이 함께 쓰는 조회를 다시 읽는다. 새로 읽지 못했으면 undefined다. */
   async function reread() {
-    if (switched.current) return undefined
+    if (switched.current || tabUser() !== userId) return undefined
     const { queryKey } = environmentQuery(userId)
     const before = client.getQueryState(queryKey)?.dataUpdateCount ?? 0
     await client.invalidateQueries({ queryKey })

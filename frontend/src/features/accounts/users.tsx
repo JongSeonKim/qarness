@@ -2,13 +2,13 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { AccountError, createUser, disableUser, reactivateUser, reissuePassword } from '@/api/accounts'
+import { AccountError, createUser, disableUser, reactivateUser, reissuePassword, tabUser } from '@/api/accounts'
 import { projectList } from '@/api/catalog'
 import type { TemporaryPassword, User } from '@/api/schema.gen'
 import { userRoster } from '@/api/user-roster'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { ConnectionNotice } from '@/domain/connection-notice'
-import { useEnvironment } from '@/domain/environment-context'
+import { confirmSession, useEnvironment } from '@/domain/environment-context'
 import { offlineButton } from '@/domain/offline-button'
 import { roleLabel } from '@/domain/role-label'
 import { AccessDenied } from '@/ui/access-denied'
@@ -112,7 +112,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   const { queryKey } = rosterOptions
   const roster = useQuery(rosterOptions)
   const { blocked, refusal } = useAccessBlocked(queryKey, roster)
-  const { disconnected } = useEnvironment()
+  const { disconnected, reloadSession } = useEnvironment()
   const [intent, setIntent] = useState<Intent | null>(null)
   const projects = useQuery({ ...projectList(userId), enabled: intent?.type === 'create', retry: false })
   const [error, setError] = useState('')
@@ -217,20 +217,23 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
       const email = formText(form, 'email')
       const projectIds = form.getAll('project').map(String)
       const value = await createUser(projectIds.length ? { email, projectIds } : { email })
+      if (tabUser() !== userId) return
       open({ type: 'result', action: 'create', value, email })
     } else {
       const { action, user } = current
       const version = { expectedVersion: user.version }
       if (action === 'disable') {
         await disableUser(user.userId, version)
+        if (tabUser() !== userId) return
         // 행의 버튼이 바뀐 뒤에 닫아야 그 버튼으로 초점이 간다.
-        if ((await reloadRoster()) === 'session') return
+        if ((await reloadRoster()) === 'session' || tabUser() !== userId) return
         returnFocus.current = `status:${user.userId}`
         open(null)
         toast('사용자를 비활성화했습니다.')
         return
       }
       const value = await (action === 'reset' ? reissuePassword : reactivateUser)(user.userId, version)
+      if (tabUser() !== userId) return
       open({ type: 'result', action, value, email: user.email })
     }
     void queryClient.invalidateQueries({ queryKey })
@@ -253,6 +256,8 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
     try {
       await send(current, new FormData(event.currentTarget))
     } catch (error) {
+      const session = await confirmSession(error, userId, reloadSession)
+      if (session.state === 'left') return
       const code = errorCode(error)
       if (current.type === 'create' && code === 'EMAIL_IN_USE') {
         setEmailError('이미 사용 중인 이메일입니다.')
@@ -267,7 +272,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
         if ((await reloadRoster()) !== 'session') closeAsStale()
       } else if (await handleSessionEnd(code)) {
         return
-      } else if (code === 'FORBIDDEN') {
+      } else if (session.state === 'same') {
         setError('이 사용자에 대해 작업할 권한이 없습니다.')
       } else {
         setError('요청을 완료하지 못했습니다. 다시 시도하세요.')
