@@ -1,8 +1,10 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import { Inbox } from 'lucide-react'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent, ReactNode, Ref } from 'react'
 import { useEffect, useRef, useState } from 'react'
 
+import { AccountError } from '@/api/accounts'
 import { catalogDetailQuery, catalogError, testCases, tools } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
 import type { CaseDetail, CatalogItem, ProjectView, StepView, ToolDetail, ToolListItem } from '@/api/schema.gen'
@@ -12,12 +14,13 @@ import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
 import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
+import { EmptyNotice } from '@/ui/empty-notice'
 import { SectionCard } from '@/ui/section-card'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { CaseHistoryCard } from './case-history'
 import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from './catalog-edit-page'
-import type { CatalogKind } from './catalog-notice'
+import { type CatalogKind, CatalogMissingDetailNotice } from './catalog-notice'
 import { isCatalogAccessDenied } from './catalog-refusal'
 import {
   clearRevisionTransition,
@@ -31,6 +34,13 @@ interface DetailPageProps extends CatalogProjectProps {
   revision: number | undefined
   from: number | undefined
   to: number | undefined
+}
+
+function missingDetailNotice(error: unknown, kind: CatalogKind, project: string, revision?: number) {
+  if (!(error instanceof AccountError)) return null
+  // 저장 버전 조회의 404는 저장 버전 안내를 사용한다.
+  if (error.status !== 422 && (error.status !== 404 || revision !== undefined)) return null
+  return <CatalogMissingDetailNotice kind={kind} project={project} />
 }
 
 export function CaseDetailPage({
@@ -96,6 +106,7 @@ function CaseDetailQuery({
       queryKey={options.queryKey}
       query={selected}
       item={selected.data}
+      renderMissing={(error) => missingDetailNotice(error, 'tc', project.key, revision)}
       renderForm={(current) => (
         <CaseDetail
           key={`${current.id}:${current.revision}`}
@@ -175,6 +186,7 @@ function ToolDetailQuery({
       queryKey={options.queryKey}
       query={selected}
       item={selected.data}
+      renderMissing={(error) => missingDetailNotice(error, 'tool', project.key, revision)}
       renderForm={(current) => (
         <ToolDetail
           key={`${current.id}:${current.revision}`}
@@ -424,6 +436,8 @@ function VersionCompareCard(props: VersionCompareProps) {
   let content: ReactNode
   if (props.from === props.to) {
     content = <p className="text-sm leading-5">서로 다른 저장 버전을 고르세요</p>
+  } else if (error instanceof AccountError && error.code === 'NOT_FOUND') {
+    content = <EmptyNotice icon={Inbox} title={catalogError(error)} role="alert" bordered={false} />
   } else if (error !== null) {
     content = isCatalogAccessDenied(error) ? (
       <p role="alert" className="text-sm leading-5">

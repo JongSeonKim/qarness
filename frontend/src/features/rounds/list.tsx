@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { ChevronDown, InboxIcon, Play } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { AccountError } from '@/api/accounts'
 import { detail, roundList } from '@/api/rounds'
 import type { RoundView } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
@@ -318,8 +319,13 @@ export function RoundDetail({ user, project, no, id, run }: Scope & { no: string
     if (row?.roundId && !openedRun) heading.current?.focus()
     if (blocked && document.activeElement === document.body) refusal.current?.focus()
   }, [blocked, openedRun, row?.roundId])
+  const missing = refused instanceof AccountError && refused.code === 'NOT_FOUND'
   const message = blocked ? (
-    <div tabIndex={-1} ref={refusal} className="outline-none focus-visible:outline-none">
+    <div
+      tabIndex={-1}
+      ref={refusal}
+      className={`outline-none focus-visible:outline-none ${missing ? 'flex flex-1 flex-col' : ''}`}
+    >
       <Refusal error={refused} />
     </div>
   ) : !row ? (
@@ -331,7 +337,7 @@ export function RoundDetail({ user, project, no, id, run }: Scope & { no: string
   ) : null
   return (
     <>
-      {message && <div className="stack px-6 py-6">{message}</div>}
+      {message && <div className={`stack px-6 py-6 ${missing ? 'flex-1' : ''}`}>{message}</div>}
       {row && (
         <RoundRuns
           key={row.roundId}
