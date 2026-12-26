@@ -45,6 +45,7 @@ export function CatalogEditLookup<T>({
   queryKey,
   item,
   keepInput = false,
+  onRetry,
   renderMissing,
   renderForm,
 }: {
@@ -53,6 +54,8 @@ export function CatalogEditLookup<T>({
   item: T | undefined
   /** 접근이 거절되면 폼을 없애지 않고 감춰, 다시 확인된 뒤 입력하던 값을 되살린다. */
   keepInput?: boolean
+  /** 다시 시도할 때 항목과 함께 다시 읽을 것이 있으면 읽는다. */
+  onRetry?: () => void
   renderMissing?: (error: unknown) => ReactNode
   renderForm: (item: T, withheld: boolean) => ReactNode
 }) {
@@ -64,6 +67,7 @@ export function CatalogEditLookup<T>({
   function retry(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
     void query.refetch({ cancelRefetch: false })
+    onRetry?.()
     // 감춘 폼에서 함께 실패한 조회도 같이 다시 읽는다.
     if (keepInput)
       void client.refetchQueries(

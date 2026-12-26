@@ -199,3 +199,44 @@ test.each([403, 503])('홈은 다시 시도에 %i 뒤 버튼이 사라지면 화
     expect(screen.getByRole('heading', { name: '홈', level: 1 })).toHaveFocus()
   }
 })
+
+test('홈 조회는 회차 목록을 기다리지 않고 함께 나가며, 홈을 보일 때 다시 읽지 않는다', async () => {
+  const lists = holdResponse()
+  let reads = 0
+  ready(() => {
+    reads += 1
+    return {}
+  })
+  server.use(
+    http.get(endpoint(`/projects/${project.id}/execution-view`), async ({ request }) => {
+      if (new URL(request.url).searchParams.get('screen') !== 'S4') return
+      await lists.pending
+    }),
+  )
+  show('/')
+
+  await waitFor(() => expect(reads).toBe(1))
+  expect(screen.getByText('시작 상태를 확인하는 중')).toBeVisible()
+
+  lists.release()
+  expect(await card('내 처리할 일 0건')).toBeVisible()
+  expect(reads).toBe(1)
+})
+
+test('체크리스트를 보인 뒤 다시 연 홈의 읽기가 실패하면 미리 읽은 빈 홈을 보이지 않는다', async () => {
+  let created: RoundView[] = []
+  ready(
+    () => (created.length ? refusal('UNAVAILABLE', 503) : {}),
+    () => created,
+  )
+  const { queryClient, input, router } = show('/')
+  await screen.findByRole('heading', { name: '시작 체크리스트' })
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+
+  await router.navigate({ to: '/rounds' })
+  created = [round(12)]
+  await input.click(await screen.findByRole('link', { name: '홈' }))
+
+  expect(await screen.findByRole('alert')).toBeVisible()
+  expect(screen.queryByText('아직 회차가 없습니다.')).not.toBeInTheDocument()
+})
