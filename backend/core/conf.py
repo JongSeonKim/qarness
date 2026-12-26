@@ -109,22 +109,12 @@ class Settings(BaseSettings):
     S3_SECRET_ACCESS_KEY: SecretStr | None = Field(default=None, repr=False)
 
     ##################################################
-    # Runs
-    ##################################################
-
-    RUN_INACTIVITY_MINUTES: int = Field(default=30, ge=1)
-    RUN_MAX_CONCURRENT_PER_USER: int = Field(default=4, ge=1, le=16)
-
-    ##################################################
     # Authentication
     ##################################################
 
     JWT_SIGNING_KEY: SecretStr | None = Field(default=None, repr=False)
     JWT_PREVIOUS_SIGNING_KEY: SecretStr | None = Field(default=None, repr=False)
-    JWT_ACCESS_MINUTES: int = Field(default=15, ge=1, le=60)
-    JWT_REFRESH_DAYS: int = Field(default=7, ge=1, le=30)
     JWT_SESSION_MAX_DAYS: int = Field(default=30, ge=7, le=90)
-    API_TOKEN_LAST_USED_THROTTLE_SECONDS: int = Field(default=60, ge=0)
     COOKIE_SECURE: bool = False
 
     @property

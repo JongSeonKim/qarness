@@ -240,7 +240,7 @@ def _png_text(name: str, data: bytes, room: int | None) -> tuple[str | None, int
 
 def _png_texts(raw: bytes) -> list[str]:
     pos, seen = 8, []
-    texts: list[str | None] = []
+    texts: list[str] = []
     room: int | None = _INFLATED_MAX_BYTES
     while pos < len(raw):
         kind, data, pos = _png_chunk(raw, pos, seen)
@@ -248,14 +248,15 @@ def _png_texts(raw: bytes) -> list[str]:
         name = kind.decode('latin-1')
         if name in _PNG_TEXT_CHUNKS:
             text, room = _png_text(name, data, room)
-            texts.append(text)
+            if text is not None:
+                texts.append(text)
         elif name not in _PNG_NOT_SCANNED:
             texts.append(data.decode('latin-1'))
     if b'IDAT' not in seen or seen[-1] != b'IEND':
         raise _DamagedError
-    if None in texts:
+    if room is None:
         raise _UncheckedError
-    return [text for text in texts if text is not None]
+    return texts
 
 
 def classify_file(form: FileForm, raw: bytes) -> FileVerdict:
