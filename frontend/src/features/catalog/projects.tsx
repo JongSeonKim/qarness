@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { ChevronLeft, Clock, InboxIcon, type LucideIcon, TriangleAlert } from 'lucide-react'
-import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
 import {
   AccountError,
@@ -29,6 +30,7 @@ import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
 import { formText, lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
+import { revealErrorInMain } from '@/ui/main-scroll'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 import { useMountedRef } from '@/ui/use-mounted-ref'
@@ -252,6 +254,7 @@ export function NewProject({ userId }: { userId: string }) {
   const [created, setCreated] = useState<string | null>(null)
   const [dirty, setDirty] = useState(false)
   const container = useRef<HTMLDivElement>(null)
+  const keyInput = useRef<HTMLInputElement>(null)
   const submitting = useRef(false)
   const mounted = useMountedRef()
   const { reloadSession } = useEnvironment()
@@ -296,6 +299,13 @@ export function NewProject({ userId }: { userId: string }) {
   const pending = action.isPending
   // 만료로 거절된 쓰기는 다시 로그인한 뒤에 알린다.
   const failure = isSessionExpired(action.error) ? '' : catalogError(action.error)
+  const keyError =
+    created === null && action.error instanceof AccountError && action.error.code === 'PROJECT_KEY_TAKEN' ? failure : ''
+  useLayoutEffect(() => {
+    if (!keyError || !keyInput.current) return
+    keyInput.current.focus({ preventScroll: true })
+    revealErrorInMain(keyInput.current, document.getElementById('project-key-error'))
+  }, [keyError])
   const refusal = refusalNotice(access.error)
   const accessError = access.isError && !refusal
   const showForm = !blocked && access.data !== undefined
@@ -331,7 +341,7 @@ export function NewProject({ userId }: { userId: string }) {
             onChange={(event) => setDirty(hasInput(new FormData(event.currentTarget)))}
             onSubmit={(event) => {
               event.preventDefault()
-              if (submitting.current) return
+              if (submitting.current || pending) return
               submitting.current = true
               action.mutate(new FormData(event.currentTarget))
             }}
@@ -344,6 +354,7 @@ export function NewProject({ userId }: { userId: string }) {
             <label>
               TC 번호 앞글자
               <Input
+                ref={keyInput}
                 name="key"
                 pattern="[A-Z][A-Z0-9]{1,11}"
                 minLength={2}
@@ -351,9 +362,18 @@ export function NewProject({ userId }: { userId: string }) {
                 required
                 readOnly={created !== null}
                 disabled={pending}
-                aria-describedby="project-key-help"
+                aria-invalid={!!keyError || undefined}
+                aria-describedby={keyError ? 'project-key-error project-key-help' : 'project-key-help'}
+                onChange={() => {
+                  if (keyError) action.reset()
+                }}
               />
             </label>
+            {keyError && (
+              <p id="project-key-error" role="alert" className="text-destructive">
+                {keyError}
+              </p>
+            )}
             <p id="project-key-help" className="text-muted-foreground text-xs leading-4">
               영문 대문자로 시작 · 대문자와 숫자 2~12자 · 생성 후 변경 불가
             </p>
@@ -370,14 +390,16 @@ export function NewProject({ userId }: { userId: string }) {
                 </label>
               </div>
             </fieldset>
-            {action.isError && (created !== null || failure !== '') && (
+            {action.isError && !keyError && (created !== null || failure !== '') && (
               <p role="alert">
                 {created ? '프로젝트를 만들었습니다. 테스트 대상만 다시 저장할 수 있습니다. ' : ''}
                 {failure}
               </p>
             )}
             <div className="flex items-center gap-3">
-              <Button disabled={pending}>{created ? '테스트 대상 저장' : '만들기'}</Button>
+              <Button aria-disabled={pending || undefined} className={lockedButtonClass}>
+                {created ? '테스트 대상 저장' : '만들기'}
+              </Button>
               {created && (
                 <Link to="/admin/projects/$projectId" params={{ projectId: created }}>
                   프로젝트 열기
@@ -438,6 +460,8 @@ function Targets({
   const focusReloaded = useRef(false)
   const heading = useRef<HTMLHeadingElement>(null)
   const reloadButton = useRef<HTMLButtonElement>(null)
+  const addButton = useRef<HTMLButtonElement>(null)
+  const removeButtons = useRef(new Map<number, HTMLButtonElement>())
   useEffect(() => {
     mounted.current = true
     return () => {
@@ -476,6 +500,7 @@ function Targets({
       if (!mounted.current) return
       setDraft(null)
       setConflict(null)
+      if (keepsAccount(userId)) toast('테스트 대상 목록을 저장했습니다.')
     },
     onError: (error, body) => {
       if (noteUnsent(error, userId, 'save')) return
@@ -664,6 +689,10 @@ function Targets({
           )}
           <div>
             <Button
+              ref={(button) => {
+                if (button) removeButtons.current.set(index, button)
+                else removeButtons.current.delete(index)
+              }}
               variant="outline"
               type="button"
               disabled={pending}
@@ -673,6 +702,11 @@ function Targets({
                 if (conflictLocked) {
                   event.preventDefault()
                   return
+                }
+                // 인덱스로 그리는 중간 행은 다음 대상의 버튼으로 그대로 이어진다.
+                if (index === targets.length - 1 && event.currentTarget === document.activeElement) {
+                  const next = removeButtons.current.get(index - 1) ?? addButton.current
+                  next?.focus()
                 }
                 updateTargets((old) => old.filter((_, i) => i !== index))
               }}
@@ -684,6 +718,7 @@ function Targets({
       ))}
       <div className="flex gap-3">
         <Button
+          ref={addButton}
           variant="outline"
           type="button"
           disabled={pending}
@@ -700,20 +735,18 @@ function Targets({
           대상 추가
         </Button>
         <Button
-          disabled={pending}
-          aria-disabled={conflictLocked || undefined}
+          aria-disabled={pending || conflictLocked || undefined}
           className={lockedButtonClass}
           onClick={(event) => {
-            if (conflictLocked) event.preventDefault()
+            if (pending || conflictLocked) event.preventDefault()
           }}
         >
-          테스트 대상 저장
+          목록 저장
         </Button>
       </div>
       {action.isError && !staleError && !isSessionExpired(action.error) && (
         <p role="alert">{catalogError(action.error)}</p>
       )}
-      {action.isSuccess && !conflictLocked && <p role="status">테스트 대상을 저장했습니다.</p>}
     </form>
   )
 }
@@ -736,6 +769,8 @@ export function ProjectEditor({
   const query = useQuery({ ...options, retry: false })
   const { denied, blocked } = useAccessBlocked(options.queryKey, query)
   const container = useRef<HTMLDivElement>(null)
+  const saveName = useRef<HTMLButtonElement>(null)
+  const submitting = useRef(false)
   // 고치지 않은 칸은 `null`이라 다시 읽은 이름을 따른다.
   const [nameDraft, setNameDraft] = useState<string | null>(null)
   const mutation = useMutation({
@@ -753,9 +788,13 @@ export function ProjectEditor({
       })
       void client.invalidateQueries({ queryKey: detailKey })
       void client.invalidateQueries({ queryKey: projectList(userId).queryKey })
+      if (saveName.current) toast('프로젝트 이름을 저장했습니다.')
     },
     onError: (error) => {
       noteUnsent(error, userId, 'save')
+    },
+    onSettled: () => {
+      submitting.current = false
     },
   })
   const failed = query.isError
@@ -778,6 +817,8 @@ export function ProjectEditor({
   }
   function rename(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (submitting.current || mutation.isPending) return
+    submitting.current = true
     mutation.mutate(formText(new FormData(event.currentTarget), 'name'))
   }
   async function reloadDetail() {
@@ -813,8 +854,13 @@ export function ProjectEditor({
                   />
                 </label>
                 <div>
-                  <Button variant="outline" disabled={mutation.isPending}>
-                    이름 저장
+                  <Button
+                    ref={saveName}
+                    variant="outline"
+                    aria-disabled={mutation.isPending || undefined}
+                    className={lockedButtonClass}
+                  >
+                    프로젝트 이름 저장
                   </Button>
                 </div>
               </form>
