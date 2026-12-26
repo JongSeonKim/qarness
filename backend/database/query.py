@@ -1,14 +1,17 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, any_, literal, true
+from sqlalchemy import BigInteger, ColumnElement, any_, literal, true
 from sqlalchemy.dialects.postgresql import ARRAY
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
-    from sqlalchemy import ColumnElement, Select
+    from sqlalchemy import Select
     from sqlalchemy.orm import InstrumentedAttribute
     from sqlalchemy.sql.selectable import _ForUpdateOfArgument
+
+
+type Predicate = ColumnElement[bool]
 
 
 def id_in(

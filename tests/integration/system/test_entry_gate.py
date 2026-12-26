@@ -16,11 +16,13 @@ import yaml
 from botocore.exceptions import ClientError
 
 from backend.app.system.model import Instance
+from backend.app.user.model import Account
 from backend.app.user.service.bootstrap import add_human
 from backend.common.log import log
 from backend.core import entry_gate, registrar
 from backend.core import storage as evidence_storage
 from tests.support.console_accounts import API, ORIGIN, assert_contract_error
+from tests.support.sql_statements import statements_sent
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -125,6 +127,24 @@ async def test_instance_and_bucket_entry_gate(
         assert storage.get_object.call_args.kwargs['Key'] == evidence_storage.EVIDENCE_INSTANCE_MARKER
 
 
+async def test_verified_gate_checks_each_request_in_one_statement(
+    isolated_db: async_sessionmaker[AsyncSession],
+) -> None:
+    """Keep seed verification but never reuse readiness after the only administrator is disabled."""
+    check_storage = AsyncMock()
+    async with isolated_db.begin() as db:
+        admin = await add_human(db, email='owner@example.org', hashed_password='fixture', role='admin')
+    assert await entry_gate.read_entry_state(check_storage=check_storage) == entry_gate.EntryState.READY
+    with statements_sent(isolated_db) as sent:
+        assert await entry_gate.read_entry_state(check_storage=check_storage) == entry_gate.EntryState.READY
+    assert len(sent) == 1
+
+    async with isolated_db.begin() as db:
+        (await db.get_one(Account, admin)).status = 'disabled'
+    assert await entry_gate.read_entry_state(check_storage=check_storage) == entry_gate.EntryState.UNAVAILABLE
+    assert check_storage.await_count == 2
+
+
 async def test_evidence_marker_accepts_a_slow_storage_response() -> None:
     """Read an installation marker from a socket after the former read timeout."""
     marker = registrar.settings.INSTANCE_ID.encode()
@@ -155,7 +175,6 @@ async def test_entry_gate_times_out_when_storage_never_responds(monkeypatch: pyt
     started = clock = loop.time()
     monkeypatch.setattr(loop, 'time', lambda: clock)
     monkeypatch.setattr(entry_gate, 'async_db_session', nullcontext)
-    monkeypatch.setattr(entry_gate, 'begin_read_snapshot', AsyncMock())
 
     def read_database(_db: object) -> entry_gate.EntryState:
         nonlocal clock
@@ -166,7 +185,7 @@ async def test_entry_gate_times_out_when_storage_never_responds(monkeypatch: pyt
         for _ in range(15):
             await asyncio.sleep(0)
 
-    monkeypatch.setattr(entry_gate, 'database_state', AsyncMock(side_effect=read_database))
+    monkeypatch.setattr(entry_gate, '_read_database_state', AsyncMock(side_effect=read_database))
     read_storage = AsyncMock(side_effect=asyncio.Event().wait)
     with _capture_isolation_warnings(monkeypatch) as isolation_warnings:
         task = asyncio.create_task(entry_gate.read_entry_state(check_storage=read_storage))
