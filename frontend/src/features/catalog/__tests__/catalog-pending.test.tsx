@@ -1,8 +1,9 @@
 import '@testing-library/jest-dom/vitest'
 
-import { screen, waitFor, within } from '@testing-library/react'
+import { onlineManager } from '@tanstack/react-query'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { expect, test } from 'vitest'
+import { afterEach, expect, test } from 'vitest'
 
 import type { ContractError, ProposalSummary } from '@/api/schema.gen'
 import {
@@ -18,6 +19,7 @@ import { endpoint, openEditor, project, refocus, setupCatalogServer } from '@/te
 import { holdRequest } from '@/test/hold-response'
 
 const server = setupCatalogServer()
+afterEach(() => onlineManager.setOnline(true))
 const proposalsPath = endpoint(`/projects/${project.id}/proposals`)
 
 function summary(proposalKey: string, revision?: number): ProposalSummary {
@@ -321,6 +323,37 @@ test('승인 여부를 읽는 사이에 새 대기 제안이 생기면 늦게 �
   approval.release()
   await new Promise((resolve) => setTimeout(resolve, 20))
   expect(screen.getByRole('status')).toHaveTextContent('제안 P-19를 결정해야 저장할 수 있습니다.')
+})
+
+test('연결이 끊긴 동안 읽지 못한 대기 목록은 연결이 돌아오면 다시 읽는다', async () => {
+  const target = staleTargets[0]
+  let stale = false
+  let online = true
+  let waiting: ProposalSummary[] = []
+  server.use(
+    http.get(endpoint(target.detailPath), () =>
+      HttpResponse.json(stale ? latestDetail(target) : initialDetail(target)),
+    ),
+    http.get(proposalsPath, () => (online ? HttpResponse.json({ items: waiting }) : unavailable())),
+    http.put(endpoint(target.detailPath), () => {
+      stale = true
+      return staleRevision()
+    }),
+  )
+  const { input, save } = await editName(target)
+  await input.click(save)
+  await findConflict()
+
+  waiting = [summary('P-18')]
+  online = false
+  act(() => onlineManager.setOnline(false))
+  refocus()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  online = true
+  act(() => onlineManager.setOnline(true))
+
+  await screen.findByRole('group', { name: '제안 P-18을 결정해야 저장할 수 있습니다.' })
+  expect(screen.queryByRole('button', { name: '덮어쓰기' })).not.toBeInTheDocument()
 })
 
 async function openWithPending(target: (typeof staleTargets)[number]) {

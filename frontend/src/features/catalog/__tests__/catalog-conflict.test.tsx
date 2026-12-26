@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test, vi } from 'vitest'
 
@@ -778,14 +778,19 @@ const refusalCases = staleTargets.flatMap((target) =>
 )
 
 test.each(refusalCases)(
-  '$kind 편집의 충돌 뒤 읽기가 $status 응답이면 상세를 다시 읽지 못해도 권한 안내만 보이고 초점을 옮긴다',
+  '$kind 편집의 충돌 뒤 읽기가 $status 응답이면 상세를 다시 읽지 못해도 권한 안내만 보이고 초점을 옮기며, 창에 돌아와 확인되면 기록을 지운다',
   async (target) => {
     let phase: 'initial' | 'refused' = 'initial'
     let putRequests = 0
     let reads = 0
+    let restored: 'ok' | 'refused' | 'unavailable' | null = null
     server.use(
       http.get(endpoint(target.detailPath), () => {
-        if (phase === 'initial') return HttpResponse.json(initialDetail(target))
+        if (phase === 'initial' || restored === 'ok') return HttpResponse.json(initialDetail(target))
+        if (restored === 'unavailable')
+          return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+        if (restored === 'refused')
+          return HttpResponse.json({ code: target.code, reason: 'r', retryable: false }, { status: target.status })
         reads += 1
         if (reads > 1) return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
         return HttpResponse.json<ContractError>(
@@ -812,33 +817,56 @@ test.each(refusalCases)(
     expect(screen.getByRole('alert')).toHaveTextContent(target.title)
     expect(screen.queryByRole('button', { name: '덮어쓰기' })).not.toBeInTheDocument()
     expect(putRequests).toBe(1)
+
+    restored = 'ok'
+    act(() => void window.dispatchEvent(new Event('focus')))
+    await waitFor(() => expect(screen.getByLabelText('이름')).toBeVisible())
+    expect(screen.queryByRole('alert', { name: target.title })).not.toBeInTheDocument()
+
+    restored = 'refused'
+    refocus()
+    expect(await screen.findByText(target.title)).toBeVisible()
+    restored = 'unavailable'
+    refocus()
+    expect(await screen.findByText('불러오지 못했습니다.')).toBeVisible()
+    expect(screen.queryByText(target.title)).not.toBeInTheDocument()
   },
 )
 
-test.each(staleTargets)('$kind 덮어쓰기 요청이 거절되면 충돌 안내 없이 권한 안내만 보인다', async (target) => {
-  let puts = 0
-  server.use(
-    http.get(endpoint(target.detailPath), () => {
-      if (puts === 0) return HttpResponse.json(initialDetail(target))
-      if (puts === 1) return HttpResponse.json(latestDetail(target))
-      return HttpResponse.json({ code: 'FORBIDDEN', reason: 'f', retryable: false }, { status: 403 })
-    }),
-    http.put(endpoint(target.detailPath), () => {
-      puts += 1
-      if (puts === 1) return staleRevision()
-      return HttpResponse.json({ code: 'FORBIDDEN', reason: 'f', retryable: false }, { status: 403 })
-    }),
-  )
-  const { input, save } = await editName(target)
-  await input.click(save)
-  const notice = await findConflict()
-  const overwrite = within(notice).getByRole('button', { name: '덮어쓰기' })
-  await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
+test.each(staleTargets)(
+  '$kind 덮어쓰기 요청이 거절되면 권한 안내만 보이고, 접근이 돌아온 폼에 거절 오류를 남기지 않는다',
+  async (target) => {
+    let puts = 0
+    let restored = false
+    server.use(
+      http.get(endpoint(target.detailPath), () => {
+        if (restored) return HttpResponse.json(latestDetail(target))
+        if (puts === 0) return HttpResponse.json(initialDetail(target))
+        if (puts === 1) return HttpResponse.json(latestDetail(target))
+        return HttpResponse.json({ code: 'FORBIDDEN', reason: 'f', retryable: false }, { status: 403 })
+      }),
+      http.put(endpoint(target.detailPath), () => {
+        puts += 1
+        if (puts === 1) return staleRevision()
+        return HttpResponse.json({ code: 'FORBIDDEN', reason: 'f', retryable: false }, { status: 403 })
+      }),
+    )
+    const { input, save } = await editName(target)
+    await input.click(save)
+    const notice = await findConflict()
+    const overwrite = within(notice).getByRole('button', { name: '덮어쓰기' })
+    await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
 
-  await input.click(overwrite)
-  expect(await screen.findByRole('alert')).toHaveTextContent('접근 권한이 없습니다.')
-  expect(screen.queryByRole('button', { name: '덮어쓰기' })).not.toBeInTheDocument()
-})
+    await input.click(overwrite)
+    expect(await screen.findByRole('alert')).toHaveTextContent('접근 권한이 없습니다.')
+    expect(screen.queryByRole('button', { name: '덮어쓰기' })).not.toBeInTheDocument()
+
+    restored = true
+    refocus()
+    await waitFor(() => expect(screen.getByLabelText('이름')).toBeVisible())
+    expect(screen.queryByText('이 화면에 접근할 권한이 없습니다.')).not.toBeInTheDocument()
+  },
+)
 
 test.each(staleTargets)('$kind 편집 덮어쓰기의 빈칸 검사는 요청하지 않고 안내와 다른 입력을 남긴다', async (target) => {
   let phase: 'initial' | 'current' = 'initial'

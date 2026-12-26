@@ -2,9 +2,9 @@ import { type QueryKey, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { cn } from 'cn'
 import type { FormEvent, ReactNode, Ref } from 'react'
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
-import { blockQueries } from '@/api/access-blocked'
+import { refuseQuery } from '@/api/access-blocked'
 import { AccountError } from '@/api/accounts'
 import { caseEditQuery, catalogDetailQueryKey, catalogError, toolEditQuery } from '@/api/catalog'
 import { readProposals } from '@/api/proposals'
@@ -31,7 +31,7 @@ import { useSaveShortcut } from '@/ui/save-shortcut'
 import { StickyFormHeader } from '@/ui/sticky-form-header'
 
 import type { CatalogKind } from './catalog-notice'
-import { isCatalogAccessDenied, ReportRefusalContext } from './catalog-refusal'
+import { isCatalogAccessDenied } from './catalog-refusal'
 import { PENDING_ID, PendingProposalNotice } from './pending-proposal-notice'
 import { revisionSearch, toolListSearch } from './revision-search'
 import { saveBlockerClass } from './save-blocker'
@@ -342,7 +342,6 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   children: ReactNode | ((saving: boolean) => ReactNode)
 }) {
   const client = useQueryClient()
-  const reportRefusal = useContext(ReportRefusalContext)
   const navigate = useNavigate()
   const { reloadSession } = useEnvironment()
   const { offlineButton, writeBlocked, blockWrite } = useServerConnection()
@@ -407,8 +406,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   function recheckAccess(error: unknown) {
     if (!itemId) return
     const { queryKey } = (kind === 'tc' ? caseEditQuery : toolEditQuery)(userId, project.id, itemId)
-    blockQueries(client, { queryKey, exact: true }, error)
-    reportRefusal?.(error)
+    refuseQuery(client, queryKey, error)
     void client.refetchQueries({ queryKey, exact: true })
   }
 
@@ -563,7 +561,8 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
       setFocusRequest({ target: 'blocker' })
       return
     }
-    if (conflict && isCatalogAccessDenied(error)) recheckAccess(error)
+    // 권한 안내가 대신하므로, 접근이 돌아온 폼에 남을 오류를 두지 않는다.
+    if (conflict && isCatalogAccessDenied(error)) return recheckAccess(error)
     const handled = stale ? beginConflict() : (onError?.(error) ?? false)
     if (!handled) {
       setActionError(session.state === 'failed' ? session.error : error)

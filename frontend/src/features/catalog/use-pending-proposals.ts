@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 're
 
 import { readProposals } from '@/api/proposals'
 import type { ProposalSummary } from '@/api/schema.gen'
+import { useServerConnection } from '@/domain/environment-context'
 import { objectParticle } from '@/domain/korean-particle'
 
 import type { CatalogKind } from './catalog-notice'
@@ -90,6 +91,14 @@ export function usePendingProposals({
       window.removeEventListener('focus', returned)
     }
   }, [itemId])
+
+  // 끊긴 동안 실패한 조회는 초점 이동 없이 연결이 돌아온 것만으로는 다시 읽히지 않는다.
+  const { writeBlocked } = useServerConnection()
+  const wasBlocked = useRef(writeBlocked)
+  useEffect(() => {
+    if (wasBlocked.current && !writeBlocked) readOnEvent('return')
+    wasBlocked.current = writeBlocked
+  }, [writeBlocked])
 
   function reject() {
     apply({ items: [], rejection: 'reading' }, 'rejected')

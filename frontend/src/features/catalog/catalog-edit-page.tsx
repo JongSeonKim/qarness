@@ -1,6 +1,6 @@
 import { type QueryKey, useQueryClient } from '@tanstack/react-query'
 import { Clock, TriangleAlert } from 'lucide-react'
-import { type MouseEvent, type ReactNode, useRef, useState } from 'react'
+import { type MouseEvent, type ReactNode, useEffect, useEffectEvent, useRef } from 'react'
 
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
@@ -9,7 +9,7 @@ import { EmptyNotice } from '@/ui/empty-notice'
 
 import { CatalogEditHeading } from './catalog-form'
 import { CatalogMissingItemNotice, CatalogProjectNotices, CatalogRefusalNotice } from './catalog-notice'
-import { isCatalogAccessDenied, ReportRefusalContext } from './catalog-refusal'
+import { isCatalogAccessDenied } from './catalog-refusal'
 
 interface CatalogEditQuery {
   data: unknown
@@ -61,8 +61,15 @@ export function CatalogEditLookup<T>({
   const client = useQueryClient()
   const container = useRef<HTMLDivElement>(null)
   const refusal = isCatalogAccessDenied(query.error)
-  const { blocked } = useAccessBlocked(queryKey, query)
-  const [reported, setReported] = useState<unknown>(null)
+  const { blocked, refusal: recorded, refused } = useAccessBlocked(queryKey, query)
+  // TanStack Query의 초점 관리는 나란히 둔 창을 오가는 것을 듣지 않는다.
+  const reread = useEffectEvent(() => void query.refetch())
+  useEffect(() => {
+    if (!refused) return
+    const returned = () => reread()
+    window.addEventListener('focus', returned)
+    return () => window.removeEventListener('focus', returned)
+  }, [refused])
 
   function retry(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
@@ -78,7 +85,7 @@ export function CatalogEditLookup<T>({
 
   let notice = renderMissing?.(query.error) ?? null
   if (!notice && refusal) notice = <CatalogRefusalNotice error={query.error} />
-  if (!notice && blocked && reported) notice = <CatalogRefusalNotice error={reported} />
+  if (!notice && refused) notice = <CatalogRefusalNotice error={recorded} />
   if (!notice && blocked)
     notice = query.isError && !query.isFetching ? <EditFailureNotice onRetry={retry} /> : <EditLoadingNotice />
 
@@ -105,15 +112,13 @@ export function CatalogEditLookup<T>({
   }
 
   return (
-    <ReportRefusalContext value={setReported}>
-      <div
-        ref={container}
-        tabIndex={-1}
-        className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
-      >
-        {content}
-      </div>
-    </ReportRefusalContext>
+    <div
+      ref={container}
+      tabIndex={-1}
+      className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
+    >
+      {content}
+    </div>
   )
 }
 
