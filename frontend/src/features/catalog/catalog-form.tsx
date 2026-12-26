@@ -5,12 +5,13 @@ import type { FormEvent, ReactNode, Ref } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 import { AccountError } from '@/api/accounts'
-import { catalogDetailQueryKey, catalogError } from '@/api/catalog'
+import { caseEditQuery, catalogDetailQueryKey, catalogError, toolEditQuery } from '@/api/catalog'
+import { proposalList } from '@/api/proposals'
 import type { ProjectView } from '@/api/schema.gen'
 import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
 import { useUnsent } from '@/domain/unsent'
-import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
+import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { formatShortDateTime } from '@/ui/date-time'
 import {
@@ -30,7 +31,16 @@ import { StickyFormHeader } from '@/ui/sticky-form-header'
 
 import type { CatalogKind } from './catalog-notice'
 import { isCatalogAccessDenied } from './catalog-refusal'
+import { PENDING_ID, PendingProposalNotice } from './pending-proposal-notice'
 import { revisionSearch, toolListSearch } from './revision-search'
+import { saveBlockerClass } from './save-blocker'
+import {
+  blocksSave,
+  pendingMessage,
+  type PendingProposals,
+  type PendingSource,
+  usePendingProposals,
+} from './use-pending-proposals'
 
 interface CatalogSavedDetail {
   savedByEmail: string
@@ -42,11 +52,27 @@ interface CatalogConflict<TDetail extends CatalogSavedDetail = CatalogSavedDetai
   baseRevision: number
   current?: TDetail
   status: 'reading' | 'ready' | 'error'
-  error?: unknown
-  focusToken: number
+  approval?: 'none' | 'only' | 'mixed'
 }
 
 const CONFLICT_ID = 'catalog-conflict'
+
+function conflictText(kind: CatalogKind, { status, current, approval }: CatalogConflict) {
+  const changed = kind === 'tc' ? '이 TC가 바뀌었습니다.' : '이 Tool이 바뀌었습니다.'
+  const unknown = `편집하는 동안 ${changed}`
+  if (status === 'error') return { title: unknown, body: '바뀐 내용을 불러오지 못했습니다.' }
+  if (status === 'reading' || !current) return { title: unknown, body: null }
+  if (approval === 'none')
+    return {
+      title: `${current.savedByEmail} 님이 ${formatShortDateTime(current.savedAt)}에 먼저 저장했습니다.`,
+      body: '덮어쓰면 그 내용이 빠집니다.',
+    }
+  return {
+    title: `제안이 승인되어 ${changed}`,
+    body:
+      approval === 'mixed' ? '덮어쓰면 승인된 내용과 먼저 저장된 내용이 빠집니다.' : '덮어쓰면 승인된 내용이 빠집니다.',
+  }
+}
 
 function useOverwritePress({
   active,
@@ -131,6 +157,7 @@ function useOverwritePress({
 }
 
 function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
+  ref,
   kind,
   conflict,
   pending,
@@ -141,6 +168,7 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
   onRetry,
   onDiscard,
 }: {
+  ref: Ref<HTMLDivElement>
   kind: CatalogKind
   conflict: CatalogConflict<TDetail>
   pending: boolean
@@ -152,131 +180,85 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
   onDiscard: () => void
 }) {
   const { offlineButton } = useServerConnection()
-  const box = useRef<HTMLDivElement>(null)
-  const retryFocused = useRef(false)
-  useEffect(() => {
-    box.current?.focus()
-  }, [conflict.focusToken])
   const current = conflict.current
-  const body = current
-    ? `${current.savedByEmail} 님이 ${formatShortDateTime(current.savedAt)}에 먼저 저장했습니다. 입력한 내용은 그대로 남아 있습니다.`
-    : '다른 저장이 먼저 반영되었습니다. 입력한 내용은 그대로 남아 있습니다.'
-  const failed = conflict.error !== undefined && conflict.error !== null
-  const refusal = failed && isCatalogAccessDenied(conflict.error)
-  const failureText = failed ? (refusal ? catalogError(conflict.error) : '최신 저장 버전을 불러오지 못했습니다.') : null
+  const { title, body } = conflictText(kind, conflict)
+  const failed = conflict.status === 'error'
   const ready = conflict.status === 'ready' && current !== undefined
-  const reading = conflict.status === 'reading'
   const compareDisabled = pending || !ready
   const overwriteDisabled = pending || saveDisabled || !ready
-  const retryDisabled = pending || reading || !failed || refusal
   const discardDisabled = pending
-  useEffect(() => {
-    if (!retryFocused.current) return
-    if (failed && !refusal) return
-    retryFocused.current = false
-    if (refusal) box.current?.focus()
-  }, [failed, refusal])
   const allowOverwriteClick = useOverwritePress({
     active: true,
     allowed: !overwriteDisabled,
     revision: current?.revision,
   })
+  const actionClass = cn(lockedButtonClass, 'bg-card')
 
   return (
-    <>
-      <Alert
-        ref={box}
-        id={CONFLICT_ID}
-        tabIndex={-1}
-        aria-labelledby={`${CONFLICT_ID}-title`}
-        aria-describedby={`${CONFLICT_ID}-body`}
-      >
-        <AlertTitle id={`${CONFLICT_ID}-title`} className="text-base leading-6 font-semibold">
-          {kind === 'tc' ? '편집하는 동안 이 TC가 바뀌었습니다' : '편집하는 동안 이 Tool이 바뀌었습니다'}
-        </AlertTitle>
-        <AlertDescription id={`${CONFLICT_ID}-body`} className="[overflow-wrap:anywhere]">
-          {body}
-        </AlertDescription>
-        {failureText && <p className="[overflow-wrap:anywhere]">{failureText}</p>}
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {failed ? (
-            !refusal && (
-              <Button
-                variant="outline"
-                type="button"
-                aria-disabled={retryDisabled || undefined}
-                className={lockedButtonClass}
-                onFocus={() => {
-                  retryFocused.current = true
-                }}
-                onBlur={() => {
-                  retryFocused.current = false
-                }}
-                onClick={(event) => {
-                  if (retryDisabled) {
-                    event.preventDefault()
-                    return
-                  }
-                  onRetry()
-                }}
-              >
-                다시 시도
-              </Button>
-            )
-          ) : (
-            <Button
-              ref={compareButton}
-              variant="outline"
-              type="button"
-              aria-disabled={compareDisabled || undefined}
-              className={lockedButtonClass}
-              onClick={(event) => {
-                if (compareDisabled) {
-                  event.preventDefault()
-                  return
-                }
-                onCompare()
-              }}
-            >
-              바뀐 내용 보기
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            type="button"
-            aria-disabled={overwriteDisabled || undefined}
-            className={cn(
-              lockedButtonClass,
-              'bg-[#e7000b]/10 text-[#e7000b] hover:bg-[#e7000b]/15 hover:text-[#e7000b]',
-            )}
-            onClick={(event) => {
-              if (allowOverwriteClick(event.nativeEvent)) onOverwrite()
-            }}
-            {...(!overwriteDisabled
-              ? offlineButton('ghost', undefined, 'bg-[#e7000b]/10 text-[#e7000b] aria-disabled:hover:bg-[#e7000b]/10')
-              : undefined)}
-          >
-            내 수정으로 덮어쓰기
-          </Button>
-          <Button
-            variant="ghost"
-            type="button"
-            aria-disabled={discardDisabled || undefined}
-            className={lockedButtonClass}
-            onClick={(event) => {
-              if (discardDisabled) {
-                event.preventDefault()
-                return
-              }
-              onDiscard()
-            }}
-          >
-            내 수정 버리기
-          </Button>
-        </div>
-      </Alert>
-      <p className="text-muted-foreground text-xs leading-4">저장 버전 충돌을 해결하세요.</p>
-    </>
+    <Alert
+      ref={ref}
+      id={CONFLICT_ID}
+      role="group"
+      variant="warning"
+      tabIndex={-1}
+      aria-labelledby={`${CONFLICT_ID}-title`}
+      aria-describedby={body ? `${CONFLICT_ID}-body` : undefined}
+      data-save-blocker=""
+      className={saveBlockerClass}
+    >
+      <div className="grid min-w-0 flex-auto gap-1 [overflow-wrap:anywhere]">
+        <h2 id={`${CONFLICT_ID}-title`} className="text-sm leading-5 font-medium">
+          {title}
+        </h2>
+        {body && <p id={`${CONFLICT_ID}-body`}>{body}</p>}
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <Button
+          ref={compareButton}
+          variant="outline"
+          type="button"
+          aria-disabled={(failed ? pending : compareDisabled) || undefined}
+          className={actionClass}
+          onClick={(event) => {
+            if (failed ? pending : compareDisabled) {
+              event.preventDefault()
+              return
+            }
+            if (failed) onRetry()
+            else onCompare()
+          }}
+        >
+          {failed ? '다시 시도' : '비교'}
+        </Button>
+        <Button
+          variant="outline"
+          type="button"
+          aria-disabled={overwriteDisabled || undefined}
+          className={cn(actionClass, 'text-destructive hover:text-destructive')}
+          onClick={(event) => {
+            if (allowOverwriteClick(event.nativeEvent)) onOverwrite()
+          }}
+          {...(!overwriteDisabled ? offlineButton('outline', undefined, 'bg-card text-destructive') : undefined)}
+        >
+          덮어쓰기
+        </Button>
+        <Button
+          variant="outline"
+          type="button"
+          aria-disabled={discardDisabled || undefined}
+          className={actionClass}
+          onClick={(event) => {
+            if (discardDisabled) {
+              event.preventDefault()
+              return
+            }
+            onDiscard()
+          }}
+        >
+          내 수정 버리기
+        </Button>
+      </div>
+    </Alert>
   )
 }
 
@@ -372,13 +354,16 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   const [conflict, setConflict] = useState<CatalogConflict<TDetail> | null>(null)
   const [compareOpen, setCompareOpen] = useState(false)
   const compareClosedForLeave = useRef(false)
+  const [focusRequest, setFocusRequest] = useState<{ target: 'blocker' | 'link' | 'save' } | null>(null)
+  const [announcement, setAnnouncement] = useState('')
+  const blockerNotice = useRef<HTMLDivElement>(null)
+  const saveButton = useRef<HTMLButtonElement>(null)
   if (withheld && compareOpen) setCompareOpen(false)
   const failureNotice = useRef<HTMLParagraphElement>(null)
   const submitting = useRef(false)
   const mounted = useRef(true)
   const conflictRequest = useRef<AbortController | null>(null)
   const readingConflict = useRef(false)
-  const conflictFocus = useRef(0)
   useEffect(() => {
     mounted.current = true
     return () => {
@@ -396,6 +381,65 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
     if (failureCount === 0) return
     revealInMain(failureNotice.current)
   }, [failureCount])
+
+  useLayoutEffect(() => {
+    if (!focusRequest) return
+    const notice = blockerNotice.current
+    // 「저장」으로 보내기 전에 충돌 안내가 이미 그려졌으면 그 안내가 초점을 받는다.
+    if (focusRequest.target === 'save' && !notice) {
+      const save = saveButton.current
+      if (save?.getAttribute('aria-disabled') !== 'true') save?.focus()
+      else formRef.current?.querySelector<HTMLInputElement>('input[name="name"]')?.focus()
+      return
+    }
+    if (focusRequest.target === 'link') {
+      notice?.querySelector('a')?.focus()
+      return
+    }
+    revealInMain(notice)
+    notice?.focus({ preventScroll: true })
+  }, [focusRequest])
+
+  // 조회가 거절됐으면 폼을 감추고 권한 안내로 바꾸는 일은 상세 조회가 맡는다.
+  function recheckAccess() {
+    if (!itemId) return
+    const { queryKey } = (kind === 'tc' ? caseEditQuery : toolEditQuery)(userId, project.id, itemId)
+    void client.refetchQueries({ queryKey, exact: true })
+  }
+
+  function handlePendingRead(
+    previous: PendingProposals,
+    next: PendingProposals,
+    source: PendingSource,
+    failed: boolean,
+  ) {
+    const focusInNotice = !!blockerNotice.current?.contains(document.activeElement)
+    const blocked = blocksSave(previous)
+    if (blocksSave(next)) {
+      const known = new Set(previous.items.map((item) => item.proposalId))
+      const added = next.items.some((item) => !known.has(item.proposalId))
+      const changed = !blocked || added || next.items.length !== previous.items.length
+      const moves = source !== 'rejected' && changed && (focusInNotice || compareOpen)
+      if (moves) setFocusRequest({ target: 'link' })
+      else if (source === 'return' && added && previous.rejection === null) setAnnouncement(pendingMessage(next))
+      return
+    }
+    if (!blocked) return
+    setAnnouncement('')
+    if (focusInNotice) setFocusRequest({ target: conflict ? 'blocker' : 'save' })
+    if (!failed) readConflict('released', focusInNotice)
+  }
+
+  const proposals = usePendingProposals({
+    userId,
+    projectId: project.id,
+    kind,
+    itemId,
+    onRead: handlePendingRead,
+    onRefused: recheckAccess,
+  })
+  const proposalsBlock = blocksSave(proposals.state)
+  if (proposalsBlock && compareOpen) setCompareOpen(false)
 
   const invalidate = () => Promise.all(refresh.map((queryKey) => client.invalidateQueries({ queryKey })))
 
@@ -417,34 +461,72 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
       })
   }
 
-  function readConflict(mode: 'start' | 'retry') {
+  // 최신 버전보다 결정 목록을 먼저 읽으면 그사이의 승인을 다른 사람의 저장으로 안내한다.
+  async function readApproval(latest: TDetail, opened: number, signal: AbortSignal) {
+    const options = proposalList(userId, project.id, { tab: 'decided', entity: kind, targetId: itemId })
+    await client.cancelQueries({ queryKey: options.queryKey, exact: true })
+    signal.throwIfAborted()
+    const { items } = await client.fetchQuery({ ...options, staleTime: 0, gcTime: 0, retry: false })
+    const approved = new Set(
+      items.flatMap((item) =>
+        item.state === 'approved' && item.applied && item.applied.revision > opened ? [item.applied.revision] : [],
+      ),
+    )
+    if (approved.size === 0) return 'none'
+    for (let revision = opened + 1; revision <= latest.revision; revision += 1) {
+      if (!approved.has(revision)) return 'mixed'
+    }
+    return 'only'
+  }
+
+  function readConflict(mode: 'start' | 'retry' | 'released', focusInNotice = false) {
     if (!loadLatest || baseRevision === undefined) return
+    const opened = baseRevision
+    const shown = mode !== 'released' || conflict !== null
     conflictRequest.current?.abort()
     const controller = new AbortController()
+    const { signal } = controller
     conflictRequest.current = controller
     readingConflict.current = true
     if (mode === 'start') {
-      conflictFocus.current += 1
       setCompareOpen(false)
-      setConflict({
-        baseRevision,
-        status: 'reading',
-        focusToken: conflictFocus.current,
-      })
-    } else {
+      setConflict({ baseRevision: opened, status: 'reading' })
+      setFocusRequest({ target: 'blocker' })
+    } else if (shown) {
       setConflict((old) => (old ? { ...old, status: 'reading' } : old))
     }
-    void loadLatest(controller.signal)
-      .then((current) => {
-        if (controller.signal.aborted || conflictRequest.current !== controller) return
-        readingConflict.current = false
-        setConflict((old) => (old ? { ...old, current, status: 'ready', error: undefined } : old))
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted || conflictRequest.current !== controller) return
-        readingConflict.current = false
-        setConflict((old) => (old ? { ...old, status: 'error', error } : old))
-      })
+
+    function settle(result: Pick<CatalogConflict<TDetail>, 'current' | 'status' | 'approval'>) {
+      if (signal.aborted) return
+      readingConflict.current = false
+      const next = { baseRevision: opened, ...result }
+      setConflict(next)
+      if (mode !== 'released') return
+      // 막힌 안내가 사라져 「저장」에 둔 초점은 뒤늦게 뜬 충돌 안내가 이어받는다.
+      if (!shown && focusInNotice && document.activeElement === saveButton.current) {
+        setFocusRequest({ target: 'blocker' })
+      } else if (!blockerNotice.current?.contains(document.activeElement)) {
+        setAnnouncement(conflictText(kind, next).title)
+      }
+    }
+
+    void (async () => {
+      let latest: TDetail | undefined
+      try {
+        latest = await loadLatest(signal)
+        if (!shown && latest.revision === opened) {
+          readingConflict.current = false
+          return
+        }
+        const approval = await readApproval(latest, opened, signal)
+        settle({ current: latest, status: 'ready', approval })
+      } catch (error) {
+        if (signal.aborted) return
+        if (isCatalogAccessDenied(error)) recheckAccess()
+        if (shown || latest) settle({ current: latest, status: 'error' })
+        else readingConflict.current = false
+      }
+    })()
   }
 
   function beginConflict() {
@@ -464,6 +546,11 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
     if (!mounted.current || unsent.note(error, creating ? 'create' : 'save')) return
     const session = await confirmSession(error, userId, reloadSession)
     if (session.state === 'left' || !mounted.current) return
+    if (error instanceof AccountError && error.code === 'PROPOSAL_PENDING' && !creating) {
+      proposals.reject()
+      setFocusRequest({ target: 'blocker' })
+      return
+    }
     const handled = stale ? beginConflict() : (onError?.(error) ?? false)
     if (!handled) {
       setActionError(session.state === 'failed' ? session.error : error)
@@ -473,13 +560,13 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (blockWrite() || submitting.current || pending || saveDisabled || withheld || conflict) return
+    if (blockWrite() || submitting.current || pending || saveDisabled || withheld || held) return
     return saveForm(event.currentTarget)
   }
 
   async function overwrite() {
     if (!conflict?.current || conflict.status !== 'ready') return
-    if (blockWrite() || submitting.current || pending || saveDisabled || withheld) return
+    if (blockWrite() || submitting.current || pending || saveDisabled || withheld || proposalsBlock) return
     const formElement = formRef.current
     if (!formElement) return
     return saveForm(formElement, conflict.current)
@@ -528,8 +615,14 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   }
 
   const error = actionError ?? loadError
-  const blocked = pending || saveDisabled || !!conflict
-  const handleSaveShortcut = useSaveShortcut(blocked || withheld || writeBlocked, blockWrite)
+  const held = proposalsBlock || !!conflict
+  const blocked = pending || saveDisabled || held
+  const blockerId = proposalsBlock ? PENDING_ID : conflict ? CONFLICT_ID : undefined
+  const focusBlocker = () => setFocusRequest({ target: 'blocker' })
+  const handleSaveShortcut = useSaveShortcut(blocked || withheld || writeBlocked, () => {
+    if (held) focusBlocker()
+    else blockWrite()
+  })
 
   return (
     <>
@@ -548,8 +641,8 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
               <span
                 aria-hidden="true"
                 className={cn(
-                  'text-muted-foreground hidden items-center gap-0.5 text-xs leading-4 whitespace-nowrap sm:flex',
-                  blocked && 'invisible',
+                  'text-muted-foreground hidden items-center gap-0.5 text-xs leading-4 whitespace-nowrap min-[501px]:flex',
+                  blocked && !held && 'invisible',
                 )}
               >
                 <span>Ctrl</span>
@@ -562,13 +655,16 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
                 취소
               </Button>
               <Button
+                ref={saveButton}
                 type="submit"
                 aria-keyshortcuts="Control+Enter Meta+Enter"
                 aria-disabled={blocked || undefined}
-                aria-describedby={conflict ? CONFLICT_ID : saveDescription}
+                aria-describedby={blockerId ?? saveDescription}
                 className={blocked ? 'opacity-50' : undefined}
                 onClick={(event) => {
-                  if (blocked) event.preventDefault()
+                  if (!blocked) return
+                  event.preventDefault()
+                  if (held) focusBlocker()
                 }}
                 {...(!blocked && !withheld ? offlineButton() : undefined)}
               >
@@ -577,8 +673,23 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
             </>
           }
         />
-        {conflict && (
+        {itemId && (
+          <p role="status" className="sr-only">
+            {announcement}
+          </p>
+        )}
+        {itemId && proposalsBlock && (
+          <PendingProposalNotice
+            ref={blockerNotice}
+            state={proposals.state}
+            kind={kind}
+            projectId={project.id}
+            itemId={itemId}
+          />
+        )}
+        {conflict && !proposalsBlock && (
           <CatalogConflictNotice
+            ref={blockerNotice}
             kind={kind}
             conflict={conflict}
             pending={pending}
@@ -621,11 +732,11 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
             className="max-w-[min(56rem,calc(100vw_-_2rem))]"
             onCloseAutoFocus={(event) => {
               event.preventDefault()
-              if (!compareClosedForLeave.current) compareButton.current?.focus()
+              if (!compareClosedForLeave.current) (compareButton.current ?? blockerNotice.current)?.focus()
             }}
           >
             <DialogHeader>
-              <DialogTitle>바뀐 내용 보기</DialogTitle>
+              <DialogTitle>바뀐 내용</DialogTitle>
               <DialogDescription>
                 기준 저장 버전 rev.{conflict.baseRevision} ↔ 현재 저장 버전 rev.{conflict.current.revision}
               </DialogDescription>

@@ -763,7 +763,7 @@ test('분류는 10개까지 고르고 한도에서는 고른 분류를 빼는 �
   )
   const { input } = await openEditor(caseEditor)
   await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
-  expect(await screen.findByRole('status')).toHaveTextContent('최대 10개까지 고를 수 있습니다.')
+  expect(await screen.findByText('최대 10개까지 고를 수 있습니다.')).toHaveRole('status')
   const extra = screen.getByRole('option', { name: '분류10' })
   expect(extra).toHaveAttribute('aria-disabled', 'true')
   await input.click(extra)
@@ -959,7 +959,7 @@ test('바뀐 내용 보기를 연 채 분류 조회가 거절되면 비교 창�
   )
   const { input } = await openEditor(caseEditor)
   await input.click(screen.getByRole('button', { name: '저장' }))
-  const compare = await screen.findByRole('button', { name: '바뀐 내용 보기' })
+  const compare = await screen.findByRole('button', { name: '비교' })
   await waitFor(() => expect(compare).not.toHaveAttribute('aria-disabled'))
   await input.click(compare)
   expect(await screen.findByRole('dialog')).toBeVisible()
@@ -987,9 +987,7 @@ test.each(['저장', '덮어쓰기'])('감춘 TC 폼은 %s 요청을 보내지 �
   const form = save.closest('form')!
   if (action === '덮어쓰기') {
     await input.click(save)
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: '내 수정으로 덮어쓰기' })).not.toHaveAttribute('aria-disabled'),
-    )
+    await waitFor(() => expect(screen.getByRole('button', { name: '덮어쓰기' })).not.toHaveAttribute('aria-disabled'))
   }
   const sent = puts
   status = 403
@@ -997,7 +995,7 @@ test.each(['저장', '덮어쓰기'])('감춘 TC 폼은 %s 요청을 보내지 �
   expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
 
   if (action === '저장') fireEvent.submit(form)
-  else fireEvent.click(within(form).getByText('내 수정으로 덮어쓰기'))
+  else fireEvent.click(within(form).getByText('덮어쓰기'))
   await new Promise((resolve) => setTimeout(resolve, 50))
   expect(puts).toBe(sent)
 })

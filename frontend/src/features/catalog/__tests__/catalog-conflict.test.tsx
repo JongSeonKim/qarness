@@ -13,6 +13,7 @@ import {
   detailItemId,
   detailPagePath,
   editName,
+  findConflict,
   initialDetail,
   latestDetail,
   rev2Tool,
@@ -95,21 +96,16 @@ test.each(staleTargets)(
     const save = screen.getByRole('button', { name: '저장' })
     await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
     const stepTitle = target.kind === 'TC' ? screen.getByLabelText('제목') : null
-    const fallback = '다른 저장이 먼저 반영되었습니다. 입력한 내용은 그대로 남아 있습니다.'
 
     phase = 'current'
     await input.click(save)
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent(staleNotice(target.kind))
-    expect(alert).toHaveTextContent(fallback)
+    const alert = await findConflict()
     expect(alert).toHaveAccessibleName(staleNotice(target.kind))
-    expect(alert).toHaveAccessibleDescription(fallback)
     expect(alert).toHaveFocus()
     expect(detailRequests).toBe(1)
     expect(detailRev).toBeNull()
     expect(putRequests).toBe(1)
     expect(saved).toMatchObject({ expectedRevision: 1, name: '변경한 이름' })
-    expect(screen.getByText('저장 버전 충돌을 해결하세요.')).toBeVisible()
     expect(save).toHaveAttribute('aria-disabled', 'true')
     expect(save).toHaveAttribute('aria-describedby', alert.id)
     expect(
@@ -127,7 +123,8 @@ test.each(staleTargets)(
     }
     detailHeld.release()
     await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
-    expect(alert).toHaveAccessibleDescription(conflictMessage)
+    expect(alert).toHaveAccessibleName(conflictMessage)
+    expect(alert).toHaveAccessibleDescription('덮어쓰면 그 내용이 빠집니다.')
     expect(name).toHaveFocus()
 
     refocus()
@@ -167,7 +164,6 @@ test.each(staleTargets)(
       expect(screen.getByLabelText('사용법')).toHaveValue(rev2Tool.bodyMarkdown)
       listHeld.release()
     }
-    expect(screen.queryByText('저장 버전 충돌을 해결하세요.')).not.toBeInTheDocument()
     const reopenedSave = screen.getByRole('button', { name: '저장' })
     expect(reopenedSave).not.toHaveAttribute('aria-disabled')
     expect(reopenedSave).not.toHaveAttribute('aria-describedby')
@@ -197,20 +193,15 @@ test.each(staleTargets)(
       }),
     )
     const { input, name, save } = await editName(target)
-    const fallback = '다른 저장이 먼저 반영되었습니다. 입력한 내용은 그대로 남아 있습니다.'
 
     phase = 'current'
     await input.click(save)
-    const alert = await screen.findByRole('alert')
+    const alert = await findConflict()
     await waitFor(() => expect(detailRequests).toBe(1))
-    expect(alert).toHaveTextContent(staleNotice(target.kind))
-    expect(alert).toHaveTextContent(fallback)
     expect(alert).toHaveAccessibleName(staleNotice(target.kind))
-    expect(alert).toHaveAccessibleDescription(fallback)
     expect(alert).toHaveFocus()
     expect(save).toHaveAttribute('aria-disabled', 'true')
     expect(save).toHaveAttribute('aria-describedby', alert.id)
-    expect(screen.getByText('저장 버전 충돌을 해결하세요.')).toBeVisible()
 
     await input.click(save)
     await input.click(name)
@@ -250,11 +241,11 @@ test.each(staleTargets)(
 
     phase = 'held'
     await input.click(save)
-    const alert = await screen.findByRole('alert')
+    const alert = await findConflict()
     await readHeld.started
     expect(alert).toHaveFocus()
-    const compare = within(alert).getByRole('button', { name: '바뀐 내용 보기' })
-    const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    const compare = within(alert).getByRole('button', { name: '비교' })
+    const overwrite = within(alert).getByRole('button', { name: '덮어쓰기' })
     const discard = within(alert).getByRole('button', { name: '내 수정 버리기' })
     expect(compare).toHaveAttribute('aria-disabled', 'true')
     expect(overwrite).toHaveAttribute('aria-disabled', 'true')
@@ -270,13 +261,12 @@ test.each(staleTargets)(
     await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
     expect(compare).not.toHaveAttribute('aria-disabled')
     expect(overwrite).not.toHaveAttribute('aria-disabled')
-    expect(screen.getByText('저장 버전 충돌을 해결하세요.')).toBeVisible()
 
     const fetchSpy = vi.spyOn(globalThis, 'fetch')
     try {
       await input.click(compare)
       const dialog = await screen.findByRole('dialog')
-      expect(within(dialog).getByRole('heading', { name: '바뀐 내용 보기' })).toBeVisible()
+      expect(within(dialog).getByRole('heading', { name: '바뀐 내용' })).toBeVisible()
       expect(within(dialog).getByText('기준 저장 버전 rev.1 ↔ 현재 저장 버전 rev.2')).toBeVisible()
       expect(within(dialog).getByRole('heading', { name: '이름', level: 3 })).toBeVisible()
       expect(
@@ -342,16 +332,16 @@ test.each(staleTargets)(
     await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
     phase = 'current'
     await input.click(save)
-    const alert = await screen.findByRole('alert')
+    const alert = await findConflict()
     await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
-    const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    const overwrite = within(alert).getByRole('button', { name: '덮어쓰기' })
     await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
 
     await input.dblClick(overwrite)
     await waitFor(() => expect(savedBodies).toHaveLength(2))
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
     await waitFor(() => expect(name).toHaveAttribute('readonly'))
-    for (const label of ['바뀐 내용 보기', '내 수정으로 덮어쓰기', '내 수정 버리기']) {
+    for (const label of ['비교', '덮어쓰기', '내 수정 버리기']) {
       expect(within(alert).getByRole('button', { name: label })).toHaveAttribute('aria-disabled', 'true')
     }
     expect(save).toHaveAttribute('aria-disabled', 'true')
@@ -415,26 +405,26 @@ test.each(staleTargets)('$kind 편집 덮어쓰기 중 다시 경합하면 새�
 
   phase = 'rev2'
   await input.click(save)
-  const alert = await screen.findByRole('alert')
+  const alert = await findConflict()
   await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
   phase = 'rev3'
   refocus()
   await waitFor(() => expect(queryClient.getQueryData<{ revision: number }>(target.detailQueryKey)?.revision).toBe(3))
-  await input.click(within(alert).getByRole('button', { name: '바뀐 내용 보기' }))
+  await input.click(within(alert).getByRole('button', { name: '비교' }))
   const firstDialog = await screen.findByRole('dialog')
   expect(within(firstDialog).getByText('기준 저장 버전 rev.1 ↔ 현재 저장 버전 rev.2')).toBeVisible()
   await input.click(within(firstDialog).getByRole('button', { name: '닫기' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-  expect(within(alert).getByRole('button', { name: '바뀐 내용 보기' })).toHaveFocus()
+  expect(within(alert).getByRole('button', { name: '비교' })).toHaveFocus()
 
   holdNextRead = true
-  await input.click(within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' }))
+  await input.click(within(alert).getByRole('button', { name: '덮어쓰기' }))
   await waitFor(() => expect(savedBodies).toHaveLength(2))
   expect(savedBodies[1]).toMatchObject({ expectedRevision: 2 })
   await read3Held.started
   await waitFor(() => expect(alert).toHaveFocus())
-  const compareAfterStale = within(alert).getByRole('button', { name: '바뀐 내용 보기' })
-  const overwriteAfterStale = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+  const compareAfterStale = within(alert).getByRole('button', { name: '비교' })
+  const overwriteAfterStale = within(alert).getByRole('button', { name: '덮어쓰기' })
   expect(compareAfterStale).toHaveAttribute('aria-disabled', 'true')
   expect(overwriteAfterStale).toHaveAttribute('aria-disabled', 'true')
   await input.click(compareAfterStale)
@@ -452,7 +442,7 @@ test.each(staleTargets)('$kind 편집 덮어쓰기 중 다시 경합하면 새�
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
   expect(detailReads).toBeGreaterThanOrEqual(3)
 
-  await input.click(within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' }))
+  await input.click(within(alert).getByRole('button', { name: '덮어쓰기' }))
   await waitFor(() => expect(savedBodies).toHaveLength(3))
   expect(savedBodies[2]).toMatchObject({ expectedRevision: 3, name: '변경한 이름' })
   await waitFor(() => expect(router.state.location.pathname).toBe(target.listRoute))
@@ -491,9 +481,9 @@ test('TC 덮어쓰기는 최신 버전에 없는 단계의 stepNo를 빼고 나�
   expect(await screen.findByRole('button', { name: '둘째 단계' })).toBeVisible()
   phase = 'current'
   await input.click(screen.getByRole('button', { name: '저장' }))
-  const alert = await screen.findByRole('alert')
+  const alert = await findConflict()
   await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
-  const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+  const overwrite = within(alert).getByRole('button', { name: '덮어쓰기' })
   await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
   await input.click(overwrite)
   await waitFor(() => expect(savedBodies).toHaveLength(2))
@@ -547,9 +537,9 @@ test('TC 덮어쓰기 요청은 화면의 참조 Tool 칩 ID만 담고 저장 �
   expect(screen.queryByRole('button', { name: `${thirdTool.name} 빼기` })).not.toBeInTheDocument()
   phase = 'current'
   await input.click(screen.getByRole('button', { name: '저장' }))
-  const alert = await screen.findByRole('alert')
+  const alert = await findConflict()
   await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
-  const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+  const overwrite = within(alert).getByRole('button', { name: '덮어쓰기' })
   await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
   await input.click(overwrite)
   await waitFor(() => expect(savedBodies).toHaveLength(2))
@@ -622,7 +612,7 @@ test.each(discardReadCases)(
     }
     phase = 'conflict'
     await input.click(screen.getByRole('button', { name: '저장' }))
-    const alert = await screen.findByRole('alert')
+    const alert = await findConflict()
     await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
     phase = 'after-discard'
     const discard = within(alert).getByRole('button', { name: '내 수정 버리기' })
@@ -700,8 +690,8 @@ test.each(staleTargets)('$kind 내 수정 버리기는 최신 버전을 읽지 �
   await input.type(name, '버릴 이름')
   phase = 'conflict'
   await input.click(screen.getByRole('button', { name: '저장' }))
-  const alert = await screen.findByRole('alert')
-  expect(await screen.findByText('최신 저장 버전을 불러오지 못했습니다.')).toBeVisible()
+  const alert = await findConflict()
+  expect(await screen.findByText('바뀐 내용을 불러오지 못했습니다.')).toBeVisible()
   phase = 'after-discard'
   await input.click(within(alert).getByRole('button', { name: '내 수정 버리기' }))
   await afterDiscardHeld.started
@@ -747,19 +737,17 @@ test.each(staleTargets)(
       }),
     )
     const { input, save } = await editName(target)
-    const fallback = '다른 저장이 먼저 반영되었습니다. 입력한 내용은 그대로 남아 있습니다.'
 
     phase = 'fail'
     await input.click(save)
-    const alert = await screen.findByRole('alert')
+    const alert = await findConflict()
     await waitFor(() => expect(reads).toBe(1))
-    expect(alert).toHaveTextContent(fallback)
-    expect(alert).toHaveAccessibleDescription(fallback)
+    expect(alert).toHaveAccessibleName(staleNotice(target.kind))
     expect(alert).toHaveFocus()
-    expect(await screen.findByText('최신 저장 버전을 불러오지 못했습니다.')).toBeVisible()
-    expect(within(alert).queryByRole('button', { name: '바뀐 내용 보기' })).not.toBeInTheDocument()
+    expect(await screen.findByText('바뀐 내용을 불러오지 못했습니다.')).toBeVisible()
+    expect(within(alert).queryByRole('button', { name: '비교' })).not.toBeInTheDocument()
     const retry = within(alert).getByRole('button', { name: '다시 시도' })
-    const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+    const overwrite = within(alert).getByRole('button', { name: '덮어쓰기' })
     expect(overwrite).toHaveAttribute('aria-disabled', 'true')
     expect(within(alert).getByRole('button', { name: '내 수정 버리기' })).not.toHaveAttribute('aria-disabled')
     await input.click(overwrite)
@@ -777,28 +765,26 @@ test.each(staleTargets)(
     retryHeld.release()
     await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
     expect(screen.queryByText('최신 저장 버전을 불러오지 못했습니다.')).not.toBeInTheDocument()
-    expect(within(alert).getByRole('button', { name: '바뀐 내용 보기' })).not.toHaveAttribute('aria-disabled')
+    expect(within(alert).getByRole('button', { name: '비교' })).not.toHaveAttribute('aria-disabled')
     expect(overwrite).not.toHaveAttribute('aria-disabled')
   },
 )
 
 const refusalCases = staleTargets.flatMap((target) =>
   [
-    { status: 403, code: 'FORBIDDEN', message: '이 화면에 접근할 권한이 없습니다.' },
-    { status: 404, code: 'NOT_FOUND', message: '프로젝트 또는 항목을 찾을 수 없습니다.' },
+    { status: 403, code: 'FORBIDDEN', title: '접근 권한이 없습니다.' },
+    { status: 404, code: 'NOT_FOUND', title: '프로젝트 또는 항목을 찾을 수 없습니다.' },
   ].map((refusal) => ({ ...target, ...refusal })),
 )
 
 test.each(refusalCases)(
-  '$kind 편집의 최신 버전 읽기 $status 응답은 권한 안내만 보이고 다시 시도와 덮어쓰기를 막는다',
+  '$kind 편집의 충돌 뒤 읽기가 $status 응답이면 권한 안내만 보이고 초점을 옮긴다',
   async (target) => {
     let phase: 'initial' | 'refused' = 'initial'
-    let reads = 0
     let putRequests = 0
     server.use(
       http.get(endpoint(target.detailPath), () => {
         if (phase === 'initial') return HttpResponse.json(initialDetail(target))
-        reads += 1
         return HttpResponse.json<ContractError>(
           { code: target.code, reason: target.code, retryable: false },
           { status: target.status },
@@ -809,65 +795,16 @@ test.each(refusalCases)(
         return staleRevision()
       }),
     )
-    const { input, name, save } = await editName(target)
+    const { input, save } = await editName(target)
 
     phase = 'refused'
     await input.click(save)
-    const alert = await screen.findByRole('alert')
-    await waitFor(() => expect(reads).toBe(1))
-    expect(await within(alert).findByText(target.message)).toBeVisible()
-    expect(within(alert).queryByText('최신 저장 버전을 불러오지 못했습니다.')).not.toBeInTheDocument()
-    expect(within(alert).queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument()
-    expect(within(alert).queryByRole('button', { name: '바뀐 내용 보기' })).not.toBeInTheDocument()
-    const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
-    expect(overwrite).toHaveAttribute('aria-disabled', 'true')
-    expect(within(alert).getByRole('button', { name: '내 수정 버리기' })).not.toHaveAttribute('aria-disabled')
-    expect(save).toHaveAttribute('aria-disabled', 'true')
-    await input.click(overwrite)
-    await new Promise((resolve) => setTimeout(resolve, 20))
+    const refusal = await screen.findByRole('alert')
+    expect(refusal).toHaveTextContent(target.title)
+    expect(refusal.closest('[tabindex="-1"]')).toHaveFocus()
+    expect(screen.queryByRole('button', { name: '저장' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: '덮어쓰기' })).not.toBeInTheDocument()
     expect(putRequests).toBe(1)
-    expect(name).toHaveValue('변경한 이름')
-  },
-)
-
-test.each(refusalCases)(
-  '$kind 편집의 다시 시도가 $status 응답으로 끝나면 초점이 경합 안내로 돌아온다',
-  async (target) => {
-    let phase: 'initial' | 'fail' | 'retry' = 'initial'
-    const savedBodies: { expectedRevision: number }[] = []
-    server.use(
-      http.get(endpoint(target.detailPath), () => {
-        if (phase === 'initial') return HttpResponse.json(initialDetail(target))
-        if (phase === 'fail') {
-          return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
-        }
-        return HttpResponse.json<ContractError>(
-          { code: target.code, reason: target.code, retryable: false },
-          { status: target.status },
-        )
-      }),
-      http.put(endpoint(target.detailPath), async ({ request }) => {
-        savedBodies.push((await request.json()) as { expectedRevision: number })
-        return staleRevision()
-      }),
-    )
-    const { input, name, save } = await editName(target)
-
-    phase = 'fail'
-    await input.click(save)
-    const alert = await screen.findByRole('alert')
-    expect(await screen.findByText('최신 저장 버전을 불러오지 못했습니다.')).toBeVisible()
-    const retry = within(alert).getByRole('button', { name: '다시 시도' })
-    retry.focus()
-    expect(retry).toHaveFocus()
-    phase = 'retry'
-    await input.click(retry)
-    expect(await within(alert).findByText(target.message)).toBeVisible()
-    expect(within(alert).queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument()
-    await waitFor(() => expect(alert).toHaveFocus())
-    expect(save).toHaveAttribute('aria-disabled', 'true')
-    expect(name).toHaveValue('변경한 이름')
-    expect(savedBodies.map((body) => body.expectedRevision)).toEqual([1])
   },
 )
 
@@ -900,9 +837,9 @@ test.each(staleTargets)('$kind 편집 덮어쓰기의 빈칸 검사는 요청하
   }
   phase = 'current'
   await input.click(screen.getByRole('button', { name: '저장' }))
-  const alert = await screen.findByRole('alert')
+  const alert = await findConflict()
   await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
-  const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+  const overwrite = within(alert).getByRole('button', { name: '덮어쓰기' })
   await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
   await input.clear(name)
   await input.click(overwrite)
@@ -911,7 +848,6 @@ test.each(staleTargets)('$kind 편집 덮어쓰기의 빈칸 검사는 요청하
   expect(name).toHaveFocus()
   expect(screen.getByText('이름을 입력하세요')).toBeVisible()
   expect(alert).toHaveTextContent(conflictMessage)
-  expect(screen.getByText('저장 버전 충돌을 해결하세요.')).toBeVisible()
   expect(overwrite).not.toHaveAttribute('aria-disabled')
   if (target.kind === 'TC') {
     expect(screen.getByLabelText('개요')).toHaveValue('고친 개요')
@@ -945,15 +881,14 @@ test.each(staleTargets)('$kind 편집 덮어쓰기가 503이면 안내와 입력
   await input.type(name, '변경한 이름')
   phase = 'current'
   await input.click(screen.getByRole('button', { name: '저장' }))
-  const alert = await screen.findByRole('alert')
+  const alert = await findConflict()
   await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
-  const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+  const overwrite = within(alert).getByRole('button', { name: '덮어쓰기' })
   await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
   await input.click(overwrite)
   await waitFor(() => expect(savedBodies).toHaveLength(2))
   expect(await screen.findByText('요청을 완료하지 못했습니다. 다시 시도하세요.')).toBeVisible()
   expect(alert).toHaveTextContent(conflictMessage)
-  expect(screen.getByText('저장 버전 충돌을 해결하세요.')).toBeVisible()
   expect(name).toHaveValue('변경한 이름')
   expect(savedBodies[1]).toMatchObject({ expectedRevision: 2, name: '변경한 이름' })
   await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
@@ -992,9 +927,9 @@ test('Tool 편집 덮어쓰기의 이름 중복은 이름 칸에 붙이고 안�
   await input.type(name, '이미 있는 이름')
   phase = 'current'
   await input.click(screen.getByRole('button', { name: '저장' }))
-  const alert = await screen.findByRole('alert')
+  const alert = await findConflict()
   await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
-  const overwrite = within(alert).getByRole('button', { name: '내 수정으로 덮어쓰기' })
+  const overwrite = within(alert).getByRole('button', { name: '덮어쓰기' })
   await waitFor(() => expect(overwrite).not.toHaveAttribute('aria-disabled'))
 
   await input.click(overwrite)
@@ -1004,7 +939,6 @@ test('Tool 편집 덮어쓰기의 이름 중복은 이름 칸에 붙이고 안�
   expect(name).toHaveAttribute('aria-describedby', 'tool-name-error')
   await waitFor(() => expect(name).toHaveFocus())
   expect(alert).toHaveTextContent(conflictMessage)
-  expect(screen.getByText('저장 버전 충돌을 해결하세요.')).toBeVisible()
   expect(screen.queryByText('요청을 완료하지 못했습니다. 다시 시도하세요.')).not.toBeInTheDocument()
   expect(overwrite).not.toHaveAttribute('aria-disabled')
 

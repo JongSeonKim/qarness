@@ -1,6 +1,6 @@
 import { Link } from '@tanstack/react-router'
 import { Clock, InboxIcon, TriangleAlert } from 'lucide-react'
-import type { MouseEvent } from 'react'
+import { type MouseEvent, useLayoutEffect, useRef } from 'react'
 
 import { catalogError } from '@/api/catalog'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
@@ -55,7 +55,20 @@ export function CatalogFailureNotice({
 
 export function CatalogRefusalNotice({ error }: { error: unknown }) {
   const code = catalogRefusalCode(error)
-  return code ? <EmptyNotice {...catalogRefusals[code]} /> : null
+  const notice = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!notice.current || !document.querySelector('[data-save-blocker]')) return
+    // 감춘 폼에 둔 초점은 브라우저가 버려 `body`로 가기도 한다.
+    const active = document.activeElement
+    if (active !== document.body && !active?.closest('[data-save-blocker], [hidden]')) return
+    notice.current.tabIndex = -1
+    notice.current.focus()
+  }, [code])
+  return code ? (
+    <div ref={notice} className="flex min-w-0 flex-col outline-none">
+      <EmptyNotice {...catalogRefusals[code]} />
+    </div>
+  ) : null
 }
 
 export function CatalogListLink({
