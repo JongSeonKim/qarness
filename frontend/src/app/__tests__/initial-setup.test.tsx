@@ -300,14 +300,21 @@ test('두 번째 프로젝트에만 TC가 있으면 TC 행을 완료로 표시�
 })
 
 test.each([
-  { permission: '쓰기 가능', canWriteRounds: true, href: '/tcs/new?project=QA' },
-  { permission: '읽기 전용', canWriteRounds: false, href: '/tcs?project=QA' },
+  { selection: '기본 프로젝트', pickSecond: false, writable: project, href: '/tcs/new?project=QA' },
+  { selection: '기본 프로젝트', pickSecond: false, writable: secondProject, href: '/tcs?project=QA' },
+  { selection: '고른 프로젝트', pickSecond: true, writable: secondProject, href: '/tcs/new?project=QB' },
+  { selection: '고른 프로젝트', pickSecond: true, writable: project, href: '/tcs?project=QB' },
 ])(
-  'TC가 없는 프로젝트가 둘이면 $permission 사용자의 TC 만들기는 첫 프로젝트를 연다',
-  async ({ canWriteRounds, href }) => {
+  'TC가 없는 프로젝트가 둘이면 $selection 기준으로 TC 만들기의 목적지를 고른다 ($href)',
+  async ({ pickSecond, writable, href }) => {
     server.use(
-      http.get(endpoint('/projects/:projectId/execution-view'), () =>
-        HttpResponse.json<ExecutionView>({ ...streamPosition, screen: 'S4', rounds: [], canWriteRounds }),
+      http.get(endpoint('/projects/:projectId/execution-view'), ({ params }) =>
+        HttpResponse.json<ExecutionView>({
+          ...streamPosition,
+          screen: 'S4',
+          rounds: [],
+          canWriteRounds: params.projectId === writable.id,
+        }),
       ),
     )
     const list = await showChecklist(member, [
@@ -316,6 +323,13 @@ test.each([
     ])
     const rows = checklistRows(list)
     expectRow(rows[1], 'TC', '미완료')
+    if (pickSecond) {
+      const input = userEvent.setup()
+      await input.click(screen.getByRole('button', { name: `${project.name} · 프로젝트 선택` }))
+      await input.click(
+        within(await screen.findByRole('menu')).getByRole('menuitemradio', { name: secondProject.name }),
+      )
+    }
     expect(within(rows[1]).getByRole('link', { name: 'TC 만들기' })).toHaveAttribute('href', href)
   },
 )

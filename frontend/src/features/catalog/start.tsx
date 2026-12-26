@@ -72,8 +72,9 @@ function RowAction({ label, describedBy, children }: { label: string; describedB
 }
 
 /** 프로젝트마다의 회차 목록으로 첫 회차를 만들었는지와 어디에 만들 수 있는지를 본다. */
-function useRounds(userId: string, projects: ProjectView[]) {
+function useRounds(userId: string, projects: ProjectView[], caseProjectId: string | undefined) {
   const queries = useQueries({ queries: projects.map((project) => roundList(userId, project.id, '')) })
+  const caseProjectQuery = queries[projects.findIndex((project) => project.id === caseProjectId)]
   const withCases = projects.flatMap((project, index) =>
     project.tcCount > 0 ? [{ project, query: queries[index]! }] : [],
   )
@@ -85,8 +86,8 @@ function useRounds(userId: string, projects: ProjectView[]) {
     created: queries.some((query) => (query.data?.rounds.length ?? 0) > 0),
     fetching: queries.some((query) => query.isFetching),
     read: queries.every((query) => query.data && !query.isFetching),
-    // 첫 프로젝트에서 TC와 회차를 만드는 데 같은 쓰기 권한이 필요하다.
-    canCreateFirstCase: queries[0]?.isSuccess && queries[0].data.canWriteRounds,
+    // 같은 프로젝트에서 TC와 회차를 만드는 데 같은 쓰기 권한이 필요하다.
+    canCreateCase: caseProjectQuery?.isSuccess && caseProjectQuery.data.canWriteRounds,
     target: writable?.project,
   }
 }
@@ -104,18 +105,27 @@ function environmentWait(view: EnvironmentView | undefined) {
 }
 
 /** `home`은 네 줄을 모두 마친 사람에게 체크리스트 대신 보이는 화면이다. */
-export function StartChecklist({ user, home }: { user: CurrentUser; home: ReactNode }) {
+export function StartChecklist({
+  user,
+  selectedProjectId,
+  home,
+}: {
+  user: CurrentUser
+  selectedProjectId: string | undefined
+  home: ReactNode
+}) {
   const options = projectList(user.id)
   const query = useQuery(options)
   const { blocked: denied, refusal } = useAccessBlocked(options.queryKey, query)
   const projects = query.data ?? []
+  const first = projects[0]
+  const caseProject = projects.find((project) => project.id === selectedProjectId) ?? first
   // 이번에 홈을 열며 처음 읽어 확인한 결과다. 체크리스트를 보이는 동안 끝난 줄은 다음에 열 때부터 반영한다.
   const [done, setDone] = useState<boolean>()
-  const rounds = useRounds(user.id, done ? [] : projects)
+  const rounds = useRounds(user.id, done ? [] : projects, caseProject?.id)
   const { view, pending } = useEnvironment()
   const { writeBlocked, describedBy: noticeId } = useServerConnection()
   const title = useRef<HTMLHeadingElement>(null)
-  const first = projects[0]
   const hasCase = projects.some((project) => project.tcCount > 0)
   // 「실행 환경」 줄의 완료는 서버가 기록한 설정 완료만 본다.
   const setup = !!view?.setupCompletedAt
@@ -208,9 +218,9 @@ export function StartChecklist({ user, home }: { user: CurrentUser; home: ReactN
             ) : undefined
           }
           action={
-            first && !hasCase ? (
+            caseProject && !hasCase ? (
               <RowAction label="TC 만들기" describedBy={noticeId}>
-                <Link to={rounds.canCreateFirstCase ? '/tcs/new' : '/tcs'} search={{ project: first.key }}>
+                <Link to={rounds.canCreateCase ? '/tcs/new' : '/tcs'} search={{ project: caseProject.key }}>
                   TC 만들기
                 </Link>
               </RowAction>
