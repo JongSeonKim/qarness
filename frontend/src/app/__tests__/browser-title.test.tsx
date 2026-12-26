@@ -45,7 +45,7 @@ const server = setupServer(
     HttpResponse.json<ExecutionView>({ ...streamPosition, screen: 'S6', canWriteRounds: true, rounds: [round] }),
   ),
   caseDetailResponse(),
-  toolDetailResponse(),
+  toolDetailResponse({ ...toolDetailOutput, key: toolDetailOutput.name }),
 )
 
 beforeAll(() => {
@@ -77,7 +77,7 @@ const routes: { path: string; title: string; message?: string; tabTitle?: string
   { path: casePath, title: item.name, tabTitle: `${item.key} ${item.name}` },
   { path: caseEditor.path, title: caseEditor.heading },
   { path: '/tools', title: 'Tool 목록' },
-  { path: toolPath, title: tool.name, tabTitle: `${tool.key} ${tool.name}` },
+  { path: toolPath, title: tool.name },
   { path: toolEditor.path, title: toolEditor.heading },
   { path: `/rounds/${round.roundNo}`, title: roundName },
   { path: '/daemon/connect', title: 'PC 연결' },
@@ -173,16 +173,16 @@ test('세션을 확인하는 동안에만 확인 중 제목을 쓰고 도움말�
   }
 })
 
-test('Tool 번호가 없으면 이름을 쓰고 번호만 바뀌어도 바로 탭 제목을 바꾼다', async () => {
+test('Tool 이름이 바뀌면 새 이름을 탭에 한 번만 표시한다', async () => {
   sessionStorage.setItem('qarness-web:tab-user', user.id)
-  server.use(toolDetailResponse({ ...toolDetailOutput, key: '' }))
   const { client } = renderRoute(toolPath)
   const heading = await screen.findByRole('heading', { name: tool.name, level: 1 })
   expect(document.title).toBe(`${tool.name} | qarness`)
-  server.use(toolDetailResponse())
+  const name = '브라우저 검사'
+  server.use(toolDetailResponse({ ...toolDetailOutput, key: name, name }))
   await act(() =>
     client.refetchQueries({ queryKey: catalogDetailQuery(user.id, project.id, 'tool', tool.id).queryKey }),
   )
-  await waitFor(() => expect(document.title).toBe(`${tool.key} ${tool.name} | qarness`))
-  expect(screen.getByRole('heading', { name: tool.name, level: 1 })).toBe(heading)
+  await waitFor(() => expect(document.title).toBe(`${name} | qarness`))
+  expect(screen.getByRole('heading', { name, level: 1 })).toBe(heading)
 })
