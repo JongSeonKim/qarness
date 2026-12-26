@@ -13,8 +13,9 @@ from unittest.mock import patch
 import websockets.sync.server
 
 from fake_controller import FakeController, check_control_request, control_response, load_fixture
-from qarness_mock_daemon import constants
+from qarness_mock_daemon import constants, control_transport
 from qarness_mock_daemon import run as run_module
+from qarness_mock_daemon import tasks as task_module
 from qarness_mock_daemon.errors import MockDaemonError
 from qarness_mock_daemon.run import run
 from qarness_mock_daemon.state import Assignments, load_state, profile_paths, write_scene, write_state
@@ -237,8 +238,8 @@ class RunTest(unittest.TestCase):
     ) -> tuple[Assignments, Any]:
         paths = profile_paths('direct', home=self.home)
         assignments = Assignments(paths, {}, ['C1', 'U1', 8])
-        registration = run_module._Registration('http://127.0.0.1:1', 'tok', 'D2', 8)
-        tasks = run_module._Tasks(
+        registration = control_transport._Registration('http://127.0.0.1:1', 'tok', 'D2', 8)
+        tasks = task_module._Tasks(
             request,
             registration,
             'S1',
@@ -1873,7 +1874,7 @@ class RunTest(unittest.TestCase):
             seq=5,
             result={'seq': 5, 'state': 'canceled', 'termination': 'unconfirmed'},
             result_accepted=True,
-            confirmed_at=run_module._now_text(),
+            confirmed_at=task_module._now_text(),
         )
         tasks.reconcile_and_claim()
 
@@ -1898,7 +1899,7 @@ class RunTest(unittest.TestCase):
 
         assignments, tasks = self._direct_tasks(request, incoming=incoming, replies=replies)
         assignments.keep(_two_steps('T1'))
-        assignments.update('T1', state='running', seq=3, started_at=run_module._now_text())
+        assignments.update('T1', state='running', seq=3, started_at=task_module._now_text())
         tasks._finish('T1')
         tasks.handle_incoming()
         self.assertEqual(
@@ -1974,7 +1975,7 @@ class RunTest(unittest.TestCase):
         def request(payload: dict[str, Any]) -> dict[str, Any]:
             requests.append(payload)
             if payload['op'] == 'artifacts.chunk':
-                raise run_module._TransientError('connection lost')
+                raise control_transport._TransientError('connection lost')
             answer = control_response(payload)
             if payload['op'] == 'tasks.reconcile':
                 answer['body'] = {
@@ -1993,8 +1994,8 @@ class RunTest(unittest.TestCase):
 
         assignments, tasks = self._direct_tasks(request)
         assignments.keep(_two_steps('T1'))
-        assignments.update('T1', state='running', seq=3, started_at=run_module._now_text())
-        with self.assertRaises(run_module._TransientError):
+        assignments.update('T1', state='running', seq=3, started_at=task_module._now_text())
+        with self.assertRaises(control_transport._TransientError):
             tasks._finish('T1')
         self.assertTrue(assignments.task('T1')['files'])
 
