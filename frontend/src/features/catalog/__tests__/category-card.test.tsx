@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 
 import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -106,7 +106,7 @@ async function showCard() {
     </StrictMode>,
   )
   const card = within(await screen.findByRole('region', { name: 'TC 분류' }))
-  return { card, input: userEvent.setup() }
+  return { card, input: userEvent.setup(), router }
 }
 
 async function openCard(categories: () => CategoryItem[]) {
@@ -115,6 +115,26 @@ async function openCard(categories: () => CategoryItem[]) {
   await opened.card.findByRole('table')
   return opened
 }
+
+test.each(['이름 변경', '삭제'])('분류 %s 창 대신 떠나기를 묻고 머무르면 입력과 연 자리를 복원한다', async (action) => {
+  const { card, input, router } = await openCard(() => [order])
+  await input.click(card.getByRole('button', { name: '분류 추가' }))
+  const draft = card.getByLabelText('새 분류 이름')
+  await input.type(draft, '새 분류')
+  const opener = card.getByRole('button', { name: `주문 ${action}` })
+  await input.click(opener)
+  const oldDialog = await screen.findByRole('dialog')
+
+  act(() => {
+    void router.navigate({ to: '/admin/projects' })
+  })
+  const stay = await screen.findByRole('button', { name: '머무르기' })
+  expect(oldDialog).not.toBeInTheDocument()
+  await input.click(stay)
+  await waitFor(() => expect(opener).toHaveFocus())
+  expect(draft).toHaveValue('새 분류')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
 
 test('이름은 정리해 보내고 겹치는 이름은 입력을 남긴 채 입력 아래에 알린다', async () => {
   const bodies: unknown[] = []

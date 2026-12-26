@@ -146,6 +146,19 @@ test.each([
   expect(within(await card('최근 3회차')).getAllByText('아직 판정이 없습니다.')).toHaveLength(open.length ? 3 : 1)
 })
 
+test('상세에서 뒤로 가면 같은 회차를 열었던 카드 링크에 초점이 돌아온다', async () => {
+  const selected = round(12)
+  ready(() => ({ rounds: [selected], openRoundCount: 1 }))
+  const { input, router } = show('/')
+  const recent = await card('최근 3회차')
+  const link = () =>
+    within(screen.getByRole('region', { name: '최근 3회차' })).getByRole('link', { name: '12회차 · 배포' })
+  await input.click(within(recent).getByRole('link', { name: '12회차 · 배포' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/rounds/12'))
+  act(() => router.history.back())
+  await waitFor(() => expect(link()).toHaveFocus())
+})
+
 test('홈을 읽지 못하면 카드를 두지 않고, 다시 시도해 읽는다', async () => {
   let fail = true
   ready(() => (fail ? HttpResponse.json({ code: 'INTERNAL', reason: 'Failed', retryable: true }, { status: 500 }) : {}))

@@ -138,7 +138,7 @@ export function useListFocus(data: unknown, settled: boolean, focusEmptyTitle = 
     if (!link) return
     const unsubscribe = router.subscribe('onRendered', () => {
       cancel()
-      if (document.activeElement === link) link.closest('tr')?.scrollIntoView({ block: 'nearest' })
+      if (document.activeElement === link) link.closest('tr, li')?.scrollIntoView({ block: 'nearest' })
     })
     const events = ['wheel', 'touchmove', 'pointerdown', 'keydown', 'focusin']
     function cancel() {

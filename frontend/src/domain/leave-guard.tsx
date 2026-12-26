@@ -4,21 +4,38 @@ import { useLayoutEffect, useRef } from 'react'
 import { protectInput } from '@/api/accounts'
 import { Button } from '@/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
+import { returnFocus } from '@/ui/return-focus'
 
 /** 저장하지 않은 입력이 있는 화면이다. 떠날 때 묻고, 로그인이 만료되면 입력을 지키게 한다. */
-export function LeaveGuard({ dirty, onStay }: { dirty: boolean; onStay?: () => void }) {
+export function LeaveGuard({
+  dirty,
+  onBlock,
+  onStay,
+}: {
+  dirty: boolean
+  onBlock?: () => HTMLElement | null
+  onStay?: () => void
+}) {
   const previous = useRef<HTMLElement | null>(null)
+  const staying = useRef(false)
   useLayoutEffect(() => (dirty ? protectInput() : undefined), [dirty])
   const blocker = useBlocker({
     withResolver: true,
     disabled: !dirty,
     enableBeforeUnload: dirty,
-    shouldBlockFn: ({ current, next }) =>
-      current.pathname !== next.pathname || JSON.stringify(current.search) !== JSON.stringify(next.search),
+    shouldBlockFn: ({ current, next }) => {
+      if (current.pathname === next.pathname && JSON.stringify(current.search) === JSON.stringify(next.search))
+        return false
+      const focused = document.activeElement
+      previous.current = onBlock?.() ?? (focused instanceof HTMLElement && focused !== document.body ? focused : null)
+      staying.current = false
+      return true
+    },
   })
   if (blocker.status !== 'blocked') return null
   const reset = blocker.reset
   function stay() {
+    staying.current = true
     reset()
     onStay?.()
   }
@@ -30,12 +47,9 @@ export function LeaveGuard({ dirty, onStay }: { dirty: boolean; onStay?: () => v
       }}
     >
       <DialogContent
-        onOpenAutoFocus={() => {
-          previous.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
-        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()
-          if (previous.current?.isConnected) previous.current.focus()
+          if (staying.current) returnFocus(previous.current)
         }}
       >
         <DialogHeader>

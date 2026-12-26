@@ -195,7 +195,7 @@ function ProjectSwitcher({
   user: CurrentUser
   compact: boolean
   sheet: boolean
-  closeMobile: () => void
+  closeMobile: (afterClose?: () => void) => void
 }) {
   const {
     project,
@@ -211,14 +211,13 @@ function ProjectSwitcher({
   const label = projectsLoading ? '프로젝트 불러오는 중' : project ? `${project.name} · 프로젝트 선택` : '프로젝트 선택'
   const visibleText = projectsLoading ? '프로젝트 불러오는 중' : project ? project.name : '프로젝트 선택'
 
-  function choose(next: ProjectView) {
-    if (sheet) closeMobile()
-    selectProject(next)
-  }
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const chosenProject = useRef<ProjectView | null>(null)
 
   const trigger = (
     <DropdownMenuTrigger asChild>
       <button
+        ref={triggerRef}
         type="button"
         disabled={projectsLoading}
         aria-label={label}
@@ -254,7 +253,24 @@ function ProjectSwitcher({
       ) : (
         trigger
       )}
-      <DropdownMenuContent align="start" side="bottom" sideOffset={4} collisionPadding={8} className={menuBoxClass}>
+      <DropdownMenuContent
+        align="start"
+        side="bottom"
+        sideOffset={4}
+        collisionPadding={8}
+        className={menuBoxClass}
+        onCloseAutoFocus={(event) => {
+          const next = chosenProject.current
+          if (!next) return
+          chosenProject.current = null
+          event.preventDefault()
+          if (sheet) closeMobile(() => selectProject(next))
+          else {
+            triggerRef.current?.focus({ preventScroll: true })
+            selectProject(next)
+          }
+        }}
+      >
         <div className={menuTitleClass}>프로젝트</div>
         {projects ? (
           projects.length === 0 ? (
@@ -266,7 +282,9 @@ function ProjectSwitcher({
                   key={item.id}
                   project={item}
                   current={!missingProject && project?.id === item.id}
-                  onSelect={choose}
+                  onSelect={(next) => {
+                    chosenProject.current = next
+                  }}
                 />
               ))}
             </DropdownMenuRadioGroup>

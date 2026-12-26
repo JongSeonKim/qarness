@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { type MouseEvent, useCallback } from 'react'
 
 import { Button } from '@/ui/button'
 import { lockedButtonClass } from '@/ui/form'
@@ -11,7 +11,7 @@ export function RetryError({
 }: {
   message: string
   busy: boolean
-  onRetry: () => void
+  onRetry: (event: MouseEvent<HTMLButtonElement>) => void
   restoreFocusWithin?: string
 }) {
   const button = useCallback(
@@ -28,7 +28,7 @@ export function RetryError({
             region.querySelector<HTMLElement>('[role="alert"][tabindex="-1"]') ??
             region.querySelector<HTMLElement>('h1[tabindex="-1"]') ??
             region
-          target.focus()
+          target.focus({ preventScroll: true })
         })
       }
     },

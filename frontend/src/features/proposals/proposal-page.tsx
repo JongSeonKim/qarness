@@ -427,9 +427,13 @@ function DecisionCard({
             </Button>
             <Button
               type="button"
-              disabled={approvalDisabled}
+              disabled={approvalDisabled && !deciding}
+              aria-disabled={deciding || undefined}
               aria-describedby={describedBy === '' ? undefined : describedBy}
-              onClick={onApprove}
+              className={lockedButtonClass}
+              onClick={() => {
+                if (!approvalDisabled) onApprove()
+              }}
               {...(writeBlocked && !approvalDisabled ? offlineButton() : undefined)}
             >
               승인
@@ -887,6 +891,8 @@ export function ProposalPage({
                 permissionRef={permissionRef}
                 errorRef={errorRef}
                 onApprove={() => {
+                  if (submitting.current) return
+                  submitting.current = true
                   setPermissionLostAfterForbidden(false)
                   setConflictError(null)
                   decision.mutate({ decision: 'approve' })
