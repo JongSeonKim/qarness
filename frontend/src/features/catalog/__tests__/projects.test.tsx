@@ -17,6 +17,8 @@ import type {
   ProjectDetail,
   ProjectView,
   TargetList,
+  User,
+  UserAccess,
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { environmentHandler, workloadHandler } from '@/test/environment'
@@ -59,6 +61,17 @@ const detail = (overrides: Partial<ProjectDetail> = {}): ProjectDetail => ({
 const contractError = (code: string, status: number) =>
   HttpResponse.json({ code, reason: code, retryable: false }, { status })
 
+const adminAccess: UserAccess = { id: admin.id, email: admin.email, role: 'admin', projectIds: [] }
+const rosterEntry = ({ id, email, role }: UserAccess, status: User['status'] = 'active'): User => ({
+  userId: id,
+  email,
+  role,
+  status,
+  mustChangePassword: false,
+  expiresAt: null,
+  version: 1,
+})
+
 const server = setupServer(
   inboxHandler,
   workloadHandler,
@@ -67,7 +80,57 @@ const server = setupServer(
 
   http.get(endpoint('/me'), () => HttpResponse.json(admin)),
   http.get(endpoint('/projects'), () => HttpResponse.json<ProjectView[]>([])),
+  http.get(endpoint('/permissions'), () => HttpResponse.json([adminAccess])),
+  http.get(endpoint('/users'), () => HttpResponse.json([rosterEntry(adminAccess)])),
 )
+
+test('접근 조회를 다시 시도하면 활성 관리자와 할당된 활성 사용자만 이메일순으로 보인다', async () => {
+  const assigned: UserAccess = {
+    id: 'a1000000-0000-4000-8000-000000000001',
+    email: 'assigned@example.org',
+    role: 'user',
+    projectIds: [projectId],
+  }
+  const disabled: UserAccess = {
+    ...adminAccess,
+    id: 'a1000000-0000-4000-8000-000000000002',
+    email: 'disabled@example.org',
+  }
+  const unassigned: UserAccess = {
+    ...assigned,
+    id: 'a1000000-0000-4000-8000-000000000003',
+    email: 'unassigned@example.org',
+    projectIds: [],
+  }
+  let permissionReads = 0
+  server.use(
+    http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json(detail())),
+    http.get(endpoint('/permissions'), () =>
+      ++permissionReads === 1
+        ? contractError('UNAVAILABLE', 503)
+        : HttpResponse.json([adminAccess, unassigned, disabled, assigned]),
+    ),
+    http.get(endpoint('/users'), () =>
+      HttpResponse.json([
+        rosterEntry(adminAccess),
+        rosterEntry(assigned),
+        rosterEntry(disabled, 'disabled'),
+        rosterEntry(unassigned),
+      ]),
+    ),
+  )
+
+  const { input } = show(`/admin/projects/${projectId}`)
+  const card = within(await screen.findByRole('region', { name: '접근 가능한 사용자' }))
+  expect(await card.findByRole('alert')).toHaveTextContent('접근 가능한 사용자를 불러오지 못했습니다.')
+  await input.click(card.getByRole('button', { name: '다시 시도' }))
+
+  expect((await card.findAllByRole('listitem')).map((row) => row.textContent)).toEqual([
+    'assigned@example.org',
+    'owner@example.org · 관리자',
+  ])
+  expect(card.getByRole('link', { name: '권한에서 변경' })).toHaveAttribute('href', '/admin/permissions')
+})
 
 beforeAll(() => {
   vi.stubGlobal('scrollTo', vi.fn())
