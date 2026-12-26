@@ -3,8 +3,7 @@ import { cn } from 'cn'
 
 import { Button } from '@/ui/button'
 
-import { focusConnectionNotice, useServerConnection } from './environment-context'
-import { offlineButton } from './offline-button'
+import { useServerConnection } from './environment-context'
 
 /** 쓰기 화면 바로가기다. 끊긴 동안에도 Tab과 Enter로 안내에 닿는다. */
 export function WriteLink<const TFrom extends string = string, const TTo extends string | undefined = undefined>({
@@ -13,28 +12,29 @@ export function WriteLink<const TFrom extends string = string, const TTo extends
   'aria-describedby': description,
   ...props
 }: LinkComponentProps<'a', RegisteredRouter, TFrom, TTo> & { button?: 'default' | 'outline' }) {
-  const { describedBy } = useServerConnection()
+  const { describedBy, offlineButton, blockWrite } = useServerConnection()
+  const lock = offlineButton(button)
   const offline = describedBy
     ? {
         disabled: true,
         tabIndex: 0,
-        onClick: () => focusConnectionNotice(describedBy),
+        onClick: lock?.onClick,
         onKeyDown: (event: React.KeyboardEvent<HTMLAnchorElement>) => {
           if (event.key !== 'Enter') return
           event.preventDefault()
-          focusConnectionNotice(describedBy)
+          blockWrite()
         },
       }
-    : undefined
+    : lock && { onClick: lock.onClick }
   const linkProps = {
     ...props,
     ...offline,
-    className: cn(className, !button && offline && 'cursor-default opacity-50'),
+    className: cn(className, !button && describedBy && 'cursor-default opacity-50'),
     'aria-describedby': [describedBy, description].filter(Boolean).join(' ') || undefined,
   } as LinkComponentProps<'a', RegisteredRouter, TFrom, TTo>
   const link = <Link<RegisteredRouter, TFrom, TTo, TFrom, '.'> {...linkProps} />
   return button ? (
-    <Button asChild variant={button} className={offline ? offlineButton(button).className : undefined}>
+    <Button asChild variant={button} className={lock?.className}>
       {link}
     </Button>
   ) : (

@@ -28,7 +28,6 @@ import type { CategoryItem } from '@/api/schema.gen'
 import { categoryError, categoryKey, categoryLabel, cleanCategory, sortCategories } from '@/domain/category'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import { confirmSession, useServerConnection } from '@/domain/environment-context'
-import { offlineButton } from '@/domain/offline-button'
 import { useTcCategories } from '@/domain/tc-categories'
 import { useUnsent } from '@/domain/unsent'
 import { CatalogRefusalNotice } from '@/features/catalog/catalog-notice'
@@ -86,7 +85,7 @@ function RowButton({
   onClick: () => void
   children: ReactNode
 }) {
-  const { writeBlocked } = useServerConnection()
+  const { offlineButton, disconnected } = useServerConnection()
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -99,12 +98,12 @@ function RowButton({
           aria-disabled={locked || undefined}
           className={lockedButtonClass}
           onClick={onClick}
-          {...(writeBlocked && !locked ? offlineButton('ghost') : undefined)}
+          {...(!locked ? offlineButton('ghost') : undefined)}
         >
           {children}
         </Button>
       </TooltipTrigger>
-      {!writeBlocked && <TooltipContent>{label}</TooltipContent>}
+      {!disconnected && <TooltipContent>{label}</TooltipContent>}
     </Tooltip>
   )
 }
@@ -130,7 +129,7 @@ export function CategoryCard({
 }) {
   const client = useQueryClient()
   const dialogNoticeId = useId()
-  const { writeBlocked, blockWrite } = useServerConnection()
+  const { offlineButton, writeBlocked, blockWrite } = useServerConnection()
   const { blockWrite: blockDialogWrite } = useServerConnection(dialogNoticeId)
   const id = useId()
   const unsent = useUnsent(userId)
@@ -526,7 +525,7 @@ export function CategoryCard({
         aria-disabled={saving || undefined}
         className={lockedButtonClass}
         onClick={() => void save()}
-        {...(writeBlocked && !saving ? offlineButton() : undefined)}
+        {...(!saving ? offlineButton() : undefined)}
       >
         {saving ? '저장 중…' : '저장'}
       </Button>
@@ -555,7 +554,7 @@ export function CategoryCard({
           aria-disabled={locked || undefined}
           className={`self-start ${lockedButtonClass}`}
           onClick={() => startEdit({ expectedName: '', value: '' })}
-          {...(writeBlocked && !locked ? offlineButton('default', undefined, 'self-start') : undefined)}
+          {...(!locked ? offlineButton('default', undefined, 'self-start') : undefined)}
         >
           분류 추가
         </Button>
@@ -710,7 +709,7 @@ export function CategoryCard({
                 aria-disabled={deleting || undefined}
                 className={lockedButtonClass}
                 onClick={() => void remove()}
-                {...(writeBlocked && !deleting ? offlineButton('destructive', dialogNoticeId) : undefined)}
+                {...(!deleting ? offlineButton('destructive', dialogNoticeId) : undefined)}
               >
                 {deleting ? '삭제 중…' : '삭제'}
               </Button>
@@ -746,7 +745,7 @@ export function CategoryCard({
                   open(switching.to)
                   setSwitching(null)
                 }}
-                {...(writeBlocked ? offlineButton('default', dialogNoticeId) : undefined)}
+                {...offlineButton('default', dialogNoticeId)}
               >
                 변경 버리기
               </Button>

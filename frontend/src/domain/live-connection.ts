@@ -10,6 +10,7 @@ import { cancelWorkloadReads } from '@/api/workload'
 import { createHighlightGate } from './highlight-gate'
 import { createWorkloadRefresh } from './workload-refresh'
 
+const tabReturnGrace = 3_000
 const silenceLimit = 10_000
 /** 다시 여는 간격(초)이다. 마지막 값을 되풀이한다. */
 const reopenSeconds = [1, 2, 4, 8, 16, 30]
@@ -21,6 +22,8 @@ const readLimit = 30_000
 export interface LiveState {
   /** 끊겼거나, 다시 열어 읽는 중이다. */
   lost: boolean
+  /** 탭 복귀 직후에는 쓰기만 막고 끊김을 표시하지 않는다. */
+  quiet: boolean
   /** 다시 연 뒤 열린 화면을 읽는 중이거나, 사람이 누른 다시 시도를 기다린다. */
   reconnecting: boolean
   /** 끊긴 때 화면에 적용돼 있던 값의 시각이다. */
@@ -105,7 +108,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
   const follows = new Set<Followed>()
   const listeners = new Set<() => void>()
   let phase: Phase = 'connecting'
-  let state: LiveState = { lost: false, reconnecting: false, lostAsOf: 0, ready: false }
+  let state: LiveState = { lost: false, quiet: false, reconnecting: false, lostAsOf: 0, ready: false }
   let running = false
   /** 다시 로그인하기를 기다린다. 신호 연결을 열지 않는다. */
   let paused = false
@@ -128,6 +131,8 @@ export function createLiveConnection(client: QueryClient, user: string) {
   let gathering: ReturnType<typeof setTimeout> | undefined
   /** 간격을 두고 읽는 조회(`meta.liveEvery`)의 밀린 읽기다. */
   const held = new Map<string, { need: Need; timer?: ReturnType<typeof setTimeout> }>()
+  let quietTimer: ReturnType<typeof setTimeout> | undefined
+  let stopWatchingReads: (() => void) | undefined
   let hidden = false
   let stopWatching: (() => void) | null = null
   const highlights = createHighlightGate()
@@ -144,9 +149,10 @@ export function createLiveConnection(client: QueryClient, user: string) {
 
   /** 연결을 열었거나 열지 못한 뒤에만 부른다. */
   function publish(next: Partial<Pick<LiveState, 'reconnecting' | 'lostAsOf'>>) {
-    const merged = { ...state, ...next, lost: isLost(), ready: true }
+    const merged = { ...state, ...next, lost: isLost(), quiet: quietTimer !== undefined, ready: true }
     if (
       merged.lost === state.lost &&
+      merged.quiet === state.quiet &&
       merged.reconnecting === state.reconnecting &&
       merged.lostAsOf === state.lostAsOf &&
       merged.ready === state.ready
@@ -305,10 +311,33 @@ export function createLiveConnection(client: QueryClient, user: string) {
     reopening = setTimeout(connect, seconds * 1000)
   }
 
+  function clearQuiet() {
+    clearTimeout(quietTimer)
+    quietTimer = undefined
+    stopWatchingReads?.()
+    stopWatchingReads = undefined
+  }
+
+  function showDisconnect() {
+    if (quietTimer === undefined) return
+    clearQuiet()
+    publish({})
+  }
+
   /** 지금 연결을 버리고 다시 연다. */
-  function drop({ now = false } = {}) {
+  function drop({ now = false, returning = false } = {}) {
     disconnect()
     const already = isLost()
+    // 다시 숨었다 돌아와도 처음 끊긴 때부터 센다. 이미 보이는 안내는 내리지 않는다.
+    if (!returning || paused || !onlineManager.isOnline() || !navigator.onLine) clearQuiet()
+    else if (!already) {
+      quietTimer = setTimeout(showDisconnect, tabReturnGrace)
+      // 다른 조회가 오래 걸려도 먼저 실패한 조회가 있으면 바로 알린다.
+      stopWatchingReads = client.getQueryCache().subscribe((event) => {
+        if (event.type !== 'updated' || event.action.type !== 'error' || !event.query.isActive()) return
+        if (isUnreachable(event.action.error) || event.action.error instanceof SessionErrorDuringEdit) showDisconnect()
+      })
+    }
     const lostAsOf = already ? state.lostAsOf : lastApplied()
     if (!already) lostAt = Date.now()
     phase = 'lost'
@@ -350,6 +379,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
           (failedToReach(query) && (query.state.errorUpdatedAt >= since || !query.state.errorUpdatedAt)),
       )
     if (!reached || failed) return drop()
+    clearQuiet()
     phase = 'live'
     failures = 0
     fromHead = false
@@ -484,7 +514,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
       cancelWorkloadReads(client, user)
     } else if (hidden) {
       hidden = false
-      drop({ now: true })
+      drop({ now: true, returning: true })
     }
   }
 
@@ -504,6 +534,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
   return {
     subscribe,
     retry,
+    showDisconnect,
     state: () => state,
     start() {
       running = true
@@ -519,6 +550,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
     /** 세션이 끝난 동안 연결과 다시 열기를 멈춘다. */
     pause() {
       paused = true
+      showDisconnect()
       disconnect()
     },
     /** 다시 로그인했다. 바로 다시 열고 열린 화면을 모두 읽는다. */
@@ -528,6 +560,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
     },
     stop() {
       running = false
+      clearQuiet()
       disconnect()
       project = undefined
       phase = 'connecting'
@@ -544,7 +577,10 @@ export function createLiveConnection(client: QueryClient, user: string) {
     },
     /** 화면의 조회가 서버에 닿지 않았다. */
     unreachable() {
-      if (running && !paused && !isLost()) drop()
+      if (running && !paused) {
+        if (isLost()) showDisconnect()
+        else drop()
+      }
     },
     mute: highlights.mute,
     takeFlash: highlights.takeFlash,

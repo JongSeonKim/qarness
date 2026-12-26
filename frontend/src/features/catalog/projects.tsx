@@ -28,7 +28,6 @@ import { useAccessBlocked } from '@/domain/access-blocked'
 import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
 import { useLive } from '@/domain/live-context'
-import { offlineButton } from '@/domain/offline-button'
 import { SessionCovered, useUnsent } from '@/domain/unsent'
 import { WriteLink } from '@/domain/write-link'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
@@ -246,7 +245,7 @@ export function NewProject({ userId }: { userId: string }) {
   const mounted = useMountedRef()
   const live = useLive()
   const { reloadSession } = useEnvironment()
-  const { writeBlocked, blockWrite } = useServerConnection()
+  const { offlineButton, blockWrite } = useServerConnection()
   const sending = useRef<UnsentAction>('create')
   const action = useMutation({
     mutationFn: async (form: FormData) => {
@@ -407,7 +406,7 @@ export function NewProject({ userId }: { userId: string }) {
               <Button
                 aria-disabled={pending || targetsConflict || undefined}
                 className={lockedButtonClass}
-                {...(writeBlocked && !pending && !targetsConflict ? offlineButton() : undefined)}
+                {...(!pending && !targetsConflict ? offlineButton() : undefined)}
               >
                 {created ? '테스트 대상 저장' : '만들기'}
               </Button>
@@ -466,7 +465,7 @@ function Targets({
   const [conflict, setConflict] = useState<TargetsConflict | null>(null)
   const [accountOpen, setAccountOpen] = useState<number | null>(null)
   const { reloadSession } = useEnvironment()
-  const { writeBlocked, blockWrite } = useServerConnection()
+  const { offlineButton, blockWrite } = useServerConnection()
   const submitting = useRef(false)
   const reloading = useRef(false)
   const mounted = useRef(true)
@@ -759,7 +758,7 @@ function Targets({
           onClick={(event) => {
             if (locked) event.preventDefault()
           }}
-          {...(writeBlocked && !locked ? offlineButton() : undefined)}
+          {...(!locked ? offlineButton() : undefined)}
         >
           목록 저장
         </Button>
@@ -785,7 +784,7 @@ export function ProjectEditor({
   reloadSession: () => Promise<string | null>
 }) {
   const client = useQueryClient()
-  const { writeBlocked, blockWrite } = useServerConnection()
+  const { offlineButton, blockWrite } = useServerConnection()
   const unsent = useUnsent(userId)
   const options = projectDetail(userId, projectId)
   const query = useQuery({ ...options, retry: false })
@@ -878,7 +877,7 @@ export function ProjectEditor({
                     variant="outline"
                     aria-disabled={mutation.isPending || undefined}
                     className={lockedButtonClass}
-                    {...(writeBlocked && !mutation.isPending ? offlineButton('outline') : undefined)}
+                    {...(!mutation.isPending ? offlineButton('outline') : undefined)}
                   >
                     프로젝트 이름 저장
                   </Button>

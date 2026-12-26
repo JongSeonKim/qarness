@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 
-import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
@@ -74,6 +74,7 @@ beforeAll(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   server.resetHandlers()
   sessionStorage.clear()
   localStorage.clear()
@@ -162,8 +163,19 @@ test.each(actions)('$name 쓰기는 재동기화가 끝나야 입력한 값으�
   await waitFor(() => expect(streams.current()?.opened).toBe(true))
   streams.autoOpen = false
   const returningToTab = action.path === caseEditor.path
-  if (returningToTab) returnToTab()
-  else act(() => streams.current()?.fail())
+  if (returningToTab) {
+    await input.clear(field)
+    await input.type(field, draft)
+    vi.useFakeTimers()
+    returnToTab()
+    await act(() => vi.advanceTimersByTimeAsync(100))
+    expect(area.queryByText(/^서버 연결 끊김/)).not.toBeInTheDocument()
+    expect(button).not.toHaveAttribute('aria-disabled', 'true')
+    fireEvent.keyDown(field, { key: 'Enter', ctrlKey: true })
+    expect(area.getByText(/^서버 연결 끊김/)).toHaveFocus()
+    expect(writes).toEqual([])
+    vi.useRealTimers()
+  } else act(() => streams.current()?.fail())
 
   const notice = await area.findByText(/^서버 연결 끊김/)
   const checkbox = field.getAttribute('role') === 'checkbox'
@@ -173,7 +185,7 @@ test.each(actions)('$name 쓰기는 재동기화가 끝나야 입력한 값으�
   await input.click(button)
   expect(notice).toHaveFocus()
 
-  if (!checkbox) {
+  if (!checkbox && !returningToTab) {
     await input.clear(field)
     await input.type(field, draft)
   }
@@ -261,13 +273,15 @@ test.each(['거절에 초점이 있을 때', '거절 창에서 Esc를 눌렀을 
         await input.keyboard('{Escape}')
         await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
       }
-      const notice = await screen.findByText('서버에 다시 연결 중')
       expect(reject).toHaveFocus()
-      for (const button of [reject, approve]) {
-        expect(button).toHaveAccessibleDescription('서버에 다시 연결 중')
-        await input.click(button)
-        expect(notice).toHaveFocus()
-      }
+      expect(screen.queryByText('서버에 다시 연결 중')).not.toBeInTheDocument()
+      expect(approve).not.toHaveAttribute('aria-disabled', 'true')
+      await input.click(approve)
+      const notice = await screen.findByText('서버에 다시 연결 중')
+      expect(notice).toHaveFocus()
+      expect(reject).toHaveAccessibleDescription('서버에 다시 연결 중')
+      await input.click(reject)
+      expect(notice).toHaveFocus()
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
       expect(decide).not.toHaveBeenCalled()
     } finally {
