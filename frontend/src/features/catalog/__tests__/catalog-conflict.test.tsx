@@ -821,7 +821,7 @@ test.each(refusalCases)(
     restored = 'ok'
     act(() => void window.dispatchEvent(new Event('focus')))
     await waitFor(() => expect(screen.getByLabelText('이름')).toBeVisible())
-    expect(screen.queryByRole('alert', { name: target.title })).not.toBeInTheDocument()
+    expect(screen.queryByText(target.title)).not.toBeInTheDocument()
 
     restored = 'refused'
     refocus()

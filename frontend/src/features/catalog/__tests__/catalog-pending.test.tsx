@@ -102,6 +102,58 @@ test('대기 제안 목록을 읽지 못하면 저장을 막지 않고, 거절 �
   expect(save).not.toHaveAttribute('aria-disabled')
 })
 
+test.each(['실패한', '아직 진행 중인'])(
+  '거절 뒤 조회가 %s 때 연결이 돌아와 다시 읽기에 실패해도 저장을 막고, 성공하면 결과를 따른다',
+  async (first) => {
+    const target = staleTargets[0]
+    let release: () => void = () => undefined
+    const held = new Promise<void>((resolve) => (release = resolve))
+    let rejected = false
+    let online = false
+    let reads = 0
+    server.use(
+      http.get(endpoint(target.detailPath), () => HttpResponse.json(initialDetail(target))),
+      http.get(proposalsPath, async () => {
+        reads += 1
+        if (first === '아직 진행 중인' && rejected) {
+          rejected = false
+          await held
+        }
+        return online ? HttpResponse.json({ items: [] }) : unavailable()
+      }),
+      http.put(endpoint(target.detailPath), () => {
+        rejected = true
+        return HttpResponse.json<ContractError>(
+          { code: 'PROPOSAL_PENDING', reason: 'Pending', retryable: false },
+          { status: 409 },
+        )
+      }),
+    )
+    async function reconnect() {
+      const before = reads
+      act(() => onlineManager.setOnline(false))
+      act(() => onlineManager.setOnline(true))
+      await waitFor(() => expect(reads).toBeGreaterThan(before))
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
+    const { input, save } = await editName(target)
+    await waitFor(() => expect(reads).toBe(1))
+    await input.click(save)
+    const notice = await screen.findByRole('group', { name: '제안을 결정해야 저장할 수 있습니다.' })
+    await waitFor(() => expect(reads).toBe(2))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    await reconnect()
+    expect(notice).toBeInTheDocument()
+    expect(save).toHaveAttribute('aria-disabled', 'true')
+
+    online = true
+    await reconnect()
+    await waitFor(() => expect(notice).not.toBeInTheDocument())
+    release()
+  },
+)
+
 test.each([
   {
     saves: '승인',

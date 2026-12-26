@@ -424,7 +424,8 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
       const changed = !blocked || added || next.items.length !== previous.items.length
       const moves = source !== 'rejected' && changed && (focusInNotice || compareOpen)
       if (moves) setFocusRequest({ target: 'link' })
-      else if (source === 'return' && added && previous.rejection === null) setAnnouncement(pendingMessage(next))
+      else if ((source === 'return' || source === 'reconnect') && added && previous.rejection === null)
+        setAnnouncement(pendingMessage(next))
       // 앞서 알린 말은 막힘이 새로 생긴 지금과 맞지 않는다.
       else if (!blocked) setAnnouncement('')
       return

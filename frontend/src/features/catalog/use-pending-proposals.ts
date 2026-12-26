@@ -15,7 +15,7 @@ export interface PendingProposals {
   rejection: 'reading' | 'unread' | null
 }
 
-export type PendingSource = 'enter' | 'return' | 'rejected'
+export type PendingSource = 'enter' | 'return' | 'reconnect' | 'rejected'
 
 const NONE: PendingProposals = { items: [], rejection: null }
 
@@ -71,7 +71,11 @@ export function usePendingProposals({
       (error: unknown) => {
         if (controller.signal.aborted) return
         if (isCatalogAccessDenied(error)) handlers.current.onRefused(error)
-        apply({ items: [], rejection: source === 'rejected' ? 'unread' : null }, source, true)
+        // 실패로 저장을 여는 것은 창에 돌아와 읽은 조회뿐이다.
+        const { items, rejection } = latest.current
+        const kept: PendingProposals = { items, rejection: rejection && 'unread' }
+        const opened: PendingProposals = { items: [], rejection: source === 'rejected' ? 'unread' : null }
+        apply(source === 'reconnect' ? kept : opened, source, true)
       },
     )
   }
@@ -96,7 +100,7 @@ export function usePendingProposals({
   const { writeBlocked } = useServerConnection()
   const wasBlocked = useRef(writeBlocked)
   useEffect(() => {
-    if (wasBlocked.current && !writeBlocked) readOnEvent('return')
+    if (wasBlocked.current && !writeBlocked) readOnEvent('reconnect')
     wasBlocked.current = writeBlocked
   }, [writeBlocked])
 
