@@ -1,8 +1,9 @@
 import { type FormEvent, useRef, useState } from 'react'
 
-import { AccountError, isSessionFailure } from '@/api/accounts'
+import { AccountError, isSessionExpired, tabUser } from '@/api/accounts'
 import { enterDeviceCode } from '@/api/daemon'
 import type { CurrentUser } from '@/api/schema.gen'
+import { confirmSession } from '@/domain/environment-context'
 import { Button } from '@/ui/button'
 import { lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
@@ -92,16 +93,15 @@ export function CodeEntry({
     try {
       const { pairingId } = await enterDeviceCode({ userCode })
       // 응답을 기다리는 사이 다른 화면으로 옮겼으면 끌어오지 않는다.
-      if (mounted.current) await onOpen(pairingId)
+      if (mounted.current && tabUser() === user.id) await onOpen(pairingId)
     } catch (error) {
-      if (isSessionFailure(error)) {
+      const session = await confirmSession(error, user.id, reload)
+      if (session.state === 'left') return
+      if (isSessionExpired(error)) {
         await refresh()
         return
       }
-      if (error instanceof AccountError && error.code === 'FORBIDDEN') {
-        if ((await reload()) === user.id) show({ kind: 'error', message: actionFailedMessage, invalid: false })
-        return
-      }
+      if (session.state !== 'other') return show({ kind: 'error', message: actionFailedMessage, invalid: false })
       if (error instanceof AccountError && error.code === 'RATE_LIMITED' && error.retryAfter > 0) {
         start(error.retryAfter)
         show({ kind: 'limited', retryAfter: error.retryAfter })

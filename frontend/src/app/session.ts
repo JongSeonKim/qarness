@@ -6,6 +6,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
+import { toast } from 'sonner'
 
 import { decidesAccess } from '@/api/access-blocked'
 import {
@@ -22,8 +23,10 @@ import {
 } from '@/api/accounts'
 import type { CurrentUser } from '@/api/schema.gen'
 import { forgetWorkload } from '@/api/workload'
+import { confirmSession } from '@/domain/environment-context'
 
 const sessionKey = ['console-session'] as const
+const confirmationKey = [...sessionKey, 'confirm'] as const
 
 export const isSessionKey = (queryKey: QueryKey) => queryKey[0] === sessionKey[0]
 
@@ -44,6 +47,8 @@ export function currentSessionUserId(client: QueryClient) {
 export const isScreenAccess = (query: Query) => decidesAccess(query) && query.queryKey[0] !== 'inbox'
 
 export function clearAccountCaches(client: QueryClient) {
+  // 셸을 다시 열면 아직 닫지 않은 알림도 다시 나타난다.
+  toast.dismiss()
   // 호출한 쪽에서 세션 값을 교체하므로 구독 중인 세션 조회는 남겨 둔다.
   client.removeQueries({
     predicate: (query) => query.queryKey[0] !== sessionKey[0] && query.queryKey[0] !== 'public-help',
@@ -86,7 +91,19 @@ async function readSession({ signal, client }: { signal: AbortSignal; client: Qu
   }
 }
 
-const sessionQuery = queryOptions<SessionData>({ queryKey: sessionKey, queryFn: readSession, retry: false })
+const sessionQuery = queryOptions<SessionData>({
+  queryKey: sessionKey,
+  queryFn: (context) => {
+    // 창에 돌아오는 등 새 조회가 시작되면 앞선 쓰기 확인이 그 결과를 덮지 않게 한다.
+    void context.client.cancelQueries({ queryKey: confirmationKey })
+    return readSession(context)
+  },
+  retry: false,
+})
+
+function readWithTimeout({ signal, client }: { signal: AbortSignal; client: QueryClient }) {
+  return readSession({ signal: AbortSignal.any([signal, AbortSignal.timeout(confirmTimeout)]), client })
+}
 
 export function useSession(enabled = true) {
   const client = useQueryClient()
@@ -97,8 +114,7 @@ export function useSession(enabled = true) {
     await client.cancelQueries({ queryKey: sessionQuery.queryKey })
     await client.fetchQuery({
       ...sessionQuery,
-      queryFn: ({ signal }) =>
-        readSession({ signal: AbortSignal.any([signal, AbortSignal.timeout(confirmTimeout)]), client }),
+      queryFn: readWithTimeout,
       staleTime: 0,
     })
   }
@@ -126,8 +142,26 @@ export function useSession(enabled = true) {
   /** 지금 계정의 ID를 다시 확인한다. `reload`와 달리 읽지 못하면 던진다. */
   async function confirmUserId() {
     if (isInputHeld()) return null
-    await readNow()
-    return currentSessionUserId(client)
+    // 다른 계정의 세션을 이미 확인한 뒤에도 탭 ID는 이전 계정일 수 있다.
+    if (session.data?.state === 'full' && currentSessionUserId(client) !== session.data.user.id) return null
+    // 일반 조회만 취소한다. 같은 계정의 쓰기가 겹치면 진행 중인 확인을 함께 기다린다.
+    const userId = tabUser()
+    await client.cancelQueries({ queryKey: sessionKey, exact: true })
+    if (userId !== tabUser()) return null
+    // 확인 실패가 사용 중인 세션의 데이터와 오류 상태, 마지막으로 확인한 시각을 바꾸지 않게 한다.
+    return client.fetchQuery({
+      queryKey: [...confirmationKey, userId],
+      staleTime: 0,
+      retry: false,
+      gcTime: 0,
+      networkMode: 'always',
+      queryFn: async (context) => {
+        const data = await readWithTimeout(context)
+        context.signal.throwIfAborted()
+        context.client.setQueryData(sessionKey, data)
+        return currentSessionUserId(context.client)
+      },
+    })
   }
   async function end(state: 'anonymous' | 'expired') {
     settleHold(null)
@@ -195,7 +229,13 @@ export function useSession(enabled = true) {
   /** 쓰던 입력을 버리고 로그인 화면을 연다. */
   const discard = () => end('anonymous')
   async function signOut() {
-    await logout()
+    const userId = tabUser()
+    try {
+      if (!(await logout())) return
+    } catch (error) {
+      if (userId) await confirmSession(error, userId, confirmUserId)
+      throw error
+    }
     await refresh()
   }
   return { query: session, refresh, reload, confirmUserId, expire, resume, confirmAccess, readAgain, discard, signOut }

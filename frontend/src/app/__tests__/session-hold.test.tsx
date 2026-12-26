@@ -541,6 +541,19 @@ test('이전 계정의 늦은 만들기 응답은 다른 계정이 보내지 못
   expect(tabUser()).toBe(other.id)
 })
 
+test('덮은 뒤 만들기 요청이 거절되면 같은 계정으로 다시 로그인할 때 입력과 실패 안내를 보인다', async () => {
+  const cookie = useSession()
+  const { input, writes, finish } = await expireWhileCreatingProject(cookie, () => refusal('FORBIDDEN', 403))
+  await cover()
+  await finish()
+  await signInAgain(input)
+  await waitFor(() => expect(queryCover()).not.toBeInTheDocument())
+  expect(await screen.findByText(createFailed)).toBeVisible()
+  expect(screen.queryByText('이 화면에 접근할 권한이 없습니다.')).not.toBeInTheDocument()
+  expect(screen.getByLabelText('이름')).toHaveValue(typed)
+  expect(writes).toEqual(['만들기 처음 계정'])
+})
+
 test('이전 계정의 쓰기가 늦게 거절돼도 다른 계정의 세션을 다시 읽지 않는다', async () => {
   const cookie = useSession()
   const { input, queryClient, finish } = await expireWhileCreatingProject(cookie, () => refusal('FORBIDDEN', 403))
@@ -945,6 +958,17 @@ function holdAccess() {
   )
   return access
 }
+
+test('덮은 동안 거절된 TC 만들기의 입력과 알림은 다른 계정에 남기지 않는다', async () => {
+  const cookie = useSession()
+  const { input, finish } = await expireWhileCreatingCase(cookie, () => refusal('FORBIDDEN', 403))
+  await finish()
+  await input.click(screen.getByRole('button', { name: '다른 계정으로 로그인' }))
+  await signInAsOther(input)
+  expect(await screen.findByLabelText('이름')).toHaveValue('')
+  expect(screen.queryByText(createFailed)).not.toBeInTheDocument()
+  expect(tabUser()).toBe(other.id)
+})
 
 test.each(['덮은 동안', '권한을 확인하는 동안', '덮개를 걷은 뒤'])(
   '%s 앞서 보낸 만들기가 만료로 거절되면 덮개를 걷은 뒤 알린다',

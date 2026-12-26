@@ -7,7 +7,7 @@ import { modifyRound, options, refusedResend, type RoundDetailRow, roundKey, unc
 import type { AddCases, ReplaceAssignees } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { ConnectionNotice } from '@/domain/connection-notice'
-import { useEnvironment } from '@/domain/environment-context'
+import { confirmSession, useEnvironment } from '@/domain/environment-context'
 import { offlineButton } from '@/domain/offline-button'
 import { noChange } from '@/domain/round-messages'
 import { Button } from '@/ui/button'
@@ -117,7 +117,7 @@ function Editor({
   const query = useQuery(config)
   const { blocked } = useAccessBlocked(config.queryKey, query)
   const client = useQueryClient()
-  const { disconnected } = useEnvironment()
+  const { disconnected, reloadSession } = useEnvironment()
   const [base, setBase] = useState(row)
   const [ids, setIds] = useState(() => (cases ? [] : row.assignees.map((a) => a.userId)))
   const [previousCases, setPreviousCases] = useState(query.data?.cases)
@@ -218,10 +218,12 @@ function Editor({
       close()
     } catch (error) {
       if (!active.current || tabUser() !== user) return
+      const session = await confirmSession(error, user, reloadSession)
+      if (session.state === 'left' || !active.current || tabUser() !== user) return
       if (uncertain(error) || (retry && refusedResend(error))) {
         refreshOnCancel.current = true
         setRetry(request)
-        if (error instanceof AccountError && error.status === 403) {
+        if (error instanceof AccountError && error.status === 403 && session.state !== 'failed') {
           void refresh()
           void query.refetch()
         }
@@ -240,6 +242,7 @@ function Editor({
         await reload()
       } else if (error instanceof AccountError && error.status === 403) {
         setMessage('저장 요청이 거절되었습니다. 다시 시도하세요.')
+        if (session.state === 'failed') return
         void refresh()
         void query.refetch()
       } else setMessage('저장하지 못했습니다. 선택을 확인한 뒤 다시 시도하세요.')

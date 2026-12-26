@@ -4,11 +4,20 @@ import { PencilIcon, Trash2Icon } from 'lucide-react'
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { AccountError, isAccessDenied } from '@/api/accounts'
+import {
+  AccountError,
+  isAccessDenied,
+  isSessionExpired,
+  keepsAccount,
+  needsSessionCheck,
+  noteUnsent,
+  tabUser,
+} from '@/api/accounts'
 import { createCategory, deleteCategory, renameCategory, tcCategories } from '@/api/catalog'
 import { uncertain } from '@/api/rounds'
 import type { CategoryItem } from '@/api/schema.gen'
 import { categoryError, categoryKey, categoryLabel, cleanCategory, sortCategories } from '@/domain/category'
+import { confirmSession } from '@/domain/environment-context'
 import { useTcCategories } from '@/domain/tc-categories'
 import { CatalogRefusalNotice } from '@/features/catalog/catalog-notice'
 import { refusalNotice } from '@/features/catalog/catalog-refusal'
@@ -90,15 +99,12 @@ function RowButton({
 export function CategoryCard({
   userId,
   projectId,
-  sessionReadAt,
   reloadSession,
   onDirtyChange,
 }: {
   userId: string
   projectId: string
-  /** 현재 사용자를 마지막으로 읽은 시각. */
-  sessionReadAt: number
-  reloadSession: () => Promise<void>
+  reloadSession: () => Promise<string | null>
   /** 화면을 떠날 때의 확인은 프로젝트 상세가 한 번에 묻는다. */
   onDirtyChange: (dirty: boolean) => void
 }) {
@@ -116,10 +122,8 @@ export function CategoryCard({
   const [removal, setRemoval] = useState<{ item: CategoryItem; position: number } | null>(null)
   const [removalError, setRemovalError] = useState('')
   const [deleting, setDeleting] = useState(false)
-  const [refusal, setRefusal] = useState<{ error: unknown; readAt: number } | null>(null)
-  // 쓰기가 거절되면 그 뒤에 현재 사용자를 다시 읽을 때까지 관리 조작을 막는다. 목록 조회 성공은 관리 권한을 뜻하지 않는다.
-  const locked = refusal?.readAt === sessionReadAt
-  const latestReadAt = useRef(sessionReadAt)
+  const [refusal, setRefusal] = useState<unknown>(null)
+  const locked = saving || deleting
   const listRefused = !!refusalNotice(list.error)
   const busy = useRef(false)
   const card = useRef<HTMLElement>(null)
@@ -151,10 +155,6 @@ export function CategoryCard({
     scrolled.current = true
     card.current?.scrollIntoView({ block: 'start' })
   }, [hash, loaded])
-
-  useLayoutEffect(() => {
-    latestReadAt.current = sessionReadAt
-  }, [sessionReadAt])
 
   const editing = draft ? (draft.id ?? '') : null
   useLayoutEffect(() => {
@@ -196,7 +196,7 @@ export function CategoryCard({
   }
 
   function startEdit(next: Draft) {
-    if (busy.current || locked) return
+    if (busy.current) return
     setRefusal(null)
     // 이미 열린 입력은 다시 열지 않고 초점만 보낸다. 다시 열면 입력하던 이름이 사라진다.
     if (draft && draft.id === next.id) input.current?.focus()
@@ -216,12 +216,26 @@ export function CategoryCard({
     finish(draft.id ? { id: draft.id, control: 'rename' } : 'add')
   }
 
-  function refuse(error: unknown) {
-    setRefusal({ error, readAt: latestReadAt.current })
+  // 만료 응답이 탭 ID를 지워도 접근을 다시 확인해야 로그인 화면으로 넘어간다.
+  function shouldHandleFailure(error: unknown) {
+    return keepsAccount(userId) || (isSessionExpired(error) && tabUser() === null)
+  }
+
+  async function refuse(error: unknown) {
+    const session = await confirmSession(error, userId, reloadSession)
+    if (session.state === 'failed') {
+      if (removal) setRemovalError(failedMessage)
+      else {
+        setFeedback(failedMessage)
+        input.current?.focus()
+      }
+      return
+    }
+    if (session.state !== 'same') return
+    setRefusal(error)
     discardOpen()
     pendingFocus.current = 'refusal'
     invalidate()
-    void reloadSession()
   }
 
   /** 쓰기 뒤에 시작한 조회가 성공했을 때의 목록만 돌려준다. */
@@ -258,16 +272,17 @@ export function CategoryCard({
       finish('add')
     }
     try {
-      complete(
-        draft.id
-          ? await renameCategory(projectId, draft.id, { name, expectedName: draft.expectedName })
-          : await createCategory(projectId, { name }),
-      )
+      const saved = draft.id
+        ? await renameCategory(projectId, draft.id, { name, expectedName: draft.expectedName })
+        : await createCategory(projectId, { name })
+      if (!keepsAccount(userId)) return
+      complete(saved)
       invalidate()
     } catch (error) {
+      if (!shouldHandleFailure(error) || noteUnsent(error, userId, 'save')) return
       const code = error instanceof AccountError ? error.code : null
-      if (code === 'FORBIDDEN') {
-        refuse(error)
+      if (needsSessionCheck(error)) {
+        await refuse(error)
       } else if (code === 'CATEGORY_NAME_TAKEN') {
         setInvalid(takenMessage)
         invalidate()
@@ -335,6 +350,7 @@ export function CategoryCard({
         expectedName: item.name,
         expectedTcCount: item.tcCount,
       })
+      if (!keepsAccount(userId)) return
       toast(
         `${quoted(item.name)}${particle(item.name, '을')} 삭제했습니다.` +
           (result.removedCount ? ` TC ${result.removedCount}개에서 이 분류가 빠졌습니다.` : ''),
@@ -342,9 +358,10 @@ export function CategoryCard({
       done()
       invalidate()
     } catch (error) {
+      if (!shouldHandleFailure(error)) return
       const code = error instanceof AccountError ? error.code : null
-      if (code === 'FORBIDDEN') {
-        refuse(error)
+      if (needsSessionCheck(error)) {
+        await refuse(error)
       } else if (code === 'STALE_REVISION') {
         const latest = (await reload())?.find((other) => other.id === item.id)
         invalidate()
@@ -480,9 +497,9 @@ export function CategoryCard({
           <div className="flex flex-wrap gap-2">{actions}</div>
         </div>
       )}
-      {(listRefused || refusal) && (
+      {(listRefused || !!refusal) && (
         <div ref={refusalArea} tabIndex={-1} className="outline-none">
-          <CatalogRefusalNotice error={listRefused ? list.error : refusal?.error} />
+          <CatalogRefusalNotice error={listRefused ? list.error : refusal} />
         </div>
       )}
       {listRefused ? null : !list.data ? (
@@ -553,7 +570,7 @@ export function CategoryCard({
                                 id={item.id}
                                 locked={locked}
                                 onClick={() => {
-                                  if (busy.current || locked) return
+                                  if (busy.current) return
                                   setRefusal(null)
                                   setRemovalError('')
                                   setRemoval({ item, position: items.indexOf(item) })

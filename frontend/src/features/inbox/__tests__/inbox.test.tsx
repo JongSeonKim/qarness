@@ -8,6 +8,7 @@ import { afterEach, expect, onTestFinished, test, vi } from 'vitest'
 import type { ExecutionView, InboxChange, InboxItem, InboxView } from '@/api/schema.gen'
 import { endpoint, project, projectB, setupCatalogServer, show, user } from '@/test/catalog-page'
 import { signal, streamPosition } from '@/test/event-source'
+import { forbidWrite, sessions } from '@/test/forbidden-write'
 import { holdResponse } from '@/test/hold-response'
 import { emptyInbox } from '@/test/inbox'
 import { runAttempt, runDetail, runRound } from '@/test/runs'
@@ -629,4 +630,16 @@ test('덮인 목록의 행이 초점을 받지 못하면 「더 보기」 뒤의
   const { input } = show(`/inbox?item=${item(51).itemId}`)
   await input.click(await screen.findByRole('button', { name: '더 보기' }))
   await waitFor(async () => expect(await detailTitle('실행이 중단됐습니다')).toHaveFocus())
+})
+
+test.each(sessions)('받은 일 읽음 표시가 거절되면 세션을 확인한다 · %s', async (session) => {
+  const entry = item(1, { unread: true })
+  serve([entry])
+  const { deny, check } = forbidWrite(server, user, session)
+  server.use(http.patch(endpoint('/projects/' + project.id + '/inbox/' + entry.itemId), deny))
+  const { input } = show('/inbox')
+  await input.click(await row('검사 1'))
+  await check('미루기')
+  if (session !== '다른 계정' && session !== '암호 변경 전용')
+    expect(await row('검사 1')).toHaveAccessibleName(/읽지 않음/)
 })

@@ -7,8 +7,8 @@ import { AccessDenied } from '@/ui/access-denied'
 export const Route = createFileRoute('/admin/projects/$projectId')({
   component: function Screen() {
     const {
-      query: { data, dataUpdatedAt },
-      reload,
+      query: { data },
+      confirmUserId,
     } = useSession()
     const { projectId } = Route.useParams()
     if (data?.state !== 'full') return null
@@ -24,8 +24,7 @@ export const Route = createFileRoute('/admin/projects/$projectId')({
         key={`${data.user.id}:${projectId}`}
         userId={data.user.id}
         projectId={projectId}
-        sessionReadAt={dataUpdatedAt}
-        reloadSession={reload}
+        reloadSession={confirmUserId}
       />
     )
   },

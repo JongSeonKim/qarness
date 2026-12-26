@@ -1,6 +1,7 @@
 import { type ChangeEvent, type FormEvent, useRef, useState } from 'react'
 
-import { AccountError, changePassword } from '@/api/accounts'
+import { AccountError, changePassword, tabUser } from '@/api/accounts'
+import { confirmSession } from '@/domain/environment-context'
 import { accountCardClass, cardTitleClass } from '@/features/accounts/account-card'
 import { Alert, AlertDescription } from '@/ui/alert'
 import { Button } from '@/ui/button'
@@ -20,11 +21,13 @@ export function PasswordForm({
   refresh,
   expire,
   signOut,
+  reloadSession,
   restricted = false,
 }: {
   refresh: () => Promise<void>
   expire: () => Promise<void>
   signOut: () => Promise<void>
+  reloadSession: () => Promise<string | null>
   restricted?: boolean
 }) {
   const [currentError, setCurrentError] = useState('')
@@ -42,6 +45,7 @@ export function PasswordForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!restricted && pendingRef.current) return
+    const userId = tabUser()
     const form = event.currentTarget
     const data = new FormData(form)
     const currentPassword = formText(data, 'current')
@@ -68,6 +72,7 @@ export function PasswordForm({
     setPending(true)
     try {
       await changePassword(restricted ? { newPassword } : { newPassword, currentPassword })
+      if (tabUser() !== userId) return
       form.reset()
       setSuccess(true)
       setFeedback('암호를 바꿨습니다.')
@@ -77,6 +82,10 @@ export function PasswordForm({
         submitButton.current?.focus()
       }
     } catch (error) {
+      if (userId && !(restricted && error instanceof AccountError && error.code === 'PASSWORD_CHANGE_REQUIRED')) {
+        const session = await confirmSession(error, userId, reloadSession)
+        if (session.state === 'left' && !restricted) return
+      }
       if (error instanceof AccountError && error.code === 'SESSION_EXPIRED' && !restricted) {
         form.reset()
         await refresh()

@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
 
-import { AccountError } from '@/api/accounts'
+import { AccountError, isSessionExpired, tabUser } from '@/api/accounts'
 import { accessList, catalogError, projectList, saveAccess, saveRole } from '@/api/catalog'
 import type { ProjectView, UserAccess } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
+import { confirmSession, useEnvironment } from '@/domain/environment-context'
 import { roleLabel } from '@/domain/role-label'
 import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
@@ -61,6 +62,7 @@ function PermissionEditor({
   restoreFocus: (event: Event) => void
 }) {
   const queryClient = useQueryClient()
+  const { reloadSession: confirmUserId } = useEnvironment()
   const checkboxPrefix = useId()
   const [roleDraft, setRoleDraft] = useState<UserAccess['role'] | null>(null)
   const [projectChanges, setProjectChanges] = useState(() => new Map<string, boolean>())
@@ -104,15 +106,14 @@ function PermissionEditor({
   }
 
   async function handleSaveFailure(error: unknown, setError: (message: string) => void) {
-    const code = error instanceof AccountError ? error.code : 'UNAVAILABLE'
-    if (code === 'SESSION_EXPIRED' || code === 'PASSWORD_CHANGE_REQUIRED') {
+    const session = await confirmSession(error, currentUserId, confirmUserId)
+    if (session.state === 'left') return
+    if (isSessionExpired(error)) {
       await refreshSession()
-    } else if (code === 'FORBIDDEN') {
-      setError(catalogError(error))
-      void refetchMembers()
-    } else {
-      setError(catalogError(error))
+      return
     }
+    setError(catalogError(session.state === 'failed' ? session.error : error))
+    if (session.state === 'same') void refetchMembers()
   }
 
   async function submitRole() {
@@ -124,6 +125,7 @@ function PermissionEditor({
     setRoleSaved(false)
     try {
       await saveRole(member.id, nextRole)
+      if (tabUser() !== currentUserId) return
       setRoleDraft(null)
       setRoleSaved(true)
       await reflectSaved({ role: nextRole })
@@ -155,6 +157,7 @@ function PermissionEditor({
       }
       const nextProjectIds = projects.filter(({ id }) => selected.has(id)).map(({ id }) => id)
       await saveAccess(member.id, { projectIds: nextProjectIds, expectedProjectIds: member.projectIds })
+      if (tabUser() !== currentUserId) return
       setProjectChanges(new Map())
       setAccessSaved(true)
       await reflectSaved({ projectIds: nextProjectIds })

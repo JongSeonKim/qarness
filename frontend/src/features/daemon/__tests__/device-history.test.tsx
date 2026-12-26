@@ -11,6 +11,7 @@ import type { CurrentUser, DeviceHistory, EnvironmentView } from '@/api/schema.g
 import { owner as user, signIn } from '@/test/account'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment, workloadHandler } from '@/test/environment'
+import { forbidWrite, sessions } from '@/test/forbidden-write'
 import { inboxHandler } from '@/test/inbox'
 import { renderRoute } from '@/test/render-route'
 
@@ -263,4 +264,12 @@ test('해제 요청이 만료로 거절되고 세션도 다시 읽지 못하면 
 
   await input.click(dialog.getByRole('button', { name: '연결 해제' }))
   expect(await dialog.findByRole('alert')).toHaveTextContent(/다시 로그인한 뒤/)
+})
+
+test.each(sessions)('PC 연결 해제가 거절되면 세션을 확인한다 · %s', async (session) => {
+  const { deny, check } = forbidWrite(server, user, session)
+  server.use(http.post(endpoint('/me/daemon/revoke'), deny))
+  const { input, dialog } = await openDialog()
+  await input.click(dialog.getByRole('button', { name: '연결 해제' }))
+  await check('연결을 해제하지 못했습니다. 다시 시도하세요.')
 })

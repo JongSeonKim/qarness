@@ -4,6 +4,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { act, cleanup, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
+import { toast } from 'sonner'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import {
@@ -70,6 +71,7 @@ beforeAll(() => {
 })
 afterEach(() => {
   cleanup()
+  toast.dismiss()
   sessionStorage.clear()
   localStorage.clear()
   server.resetHandlers()
@@ -429,4 +431,49 @@ test('다른 탭의 계정 전환을 세션 조회로 알면 이전 계정의 �
   expect(client.getQueryData(['daemon-environment', ids.A])).toBeUndefined()
   expect(client.getQueryData(['author-key-status', ids.A])).toBeUndefined()
   expect(tabUser()).toBe(ids.A)
+})
+
+test('이전 계정의 로그아웃 성공이 늦게 와도 새로 로그인한 계정의 탭 ID를 지우지 않는다', async () => {
+  const received = holdResponse()
+  const response = holdResponse()
+  server.use(
+    http.delete(endpoint('/session'), async () => {
+      received.release()
+      await response.pending
+      return new HttpResponse(null, { status: 204 })
+    }),
+    http.post(endpoint('/login'), () => HttpResponse.json<LoginResult>({ userId: ids.B, mustChangePassword: false })),
+  )
+  resetTabUserPage()
+  sessionStorage.setItem(tabUserKey, ids.A)
+  const late = logout()
+  await received.pending
+  await login({ email: users.B.email, password: 'fixture-password' })
+  response.release()
+  await late
+  expect(tabUser()).toBe(ids.B)
+})
+
+test('다른 계정으로 로그인하면 이전 계정의 알림을 다시 표시하지 않는다', async () => {
+  const cookie = useSharedCookie()
+  const { client, input } = renderRoute('/account')
+  await screen.findByRole('button', { name: chipName.A })
+  await waitFor(() => expect(client.isFetching()).toBe(0))
+  const message = '‘주문’을 추가했습니다.'
+  toast(message)
+  expect(await screen.findByText(message)).toBeVisible()
+
+  cookie.account = 'B'
+  await act(() => client.refetchQueries({ queryKey: ['console-session'] }))
+  await screen.findByRole('heading', { name: '로그인' })
+  server.use(
+    http.post(endpoint('/login'), () => HttpResponse.json<LoginResult>({ userId: ids.B, mustChangePassword: false })),
+  )
+  await input.type(screen.getByLabelText('이메일'), users.B.email)
+  await input.type(screen.getByLabelText('암호'), 'fixture-password')
+  await input.click(screen.getByRole('button', { name: '로그인' }))
+  await screen.findByRole('button', { name: /슬롯 3\/9/ })
+  toast('새 알림')
+  expect(await screen.findByText('새 알림')).toBeVisible()
+  expect(screen.queryByText(message)).not.toBeInTheDocument()
 })

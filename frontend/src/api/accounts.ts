@@ -241,6 +241,10 @@ export function isAccessDenied(error: unknown) {
   return error instanceof AccountError && accessDeniedCodes.has(error.code)
 }
 
+export function needsSessionCheck(error: unknown) {
+  return error instanceof AccountError && (error.code === 'FORBIDDEN' || error.code === 'PASSWORD_CHANGE_REQUIRED')
+}
+
 export function isSessionExpired(error: unknown) {
   return error instanceof AccountError && error.code === 'SESSION_EXPIRED'
 }
@@ -305,12 +309,17 @@ async function send<T>(
       // 세션 조회의 거절은 그 조회를 부른 쪽이 처리한다.
       if (read || (held && !identify)) readRefused?.()
     }
-    throw new AccountError(
+    const failure = new AccountError(
       error?.code ?? 'UNAVAILABLE',
       Number(response.headers.get('Retry-After')) || 0,
       response.status,
       typeof error?.code === 'string',
     )
+    // 덮기 전에 보낸 쓰기가 뒤늦게 거절되면 덮은 동안 막은 쓰기처럼 로그인 뒤 한 번만 알린다.
+    if (method !== 'GET' && path !== '/login' && user === hold?.userId && isCovered() && needsSessionCheck(failure)) {
+      throw new AccountError('SESSION_EXPIRED', 0, 401)
+    }
+    throw failure
   } catch (error) {
     if (!covering.signal.aborted) throw error
   } finally {
@@ -351,14 +360,18 @@ export async function login(input: Login) {
   return result
 }
 
+/** 로그아웃하는 사이 이 탭에서 다시 로그인했으면 새 계정은 그대로 둔다. */
 export async function logout() {
+  const sentIn = generation
   let answered!: () => void
   signingOut = new Promise((resolve) => {
     answered = resolve
   })
   try {
     await consoleRequest<void>('/session', 'DELETE')
+    if (sentIn !== generation) return false
     forgetTabUser('announced')
+    return true
   } finally {
     signingOut = null
     answered()

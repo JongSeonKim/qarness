@@ -64,6 +64,7 @@ export function Root() {
     reload,
     expire,
     resume,
+    confirmUserId,
     confirmAccess,
     readAgain,
     discard,
@@ -215,7 +216,7 @@ export function Root() {
   }
   if (current.state === 'restricted') {
     return tabUser() ? (
-      <PasswordForm restricted refresh={refresh} expire={expire} signOut={signOut} />
+      <PasswordForm reloadSession={confirmUserId} restricted refresh={refresh} expire={expire} signOut={signOut} />
     ) : (
       <EntryCard>
         <h1>암호 변경은 처음 로그인한 탭에서 계속하세요</h1>

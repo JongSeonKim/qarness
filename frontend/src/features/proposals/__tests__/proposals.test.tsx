@@ -20,6 +20,7 @@ import type {
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { environmentHandler, workloadHandler } from '@/test/environment'
+import { forbidWrite, sessions } from '@/test/forbidden-write'
 import { holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 import { waitForProjects } from '@/test/wait-for-projects'
@@ -3035,3 +3036,22 @@ test('제안 결정 중 403 뒤 결정 성공과 같은 데이터 조회 성공�
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 })
+
+test.each(sessions.flatMap((session) => ['승인', '거절'].map((action) => ({ action, session }))))(
+  '제안 $action 요청이 거절되면 세션을 확인한다 · $session',
+  async ({ session, action }) => {
+    const { deny, check } = forbidWrite(server, user, session)
+    server.use(
+      http.get(endpoint('/proposals/' + proposalId), () => HttpResponse.json(proposal)),
+      http.post(endpoint('/proposals/' + proposalId + '/decision'), deny),
+    )
+    const { input } = show('/proposals/' + proposalId)
+    await input.click(await screen.findByRole('button', { name: action }))
+    if (action === '거절') {
+      const dialog = within(await screen.findByRole('dialog'))
+      await input.type(dialog.getByRole('textbox', { name: '거절 사유' }), '검토')
+      await input.click(dialog.getByRole('button', { name: action }))
+    }
+    await check('이 제안을 처리할 권한이 없습니다.', '요청을 완료하지 못했습니다. 다시 시도하세요.')
+  },
+)

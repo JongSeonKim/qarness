@@ -7,7 +7,7 @@ import { createRound, options, refusedResend, roundKey, uncertain } from '@/api/
 import type { RoundCreate, RoundCreated, RoundOptions } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { unknownValue } from '@/domain/environment'
-import { connectionNoticeId, useEnvironment } from '@/domain/environment-context'
+import { confirmSession, connectionNoticeId, useEnvironment } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
 import { noWrite } from '@/domain/round-messages'
 import { Button } from '@/ui/button'
@@ -269,10 +269,12 @@ function RoundForm({
       if (gone()) return
       // 앞서 보낸 요청의 결과를 모르면 아래에서 같은 요청을 다시 보내게 둔다.
       if (!retryWrite && noteUnsent(error, user, 'create')) return
+      const session = await confirmSession(error, user, reloadSession)
+      if (session.state === 'left' || gone()) return
       let refreshed: Awaited<ReturnType<typeof refresh>> | undefined
       if (retryWrite && refusedResend(error)) {
         setRetryWrite(request)
-        if (error.status === 403) refreshed = await refresh()
+        if (error.status === 403 && session.state !== 'failed') refreshed = await refresh()
       } else if (!(error instanceof AccountError) || uncertain(error)) {
         setRetryWrite(request)
       } else if (error.code === 'DEFAULTS_CHANGED' || error.code === 'NOT_FOUND') {
@@ -284,7 +286,7 @@ function RoundForm({
         refreshed = await refresh()
       } else if (error.status === 403) {
         setMessage('회차 만들기 요청이 거절되었습니다. 다시 시도하세요.')
-        refreshed = await refresh()
+        if (session.state !== 'failed') refreshed = await refresh()
       } else if (error.code === 'PROFILE_UNAVAILABLE') {
         rereadEnvironment(client, user)
         setMessage('이 회차에서 고른 프로필이 삭제됐습니다. 「내 회차 프로필」에서 다른 프로필을 고르세요.')

@@ -11,6 +11,7 @@ import { owner as user, signIn } from '@/test/account'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { environmentHandler, workloadHandler } from '@/test/environment'
+import { forbidWrite, sessions } from '@/test/forbidden-write'
 import { holdRequest } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 import { approvalPrompt } from '@/test/pairing'
@@ -340,3 +341,16 @@ test('계정 바꾸기를 연달아 눌러도 로그아웃은 한 번이고, 실
   await input.click(leave)
   await waitFor(() => expect(signOuts).toBe(2))
 })
+
+test.each(sessions.filter((session) => session !== '다른 계정'))(
+  '기기 코드 제출이 거절되면 세션을 확인한다 · %s',
+  async (session) => {
+    const { deny, check } = forbidWrite(server, user, session)
+    server.use(http.post(codePath, deny))
+    const { input } = showEntry()
+    await input.type(await codeInput(), 'bcdfghjk')
+    await input.click(nextButton())
+    await check('요청을 완료하지 못했습니다. 다시 시도하세요.')
+    if (session !== '암호 변경 전용') expect(await codeInput()).toHaveFocus()
+  },
+)

@@ -12,7 +12,9 @@ import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
 import type { CategoryItem, ContractError, CurrentUser, ProjectDetail, ProjectView } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
+import { refusal } from '@/test/contract-error'
 import { environmentHandler, workloadHandler } from '@/test/environment'
+import { forbidWrite, sessions } from '@/test/forbidden-write'
 import { holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 
@@ -435,7 +437,7 @@ test('삭제가 거절되고 목록도 거절되면 확인 창을 닫고 권한 
 const forbidden = () => HttpResponse.json({ code: 'FORBIDDEN', retryable: false }, { status: 403 })
 
 test.each(writes.flatMap((write) => [200, 503].map((listed) => ({ ...write, listed }))))(
-  '$action 요청이 거절되면(목록 $listed) 창과 입력을 닫고 관리 권한을 다시 확인할 때까지 막는다',
+  '$action 요청이 거절되면(목록 $listed) 관리 권한을 다시 확인할 때까지 막고 확인 뒤 창과 입력을 닫는다',
   async ({ path, method, run, listed }) => {
     const held = holdResponse()
     let status = 200
@@ -457,27 +459,17 @@ test.each(writes.flatMap((write) => [200, 503].map((listed) => ({ ...write, list
     const { card, input } = await showCard()
     await card.findByRole('table')
     await run(card, input)
+    const pending = screen.getByRole('button', { name: /저장 중|삭제 중/ })
+    expect(pending).toHaveAttribute('aria-disabled', 'true')
+    await input.click(pending)
+    expect(sent).toBe(1)
+    held.release()
     const notice = await card.findByRole('alert')
     expect(notice).toHaveTextContent('접근 권한이 없습니다.')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    // 닫힌 창 대신 왜 닫혔는지 알리는 안내로 초점을 옮긴다.
     await waitFor(() => expect(notice.closest('[tabindex]')).toHaveFocus())
     expect(card.queryByRole('textbox')).not.toBeInTheDocument()
     const trash = card.getByRole('button', { name: '주문 삭제' })
-    const controls = [
-      card.getByRole('button', { name: '분류 추가' }),
-      card.getByRole('button', { name: '주문 이름 변경' }),
-      trash,
-    ]
-    for (const control of controls) {
-      expect(control).toHaveAttribute('aria-disabled', 'true')
-      await input.click(control)
-    }
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(card.queryByRole('textbox')).not.toBeInTheDocument()
-    expect(sent).toBe(1)
-
-    held.release()
     await waitFor(() => expect(trash).not.toHaveAttribute('aria-disabled'))
     await input.click(trash)
     expect(screen.getByRole('dialog', { name: '‘주문’ 삭제' })).toBeVisible()
@@ -500,21 +492,41 @@ test('분류 쓰기가 거절되고 관리자 권한이 없어졌으면 관리 �
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
 
-test('거절 뒤 현재 사용자를 읽지 못해도 다시 시도하면 관리 조작이 풀린다', async () => {
+test.each(
+  writes.flatMap((write) =>
+    sessions.filter((session) => session !== '같은 계정').map((session) => ({ ...write, session })),
+  ),
+)('분류 $action 요청이 거절되면 세션을 확인한다 · $session', async ({ session, path, method, run, action }) => {
+  const { deny, check } = forbidWrite(server, admin, session)
+  server.use(method(endpoint(path), deny))
+  const { card, input } = await openCard(() => [order])
+  await run(card, input)
+  await check('접근 권한이 없습니다.', '저장하지 못했습니다. 다시 시도하세요.')
+  if (session !== '조회 실패' && session !== '서버 오류') return
+  const retry = vi.fn(() => forbidden())
+  server.use(method(endpoint(path), retry))
+  if (action === '삭제') {
+    await input.click(within(screen.getByRole('dialog')).getByRole('button', { name: '삭제' }))
+  } else {
+    expect(card.getByRole('textbox')).toHaveValue('배송')
+    await input.click(card.getByRole('button', { name: '저장' }))
+  }
+  await waitFor(() => expect(retry).toHaveBeenCalledOnce())
+})
+
+test.each(['삭제', '이름 변경'])('편집한 입력 없이 분류 %s 중 세션이 만료되면 로그인 화면을 연다', async (action) => {
+  const deleting = action === '삭제'
+  const method = deleting ? http.post : http.put
   server.use(
-    http.post(endpoint(`${base}/${order.id}/delete`), () => {
-      // 서버가 계약의 오류 코드로 답한 503만 전체 안내로 바뀐다.
-      const unavailable = { code: 'UNAVAILABLE', reason: 'unavailable', retryable: true }
-      server.use(http.get(endpoint('/me'), () => HttpResponse.json(unavailable, { status: 503 })))
-      return forbidden()
+    method(endpoint(base + '/' + order.id + (deleting ? '/delete' : '')), () => {
+      server.use(http.get(endpoint('/me'), () => refusal('SESSION_EXPIRED', 401)))
+      return refusal('SESSION_EXPIRED', 401)
     }),
   )
   const { card, input } = await openCard(() => [order])
-  await input.click(card.getByRole('button', { name: '주문 삭제' }))
-  await input.click(within(screen.getByRole('dialog')).getByRole('button', { name: '삭제' }))
-  expect(await screen.findByText('서버 상태를 확인할 수 없습니다')).toBeVisible()
-  server.use(http.get(endpoint('/me'), () => HttpResponse.json(admin)))
-  await input.click(screen.getByRole('button', { name: '다시 시도' }))
-  const reopened = within(await screen.findByRole('region', { name: 'TC 분류' }))
-  expect(await reopened.findByRole('button', { name: '주문 삭제' })).not.toHaveAttribute('aria-disabled')
+  await input.click(card.getByRole('button', { name: '주문 ' + action }))
+  if (deleting) await input.click(within(screen.getByRole('dialog')).getByRole('button', { name: '삭제' }))
+  else await input.click(card.getByRole('button', { name: '저장' }))
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })

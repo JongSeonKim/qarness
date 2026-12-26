@@ -1,9 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 
-import { AccountError, isSessionFailure, tabUser } from '@/api/accounts'
+import { AccountError, isSessionExpired, tabUser } from '@/api/accounts'
 import { chooseRunProfile, type detail, uncertain } from '@/api/rounds'
-import { useEnvironment } from '@/domain/environment-context'
+import { confirmSession, useEnvironment } from '@/domain/environment-context'
 import { useMountedRef } from '@/ui/use-mounted-ref'
 
 import { rereadEnvironment } from './run-request'
@@ -24,20 +24,23 @@ export function useProfileSave(user: string, roundId: string, config: ReturnType
     try {
       await chooseRunProfile(roundId, { profileId: value }, crypto.randomUUID())
     } catch (error) {
+      if (isSessionExpired(error)) {
+        if (tabUser() === null) await reloadSession().catch(() => null)
+        if (active.current) setState({ status: 'idle' })
+        return
+      }
+      const session = await confirmSession(error, user, reloadSession)
+      if (session.state === 'failed' || session.state === 'left') {
+        if (active.current) setState({ status: session.state === 'failed' ? 'failed' : 'idle' })
+        return
+      }
       failure = error
     }
-    const code = failure instanceof AccountError ? failure.code : null
-    // 저장하는 사이 다른 탭에서 계정이 바뀌었을 수 있다. 다른 계정이면 그 계정의 값을 읽어 오지 않는다.
-    // 탭의 계정이 세션과 다르면 서버는 FORBIDDEN으로 답한다.
-    let switched = false
-    if (isSessionFailure(failure) || code === 'FORBIDDEN') {
-      const current = await reloadSession().catch(() => undefined)
-      switched = current !== undefined && current !== user
-    }
-    if (switched || tabUser() !== user) {
+    if (tabUser() !== user) {
       if (active.current) setState({ status: 'idle' })
       return
     }
+    const code = failure instanceof AccountError ? failure.code : null
     if (code === 'PROFILE_UNAVAILABLE') rereadEnvironment(client, user)
     // 회차 버전이 그대로라 먼저 보낸 조회의 답을 거를 수 없으므로 취소하고 다시 읽는다.
     await client.cancelQueries({ queryKey: config.queryKey })

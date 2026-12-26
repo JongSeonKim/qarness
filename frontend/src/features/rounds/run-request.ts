@@ -8,6 +8,7 @@ import { environmentQuery } from '@/api/daemon'
 import { refusedResend, requestResult, requestRuns, roundKey, uncertain } from '@/api/rounds'
 import type { Batch, BatchResultItem } from '@/api/schema.gen'
 import type { EnvironmentLink } from '@/domain/environment'
+import { confirmSession } from '@/domain/environment-context'
 import { noChange } from '@/domain/round-messages'
 
 import {
@@ -139,11 +140,8 @@ export async function sendRun(
     const { items } = await requestRuns(request.roundId, request.body, request.key)
     outcome = settled(items) ? { kind: 'settled', items } : { kind: 'unknown' }
   } catch (error) {
-    // 서버는 권한이 없어도, 탭의 계정이 세션과 달라도 FORBIDDEN으로 답한다. 무엇을 읽기 전에 세션부터 확인한다.
-    const forbidden = error instanceof AccountError && error.code === 'FORBIDDEN'
-    const current = forbidden ? await reloadSession().catch(() => undefined) : user
-    // 캐시와 화면은 앱이 치우므로 진행 중 표시도 되돌리지 않는다.
-    if (current !== undefined && current !== user) return { kind: 'left' }
+    const session = await confirmSession(error, user, reloadSession)
+    if (session.state === 'left') return { kind: 'left' }
     // 다시 보낸 요청이 로그인·권한·빈도로 거절되면 처음 요청이 어떻게 됐는지는 여전히 모른다.
     const stillUnknown = uncertain(error) || (resend && refusedResend(error))
     if (stillUnknown) {
@@ -151,10 +149,11 @@ export async function sendRun(
       outcome = items ? { kind: 'settled', items } : { kind: 'unknown' }
     } else {
       // 세션을 다시 읽지 못했으면 권한 때문인지 알 수 없어 일반 실패로 알린다.
-      const refusal = current === undefined ? new AccountError('UNAVAILABLE', 0) : (error as AccountError)
+      const refusal = session.state === 'failed' ? new AccountError('UNAVAILABLE', 0) : (error as AccountError)
       outcome = { kind: 'refused', code: refusal.code, status: refusal.status }
     }
   }
+  if (tabUser() !== null && tabUser() !== user) return { kind: 'left' }
   set({ pending: outcome.kind === 'unknown' ? request : null, sending: false })
   reread()
   if (outcome.kind === 'refused' && profileRefusals.has(outcome.code)) rereadEnvironment(client, user)

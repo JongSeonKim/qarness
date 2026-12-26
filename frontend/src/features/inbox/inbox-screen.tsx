@@ -7,10 +7,10 @@ import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent, useLayou
 import { toast } from 'sonner'
 
 import { isAccessBlockedQuery } from '@/api/access-blocked'
-import { AccountError, isSessionFailure, tabUser } from '@/api/accounts'
+import { AccountError, isSessionExpired, tabUser } from '@/api/accounts'
 import { changeInbox, inboxKey, showMoreInbox } from '@/api/inbox'
 import type { InboxChange, InboxItem, ProjectView } from '@/api/schema.gen'
-import { useEnvironment } from '@/domain/environment-context'
+import { confirmSession, useEnvironment } from '@/domain/environment-context'
 import { loginLostMessage } from '@/domain/failure-messages'
 import { offlineButton } from '@/domain/offline-button'
 import { Button } from '@/ui/button'
@@ -36,14 +36,11 @@ type Mark = Pick<InboxChange, 'snoozed' | 'completed'>
 /** 세션이 끝났거나 탭의 계정이 바뀌어 거절됐다. */
 function isSessionLost(error: unknown, user: string) {
   return (
-    isSessionFailure(error) ||
+    isSessionExpired(error) ||
     (error instanceof AccountError && (error.status === 401 || error.code === 'WRONG_OWNER')) ||
     tabUser() !== user
   )
 }
-
-/** 권한이 없거나 탭의 계정이 세션과 다르다. 세션을 다시 읽어야 어느 쪽인지 안다. */
-const isForbidden = (error: unknown) => error instanceof AccountError && error.code === 'FORBIDDEN'
 
 /** 바꾼 뒤와 바꾸지 못한 때의 안내, 되돌리는 값이다. */
 function moved(change: Mark): { message: string; failure: string; undo: Mark } {
@@ -163,15 +160,11 @@ export function InboxScreen({
     marked.current.add(id)
     void changeInbox(project.id, id, { read: true }).then(
       () => setSeen((ids) => new Set(ids).add(id)),
-      (error: unknown) => {
-        if (isSessionLost(error, user)) reread()
-        else if (isForbidden(error))
-          void reloadSession().then(
-            (current) => {
-              if (current === user) void reload()
-            },
-            () => null,
-          )
+      async (error: unknown) => {
+        const session = await confirmSession(error, user, reloadSession)
+        if (session.state === 'left') return
+        if (isSessionLost(error, user)) return reread()
+        if (session.state === 'same') void reload()
       },
     )
   })
@@ -237,6 +230,7 @@ export function InboxScreen({
     void (async () => {
       try {
         const answer = await changeInbox(project.id, id, change)
+        if (tabUser() !== user) return
         if (!mounted.current) return void reload()
         if (answer.resolved) {
           settled?.()
@@ -247,14 +241,12 @@ export function InboxScreen({
         } else done()
       } catch (error) {
         if (!mounted.current) return
-        if (isSessionLost(error, user)) loseSession()
-        else if (isForbidden(error)) {
-          const current = await reloadSession().catch(() => undefined)
-          if (!mounted.current) return
-          // 계정이 바뀌었거나 세션이 끝났으면 앱이 로그인 화면을 보이므로 따로 알리지 않는다.
-          if (current === user) void reload()
-          else if (current === undefined) failed()
-        } else if (error instanceof AccountError && error.status === 404) {
+        const session = await confirmSession(error, user, reloadSession)
+        if (!mounted.current || session.state === 'left') return
+        if (isSessionLost(error, user)) return loseSession()
+        if (session.state === 'same') void reload()
+        else if (session.state === 'failed') failed()
+        else if (error instanceof AccountError && error.status === 404) {
           settled?.()
           if (opened.current === id) drop()
           await reload()

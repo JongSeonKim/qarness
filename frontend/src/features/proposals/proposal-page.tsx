@@ -12,6 +12,7 @@ import { useAccessBlocked } from '@/domain/access-blocked'
 import { categoryLabel } from '@/domain/category'
 import { CategoryBadges } from '@/domain/category-tags'
 import { DefinitionDiff } from '@/domain/definition-diff'
+import { confirmSession, useEnvironment } from '@/domain/environment-context'
 import { objectParticle } from '@/domain/korean-particle'
 import { useTcCategories } from '@/domain/tc-categories'
 import { AgentMarkdown } from '@/ui/agent-markdown'
@@ -576,6 +577,7 @@ export function ProposalPage({
   back: ProposalSearch
 }) {
   const client = useQueryClient()
+  const { reloadSession } = useEnvironment()
   const options = proposalDetail(userId, proposalId)
   const proposal = useQuery(options)
   const { denied, blocked } = useAccessBlocked(options.queryKey, proposal)
@@ -642,10 +644,17 @@ export function ProposalPage({
           'STALE_REVISION',
           'REQUEST_CHANGED',
           'FORBIDDEN',
+          'PASSWORD_CHANGE_REQUIRED',
           'NOT_FOUND',
           'CATEGORY_DELETED',
         ].includes(error.code)
       ) {
+        return
+      }
+      const session = await confirmSession(error, userId, reloadSession)
+      if (session.state === 'left' || tabUser() !== userId) return
+      if (session.state === 'failed') {
+        setConflictError(proposalError(session.error))
         return
       }
       // 기준 리비전 충돌은 분류 삭제보다 먼저 보고되므로 그때도 분류를 다시 읽는다.

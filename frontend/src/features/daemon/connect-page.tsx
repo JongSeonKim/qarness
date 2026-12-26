@@ -2,10 +2,11 @@ import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from 'react'
 
-import { AccountError, isSessionFailure } from '@/api/accounts'
+import { AccountError, isSessionFailure, tabUser } from '@/api/accounts'
 import { approvePairing, cancelPairing, pairingQuery } from '@/api/daemon'
 import type { ApprovalCallback, ApprovalProgress, ApprovalPrompt, CurrentUser } from '@/api/schema.gen'
 import { hostLabel } from '@/domain/environment'
+import { confirmSession } from '@/domain/environment-context'
 import { pcObjectParticle, pcTopicParticle } from '@/domain/korean-particle'
 import { rememberPreviousPc } from '@/domain/previous-pc'
 import { Alert } from '@/ui/alert'
@@ -174,6 +175,7 @@ export function ConnectPage({
         kind === 'approve'
           ? await approvePairing(request, { expectedGeneration: generation ?? 0, ...(unasked && { automatic: true }) })
           : await cancelPairing(request)
+      if (tabUser() !== user.id) return
       if (result.callback) {
         sent = submitCallback(result.callback)
         if (sent) setFormSent(true)
@@ -182,15 +184,15 @@ export function ConnectPage({
       // 폼을 보낸 뒤 이동하지 못한 경우(PC 꺼짐 등)에도 서버에 저장된 상태를 다시 읽는다.
       await refetch()
     } catch (caught) {
-      if (isSessionFailure(caught)) {
+      const session = await confirmSession(caught, user.id, reload)
+      if (session.state === 'left') return
+      if (session.state === 'other' && isSessionFailure(caught)) {
         await refresh()
         return
       }
-      if (caught instanceof AccountError && caught.code === 'FORBIDDEN') {
-        if ((await reload()) === user.id) {
-          fail()
-          await refetch()
-        }
+      if (session.state !== 'other') {
+        fail()
+        if (session.state === 'same') await refetch()
         return
       }
       if (caught instanceof AccountError && caught.code === 'STALE_GENERATION') {

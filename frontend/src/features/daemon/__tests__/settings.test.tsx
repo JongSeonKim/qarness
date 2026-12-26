@@ -12,6 +12,7 @@ import { owner as user } from '@/test/account'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment, workloadHandler } from '@/test/environment'
 import { environmentChanged } from '@/test/event-source'
+import { forbidWrite, sessions } from '@/test/forbidden-write'
 import { inboxHandler } from '@/test/inbox'
 import { renderRoute as show } from '@/test/render-route'
 
@@ -621,4 +622,55 @@ test('저장이 거절된 뒤 세션 확인에 답이 없으면 시간을 정해
   expect(panel.getByRole('button', { name: '닫기' })).toHaveAttribute('aria-disabled', 'false')
   // 어느 계정인지 모르므로 환경을 다시 읽지 않는다.
   expect(reads).toBe(before)
+})
+
+test.each(sessions.filter((session) => session !== '다른 계정'))(
+  '실행 환경 저장이 거절되면 세션을 확인한다 · %s',
+  async (session) => {
+    const { deny, check } = forbidWrite(server, user, session)
+    server.use(http.put(endpoint('/me/daemon/profiles/' + ids.custom), deny))
+    const { input } = show('/environment/profiles?profile=' + ids.custom)
+    const panel = await sheet('결제 재현 편집')
+    await input.click(panel.getByRole('button', { name: '저장' }))
+    await check(
+      '요청을 완료하지 못했습니다. 최신 상태를 확인한 뒤 다시 시도하세요.',
+      '저장 결과를 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.',
+    )
+  },
+)
+
+test.each(sessions)('프로바이더 변경이 거절되면 세션을 확인한다 · %s', async (session) => {
+  const { deny, check } = forbidWrite(server, user, session)
+  server.use(http.put(endpoint('/me/daemon/providers/codex'), deny))
+  const { input } = show('/environment/providers')
+  await input.click(await screen.findByRole('switch', { name: 'Codex CLI 사용' }))
+  await check(
+    '요청을 완료하지 못했습니다. 최신 상태를 확인한 뒤 다시 시도하세요.',
+    '저장 결과를 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.',
+  )
+})
+
+test.each(sessions)('프로필 삭제가 거절되면 세션을 확인한다 · %s', async (session) => {
+  const { deny, check } = forbidWrite(server, user, session)
+  server.use(http.post(endpoint('/me/daemon/profiles/:id/archive'), deny))
+  const { input } = show('/environment/profiles?profile=' + ids.custom)
+  const panel = await sheet('결제 재현 편집')
+  await input.click(panel.getByRole('button', { name: '결제 재현 삭제' }))
+  const confirm = await sheet('결제 재현 프로필을 삭제할까요?')
+  await input.click(confirm.getByRole('button', { name: '삭제' }))
+  await check(
+    '요청을 완료하지 못했습니다. 최신 상태를 확인한 뒤 다시 시도하세요.',
+    '저장 결과를 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.',
+  )
+})
+
+test('입력을 바꾸지 않고 프로필 저장 중 세션이 만료되면 로그인 화면을 연다', async () => {
+  saves(() => {
+    server.use(http.get(endpoint('/me'), () => refusal('SESSION_EXPIRED', 401)))
+    return refusal('SESSION_EXPIRED', 401)
+  })
+  const { input } = show('/environment/profiles?profile=' + ids.custom)
+  const panel = await sheet('결제 재현 편집')
+  await input.click(panel.getByRole('button', { name: '저장' }))
+  expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
 })
