@@ -160,6 +160,41 @@ async def list_registrations(db: AsyncSession, owner_id: UUID) -> list[DaemonReg
     )
 
 
+async def read_environment_snapshot(
+    db: AsyncSession, owner_id: UUID
+) -> tuple[DaemonOwner, list[DaemonRegistration], DaemonSession | None, DaemonObservation | None] | None:
+    """Keep the full registration history but load live state only for the latest generation."""
+    query = (
+        select(DaemonOwner, DaemonRegistration, DaemonSession, DaemonObservation)
+        .select_from(DaemonOwner)
+        .outerjoin(DaemonRegistration, DaemonRegistration.owner_id == DaemonOwner.owner_id)
+        .outerjoin(
+            DaemonSession,
+            and_(
+                DaemonRegistration.epoch == DaemonOwner.last_epoch,
+                DaemonSession.owner_id == DaemonRegistration.owner_id,
+                DaemonSession.epoch == DaemonRegistration.epoch,
+            ),
+        )
+        .outerjoin(
+            DaemonObservation,
+            and_(
+                DaemonRegistration.epoch == DaemonOwner.last_epoch,
+                DaemonObservation.owner_id == DaemonRegistration.owner_id,
+                DaemonObservation.epoch == DaemonRegistration.epoch,
+            ),
+        )
+        .where(DaemonOwner.owner_id == owner_id)
+        .order_by(DaemonRegistration.epoch.desc())
+    )
+    rows = (await db.execute(query)).all()
+    if not rows:
+        return None
+    owner, _, session, observation = rows[0]
+    registrations = [registration for _, registration, _, _ in rows if registration is not None]
+    return owner, registrations, session, observation
+
+
 async def list_wake_sessions(db: AsyncSession, owner_ids: Collection[UUID]) -> Sequence[Row[UUID, int, str]]:
     """The owner, generation and session of each owner's current PC whose session negotiated wake notices.
 

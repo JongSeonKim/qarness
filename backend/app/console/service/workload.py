@@ -42,7 +42,7 @@ async def read(
     scope: list[UUID] | None = []
     if 'console.qa.read' in await sessions.effective_permissions(db, actor):
         scope = await sessions.project_scope(db, actor)
-    facts = await daemon_view.read_environment_facts(db, owner, now=now)
+    facts = await daemon_view.read_environment_facts(db, owner, now=now, read_snapshot=True)
     surroundings = environment.surroundings_of(facts, now=now)
     version, order_revision = await changes_crud.read_workload_head(db, owner)
     self_seq = (await changes_crud.read_heads(db, [('self', owner)]))['self', owner]

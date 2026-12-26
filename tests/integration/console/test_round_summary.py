@@ -238,6 +238,8 @@ async def test_more_rounds_take_no_more_queries(person: Person, project: UUID, i
         for params in ({}, {'filter': 'in_progress'}):
             with statements_sent(isolated_db, starting=('SELECT', 'WITH')) as sent:
                 await _view(person, project, screen='S4', **params)
+            # The route check and canWriteRounds use the same permission read.
+            assert sum('role_permission' in query or 'account_permission' in query for query in sent) == 1
             counts.append(len(sent))
         return counts
 
