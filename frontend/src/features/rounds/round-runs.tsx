@@ -88,6 +88,13 @@ export function RoundRuns({
   )
   /** 격자와 표를 담은 영역이다. */
   const area = useRef<HTMLDivElement>(null)
+  // WebKit은 격자를 표로 바꿀 때 목록의 세로 위치도 잃을 수 있다.
+  const tableScrollTop = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const top = tableScrollTop.current
+    tableScrollTop.current = null
+    if (top !== null && area.current) area.current.scrollTop = top
+  }, [viewMode])
   /** 선택 도구줄과 접수 안내가 초점을 맡기는 자리다. */
   const heading = useRef<HTMLHeadingElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -345,6 +352,10 @@ export function RoundRuns({
             <ViewToggle
               view={viewMode}
               change={(next) => {
+                if (next === 'table' && viewMode !== next && area.current) {
+                  tableScrollTop.current = area.current.scrollTop
+                  area.current.scrollLeft = 0
+                }
                 setViewMode(next)
                 storeView(user, next)
               }}
@@ -383,7 +394,12 @@ export function RoundRuns({
         // 이전 방문의 목록 위치를 라우터가 되살린다.
         data-scroll-restoration-id="round-cases"
         // 화살표로 옮긴 칸이 고정한 TC 열과 열 머리에 가리지 않는다.
-        className={`min-h-0 flex-1 scroll-pt-10 overflow-auto [&_[data-slot=table-container]]:overflow-visible [@media(height<600px)]:flex-none [@media(height<600px)]:overflow-visible ${viewMode === 'grid' ? 'scroll-pr-4 scroll-pl-63' : ''}`}
+        className={cn(
+          'min-h-0 flex-1 scroll-pt-10 overflow-y-auto [&_[data-slot=table-container]]:overflow-visible [@media(height<600px)]:flex-none [@media(height<600px)]:overflow-y-visible',
+          viewMode === 'grid'
+            ? 'scroll-pr-4 scroll-pl-63 overflow-x-auto [@media(height<600px)]:overflow-x-visible'
+            : 'overflow-x-hidden [@media(height<600px)]:overflow-x-clip',
+        )}
       >
         {cases.length && viewMode === 'grid' ? (
           <RunGrid
@@ -410,6 +426,7 @@ export function RoundRuns({
             select={selectAll}
             press={press}
             opened={shownId}
+            covering={covering}
             links={links}
           />
         ) : (

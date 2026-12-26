@@ -34,6 +34,7 @@ export function RunTable({
   select,
   press,
   opened,
+  covering,
   links,
   user,
 }: {
@@ -46,6 +47,8 @@ export function RunTable({
   press: (tcId: string, range: boolean) => void
   /** 상세를 연 TC다. */
   opened: string | null
+  /** 상세가 목록을 덮고 있다. */
+  covering: boolean
   /** 상세를 닫거나 접수한 뒤 초점을 둘 TC 이름이다. */
   links: RefObject<Map<string, HTMLAnchorElement>>
   /** 내 실행과 다른 사람의 실행을 가른다. */
@@ -63,10 +66,16 @@ export function RunTable({
               TC
             </div>
           </TableHead>
-          <TableHead className={`${head} w-[28%] pl-4 @max-[560px]:w-35 @max-[448px]/round-table:w-25`}>
+          <TableHead
+            className={`${head} w-[28%] pl-4 @max-[560px]:w-35 @max-[448px]/round-table:w-25 @max-[448px]/round-table:pl-2`}
+          >
             실행 상태
           </TableHead>
-          <TableHead className={`${head} w-1/5 @max-[560px]:w-21`}>1차 판정</TableHead>
+          <TableHead
+            className={`${head} w-1/5 @max-[560px]:w-21 @max-[448px]/round-table:pr-4 @max-[448px]/round-table:pl-1`}
+          >
+            1차 판정
+          </TableHead>
           <TableHead className={`${head} w-[12%] text-center @max-[560px]:w-16 ${attemptCount}`}>시도 수</TableHead>
         </TableRow>
       </TableHeader>
@@ -134,7 +143,11 @@ export function RunTable({
                   <span className="text-muted-foreground">미실행</span>
                 )}
               </HighlightCell>
-              <HighlightCell cell={`verdict:${tc.tcId}`} ids={own}>
+              <HighlightCell
+                cell={`verdict:${tc.tcId}`}
+                ids={own}
+                className="@max-[448px]/round-table:pr-4 @max-[448px]/round-table:pl-1 @max-[448px]/round-table:[&>[data-slot=badge]]:px-0.5"
+              >
                 {latest?.verdict ? <VerdictMark verdict={latest.verdict} /> : <EmptyValue />}
               </HighlightCell>
               <TableCell className={`text-center ${attemptCount}`}>{tc.attempts.length}</TableCell>
@@ -145,7 +158,7 @@ export function RunTable({
     </Table>
   )
   return (
-    <div className={opened ? '@container' : '@container/round-table'}>
+    <div className={opened && !covering ? '@container' : '@container/round-table'}>
       {table}
       {tip.node}
     </div>
