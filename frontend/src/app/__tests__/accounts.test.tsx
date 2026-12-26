@@ -380,7 +380,7 @@ test('관리자 사용자 목록은 임시 암호 만료 전후를 알리고 행
   expect(selfRow).not.toBeNull()
   const selfCells = within(selfRow!).getAllByRole('cell')
   expect(selfCells[0]).toHaveTextContent('관리자')
-  expect(selfCells[1]).toHaveTextContent('활성')
+  expect(selfCells[1]).toHaveTextContent(/^활성$/)
   expect(selfCells[2]).toHaveAccessibleName('없음')
   expect(within(selfRow!).queryByRole('button')).toBeNull()
 
@@ -416,7 +416,7 @@ test('관리자 사용자 목록은 임시 암호 만료 전후를 알리고 행
   const activeNoExpiryRow = table.getByRole('rowheader', { name: 'observer@example.org' }).closest('tr')
   expect(activeNoExpiryRow).not.toBeNull()
   const activeNoExpiryCells = within(activeNoExpiryRow!).getAllByRole('cell')
-  expect(activeNoExpiryCells[1]).toHaveTextContent('활성')
+  expect(activeNoExpiryCells[1]).toHaveTextContent(/^활성$/)
   expect(within(activeNoExpiryRow!).getByRole('button', { name: 'observer@example.org 동작' })).toBeVisible()
 
   const disabledRow = table.getByRole('rowheader', { name: 'disabled@example.org' }).closest('tr')

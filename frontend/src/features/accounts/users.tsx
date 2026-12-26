@@ -141,7 +141,11 @@ function UserActions({
         onOpenChange(next)
       }}
     >
-      <Tooltip open={tooltipOpen && !suppressTooltip} onOpenChange={(next) => setTooltipOpen(next && !suppressTooltip)}>
+      <Tooltip
+        disableHoverableContent
+        open={tooltipOpen && !suppressTooltip}
+        onOpenChange={(next) => setTooltipOpen(next && !suppressTooltip)}
+      >
         <TooltipTrigger asChild>
           <DropdownMenuTrigger asChild>
             <Button
@@ -199,7 +203,7 @@ function UserStatus({ user, now, menuOpen }: { user: User; now: number; menuOpen
   const expired = Date.parse(user.expiresAt) <= now
   const description = `임시 암호는 ${formatMonthDayTime(user.expiresAt)}에 ${expired ? '만료됐습니다' : '만료됩니다'}.`
   return (
-    <Tooltip>
+    <Tooltip disableHoverableContent>
       <TooltipTrigger asChild>
         <Badge
           variant="warning"
