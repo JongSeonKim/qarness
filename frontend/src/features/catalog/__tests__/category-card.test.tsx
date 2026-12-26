@@ -106,7 +106,7 @@ async function showCard() {
     </StrictMode>,
   )
   const card = within(await screen.findByRole('region', { name: 'TC 분류' }))
-  return { card, input: userEvent.setup(), router }
+  return { card, input: userEvent.setup(), router, queryClient }
 }
 
 async function openCard(categories: () => CategoryItem[]) {
@@ -581,7 +581,7 @@ test.each(writes.flatMap((write) => [200, 503].map((listed) => ({ ...write, list
         return forbidden()
       }),
     )
-    const { card, input } = await showCard()
+    const { card, input, queryClient } = await showCard()
     await card.findByRole('table')
     await run(card, input)
     const pending = screen.getByRole('button', { name: /저장 중|삭제 중/ })
@@ -589,6 +589,11 @@ test.each(writes.flatMap((write) => [200, 503].map((listed) => ({ ...write, list
     await input.click(pending)
     expect(sent).toBe(1)
     held.release()
+    // 쓰기 거절 직후에는 목록 재조회가 아직 끝나지 않아 안내가 하나만 보일 수 있다.
+    if (listed === 503) {
+      const key = ['tc-categories', admin.id, projectId]
+      await waitFor(() => expect(queryClient.getQueryState(key)?.status).toBe('error'))
+    }
     const notice = await card.findByRole('alert')
     expect(notice).toHaveTextContent('접근 권한이 없습니다.')
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
@@ -599,6 +604,11 @@ test.each(writes.flatMap((write) => [200, 503].map((listed) => ({ ...write, list
     await input.click(trash)
     expect(screen.getByRole('dialog', { name: '‘주문’ 삭제' })).toBeVisible()
     expect(card.queryByText('접근 권한이 없습니다.')).not.toBeInTheDocument()
+    if (listed === 503) {
+      await input.click(screen.getByRole('button', { name: '취소' }))
+      expect(card.getByRole('alert')).toHaveTextContent('분류를 불러오지 못했습니다.')
+      expect(card.getByRole('button', { name: '다시 시도' })).toBeVisible()
+    }
   },
 )
 
