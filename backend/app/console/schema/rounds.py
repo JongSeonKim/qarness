@@ -209,14 +209,18 @@ class RoundQuery(WireModel):
     filter: RoundPhase | None = None
     search: str | None = None
     round_id: UUID | None = None
+    # The number of the round within the project, taken by S6 in place of the ID.
+    round_no: int | None = Field(default=None, ge=1, le=2_147_483_647)
     run_id: UUID | None = None
 
     @model_validator(mode='after')
     def check_screen(self) -> RoundQuery:
         listing = self.screen in ('S3', 'S4')
+        named = (self.round_id is not None) + (self.round_no is not None)
         if (
             (self.screen == 'S3' and self.model_fields_set != {'screen'})
-            or listing == (self.round_id is not None)
+            or named != (0 if listing else 1)
+            or (self.screen == 'S7' and self.round_id is None)
             or (self.screen == 'S7') != (self.run_id is not None)
             or (not listing and (self.search is not None or self.filter is not None))
             or '\x00' in (self.search or '')

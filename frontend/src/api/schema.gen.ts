@@ -7924,6 +7924,7 @@ export interface operations {
                 filter?: components["schemas"]["RoundPhase"] | null;
                 search?: string | null;
                 roundId?: string | null;
+                roundNo?: number | null;
                 runId?: string | null;
             };
             header?: never;

@@ -32,11 +32,17 @@ class Summary:
 
 
 async def read(
-    db: AsyncSession, project_id: UUID, search: str, round_id: UUID | None, *, ids: Collection[UUID] | None = None
+    db: AsyncSession,
+    project_id: UUID,
+    search: str,
+    round_id: UUID | None,
+    *,
+    ids: Collection[UUID] | None = None,
+    round_no: int | None = None,
 ) -> list[Summary]:
-    rows = await rounds_crud.read(db, project_id, search.strip(), round_id, ids)
+    rows = await rounds_crud.read(db, project_id, search.strip(), round_id, ids, round_no=round_no)
     if not rows:
-        if round_id:
+        if round_id or round_no:
             raise ContractFailureError('NOT_FOUND')
         return []
     teams = await rounds_crud.assignees(db, project_id, [r.id for r, _ in rows])

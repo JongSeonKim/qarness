@@ -140,13 +140,15 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
     await project_access.project_for(db, actor, project_id)
     if query.screen == 'S3':
         return await _home(db, actor, project_id, writable=writable)
-    rows = await rounds.read(db, project_id, query.search or '', query.round_id)
+    rows = await rounds.read(db, project_id, query.search or '', query.round_id, round_no=query.round_no)
+    # The one round a detail screen reads, however the query named it.
+    round_id = None if query.screen == 'S4' else rows[0].round_id
     # One moment for the whole response, so that the counts and the attempts read every PC the same way.
     now = daemon_control.now_utc()
     counted = await run_view.summaries(db, {row.round_id: row.phase == 'finalized' for row in rows}, now=now)
     if query.filter:
         rows = [row for row in rows if counted[row.round_id][0] == query.filter]
-    found = await runs.round_attempts(db, query.round_id) if query.round_id else {}
+    found = await runs.round_attempts(db, round_id) if round_id else {}
     # Refused before anything about the run is read: it has to be an attempt of this round.
     if query.run_id and not any(item.run_id == query.run_id for items in found.values() for item in items):
         raise ContractFailureError('NOT_FOUND')
@@ -156,17 +158,17 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
     )
     items = [_round_view(row, emails, counted[row.round_id]) for row in rows]
     detail = None
-    if query.round_id:
-        reason = await audit.replacement(db, project_id, query.round_id, items[0].assignee_version)
+    if round_id:
+        reason = await audit.replacement(db, project_id, round_id, items[0].assignee_version)
         if reason in ('access_lost', 'account_disabled'):
             items[0].assignee_replacement = reason
-        ids = await rounds.case_ids(db, project_id, query.round_id)
+        ids = await rounds.case_ids(db, project_id, round_id)
         attempts, detail = await run_view.read(db, found, emails, query.run_id, can_write=writable, now=now)
         items[0].cases = [
             RoundViewCase(tc_id=tc, tc_key=key, name=name, attempts=attempts.get(tc, []))
             for tc, key, name in await test_cases.case_labels(db, project_id, ids)
         ]
-        items[0].my_profiles = _my_profiles(await rounds.profile_choices(db, query.round_id, actor.account.id))
+        items[0].my_profiles = _my_profiles(await rounds.profile_choices(db, round_id, actor.account.id))
         items[0].account_targets = rows[0].account_targets
     position = await stream.position(db, actor.account.id, project_id)
     shown = ExecutionView(

@@ -1,4 +1,4 @@
-# qarness-bmad 81adf14 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution
+# qarness-bmad 81adf14(ViewQuery는 dbd1369) Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution
 # contract.yaml의 요약과 조회 쿼리 자료형, contract-tests.yaml의 요약 계산 표와 ViewQuery 사례다.
 $defs:
   CauseCounts: {type: object, additionalProperties: false, required: [tcDefect, toolEnv, agentRun], properties: {tcDefect: {$ref: '#/$defs/Count'}, toolEnv: {$ref: '#/$defs/Count'}, agentRun: {$ref: '#/$defs/Count'}}}
@@ -6,7 +6,7 @@ $defs:
   Id: {type: string, format: uuid}
   RoundSummary: {type: object, additionalProperties: false, required: [waiting, running, stopping, unconfirmed, ended, unexecuted, verdictCounts, reviewing, attention, attentionPct, unjudgedAttention, canFinalize, causeCounts], properties: {waiting: {$ref: '#/$defs/Count'}, running: {$ref: '#/$defs/Count'}, stopping: {type: integer, minimum: 0, description: running 중 중단 진행 또는 종료 미확인인 TC 수}, unconfirmed: {type: integer, minimum: 0, description: stopping 중 종료 미확인인 TC 수. 화면의 「PC 확인 필요」다.}, ended: {$ref: '#/$defs/Count'}, unexecuted: {$ref: '#/$defs/Count'}, verdictCounts: {$ref: '#/$defs/VerdictCounts'}, reviewing: {type: [integer, 'null'], minimum: 0}, attention: {type: [integer, 'null'], minimum: 0}, attentionPct: {type: [integer, 'null'], minimum: 0, maximum: 100}, unjudgedAttention: {type: [integer, 'null'], minimum: 0, description: 담당자 수·개인별 미루기와 무관하게 회차 전체에서 최신 시도에 사람 판단이 없는 확인 대상 TC 수다.}, canFinalize: {type: [boolean, 'null']}, causeCounts: {oneOf: [{$ref: '#/$defs/CauseCounts'}, {type: 'null'}]}}, allOf: [{if: {properties: {canFinalize: {const: true}}}, then: {properties: {ended: {minimum: 1}, waiting: {const: 0}, running: {const: 0}, unjudgedAttention: {const: 0}}}}], if: {properties: {attention: {type: 'null'}}}, then: {properties: {attentionPct: {type: 'null'}, unjudgedAttention: {type: 'null'}, canFinalize: {type: 'null'}, causeCounts: {type: 'null'}}}, else: {properties: {unjudgedAttention: {type: integer}, canFinalize: {type: boolean}, causeCounts: {type: object}}}}
   VerdictCounts: {type: object, additionalProperties: false, required: [PASS, FAIL, BLOCKED, INCONCLUSIVE], properties: {PASS: {$ref: '#/$defs/Count'}, FAIL: {$ref: '#/$defs/Count'}, BLOCKED: {$ref: '#/$defs/Count'}, INCONCLUSIVE: {$ref: '#/$defs/Count'}}}
-  ViewQuery: {type: object, additionalProperties: false, required: [screen], properties: {screen: {enum: [S3, S4, S6, S7]}, roundId: {$ref: '#/$defs/Id'}, runId: {$ref: '#/$defs/Id'}, filter: {enum: [in_progress, awaiting_review, finalized], description: S4만 받는다. 회차의 phase와 같은 값이며 생략하면 모든 회차다.}, search: {type: string}}, allOf: [{if: {properties: {screen: {const: S3}}}, then: {maxProperties: 1}}, {if: {properties: {screen: {const: S4}}}, then: {not: {anyOf: [{required: [roundId]}, {required: [runId]}]}}, else: {not: {anyOf: [{required: [filter]}, {required: [search]}]}}}, {if: {properties: {screen: {enum: [S6, S7]}}}, then: {required: [roundId]}}, {if: {properties: {screen: {const: S7}}}, then: {required: [runId]}, else: {not: {required: [runId]}}}]}
+  ViewQuery: {type: object, additionalProperties: false, required: [screen], properties: {screen: {enum: [S3, S4, S6, S7]}, roundId: {$ref: '#/$defs/Id'}, roundNo: {type: integer, minimum: 1, maximum: 2147483647, description: S6만 받는다. 주소로 바로 들어온 화면이 프로젝트 안의 회차 번호로 읽는다.}, runId: {$ref: '#/$defs/Id'}, filter: {enum: [in_progress, awaiting_review, finalized], description: S4만 받는다. 회차의 phase와 같은 값이며 생략하면 모든 회차다.}, search: {type: string}}, allOf: [{if: {properties: {screen: {const: S3}}}, then: {maxProperties: 1}}, {if: {properties: {screen: {const: S4}}}, then: {not: {anyOf: [{required: [roundId]}, {required: [roundNo]}, {required: [runId]}]}}, else: {not: {anyOf: [{required: [filter]}, {required: [search]}]}}}, {if: {properties: {screen: {const: S6}}}, then: {oneOf: [{required: [roundId]}, {required: [roundNo]}]}}, {if: {properties: {screen: {const: S7}}}, then: {required: [roundId, runId], not: {required: [roundNo]}}, else: {not: {required: [runId]}}}]}
 fixtures:
   id: &id 01010101-0101-4101-8101-010101010101
   no_verdicts: &noVerdicts {PASS: 0, FAIL: 0, BLOCKED: 0, INCONCLUSIVE: 0}
@@ -38,6 +38,15 @@ view_queries:
   - [ViewQuery, false, {screen: S6, roundId: *id, runId: *id}]
   - [ViewQuery, true, {screen: S7, roundId: *id, runId: *id}]
   - [ViewQuery, false, {screen: S7, roundId: *id}]
+  - [ViewQuery, true, {screen: S6, roundNo: 3}]
+  - [ViewQuery, false, {screen: S6}]
+  - [ViewQuery, false, {screen: S6, roundId: *id, roundNo: 3}]
+  - [ViewQuery, false, {screen: S6, roundNo: 0}]
+  - [ViewQuery, false, {screen: S6, roundNo: 2147483648}]
+  - [ViewQuery, false, {screen: S3, roundNo: 3}]
+  - [ViewQuery, false, {screen: S4, roundNo: 3}]
+  - [ViewQuery, false, {screen: S7, roundNo: 3, runId: *id}]
+  - [ViewQuery, false, {screen: S7, roundId: *id, roundNo: 3, runId: *id}]
 # 각 입력은 [TC, 시도 번호, 상태, 1차, 선택된 완료 검토, 판단 이력(과거부터), 검토 중, 중단 진행, 종료 미확인].
 # 판단 불가는 원인 코드로 축약한다. 미실행 TC는 tcCount에만 포함한다.
 home_aggregates:

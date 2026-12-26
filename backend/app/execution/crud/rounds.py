@@ -62,7 +62,13 @@ async def numbers(db: AsyncSession, ids: Collection[UUID]) -> dict[UUID, int]:
 
 
 async def read(
-    db: AsyncSession, project_id: UUID, search: str, round_id: UUID | None, ids: Collection[UUID] | None = None
+    db: AsyncSession,
+    project_id: UUID,
+    search: str,
+    round_id: UUID | None,
+    ids: Collection[UUID] | None = None,
+    *,
+    round_no: int | None = None,
 ) -> list[tuple[Round, int]]:
     count = (
         select(func.count())
@@ -75,6 +81,8 @@ async def read(
         stmt = stmt.where(Round.id.in_(ids))
     if round_id is not None:
         stmt = stmt.where(Round.id == round_id)
+    elif round_no is not None:
+        stmt = stmt.where(Round.no == round_no)
     elif search:
         stmt = stmt.where(
             Round.name.icontains(search, autoescape=True) | cast(Round.no, Text).contains(search, autoescape=True)
