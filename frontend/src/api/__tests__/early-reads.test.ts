@@ -20,7 +20,10 @@ let session = owner
 const readMe = () => me(new AbortController().signal)
 const readProjects = () => consoleRequest<ProjectView[]>('/projects', 'GET')
 /** 이미 로그인한 탭을 새로 고친 상태다. */
-const signedIn = (userId = owner.id) => sessionStorage.setItem('qarness-web:tab-user', userId)
+function signedIn() {
+  sessionStorage.setItem('qarness-web:tab-user', owner.id)
+  localStorage.setItem('qarness-web:session-user', owner.id)
+}
 
 beforeAll(() => server.listen({ onUnhandledFrame: 'error' }))
 beforeEach(() => {
@@ -46,7 +49,7 @@ afterEach(() => {
   sessionStorage.clear()
   localStorage.clear()
   server.resetHandlers()
-  vi.restoreAllMocks()
+  vi.useRealTimers()
   window.history.replaceState(null, '', '/')
 })
 afterAll(() => server.close())
@@ -106,16 +109,55 @@ test.each([
   expect(sent).toEqual([`/projects ${owner.id}`])
 })
 
-test('먼저 보낸 요청이 서버에 닿지 않았으면 새로 보낸다', async () => {
-  signedIn()
+test.each([
+  ['앱이 읽기 전에', false],
+  ['답을 기다리는 동안', true],
+])('%s 다른 탭에서 계정을 바꿨으면 먼저 보낸 두 답을 버리고 세션부터 새로 읽는다', async (_, waiting) => {
+  await readMe()
+  const held = holdRequest()
   server.use(
-    http.get(endpoint('/me'), () => HttpResponse.error(), { once: true }),
-    http.get(endpoint('/projects'), () => HttpResponse.error(), { once: true }),
+    http.get(
+      endpoint('/me'),
+      async () => {
+        if (waiting) await held.waitForRelease()
+        return HttpResponse.json(owner)
+      },
+      { once: true },
+    ),
   )
   runIndexScript()
-  expect(await readMe()).toEqual(owner)
-  expect(await readProjects()).toEqual([])
+  await vi.waitFor(() => expect(sent).toContain(`/projects ${owner.id}`))
+  sent = []
+  const change = () => {
+    session = other
+    localStorage.setItem('qarness-web:session-user', other.id)
+  }
+  if (!waiting) change()
+  const reading = readMe()
+  if (waiting) change()
+  held.release()
+
+  expect(await reading).toEqual(other)
+  expect(localStorage.getItem('qarness-web:session-user')).toBe(other.id)
+  await expect(readProjects()).rejects.toMatchObject({ code: 'SESSION_EXPIRED' })
   expect(sent).toEqual(['/me', `/projects ${owner.id}`])
+})
+
+test('로그인하면 세션을 읽기 전에도 다른 탭이 바뀐 계정을 알 수 있다', async () => {
+  await readMe()
+  session = other
+  await login({ email: other.email, password: 'fixture-pass' })
+  expect(localStorage.getItem('qarness-web:session-user')).toBe(other.id)
+})
+
+test('먼저 보낸 세션 조회가 서버에 닿지 않았으면 먼저 읽은 프로젝트도 버리고 둘 다 새로 읽는다', async () => {
+  signedIn()
+  server.use(http.get(endpoint('/me'), () => HttpResponse.error(), { once: true }))
+  runIndexScript()
+  await vi.waitFor(() => expect(sent).toEqual([`/projects ${owner.id}`]))
+  expect(await readMe()).toEqual(owner)
+  await readProjects()
+  expect(sent).toEqual([`/projects ${owner.id}`, '/me', `/projects ${owner.id}`])
 })
 
 test('먼저 읽은 프로젝트가 거절됐으면 새로 읽은 답을 쓴다', async () => {
@@ -156,14 +198,33 @@ test('답을 기다리다 시간이 지나면 새로 보내지 않고 끝낸다'
   expect(sent).toEqual(['/me', `/projects ${owner.id}`])
 })
 
-test('보낸 지 10초가 지난 답은 쓰지 않는다', async () => {
+test.each([
+  ['이미 받은', false],
+  ['아직 기다리는', true],
+])('보낸 지 10초가 지나면 %s 답을 버리고 새로 읽는다', async (_, waiting) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
   signedIn()
+  const held = holdRequest()
+  if (waiting) {
+    server.use(
+      http.get(
+        endpoint('/me'),
+        async () => {
+          await held.waitForRelease()
+          return HttpResponse.json(other)
+        },
+        { once: true },
+      ),
+    )
+  }
   runIndexScript()
-  await vi.waitFor(() => expect(sent).toHaveLength(2))
-  const now = performance.now()
-  vi.spyOn(performance, 'now').mockReturnValue(now + 10_001)
+  await vi.waitFor(() => expect(sent).toContain(`/projects ${owner.id}`))
   sent = []
-  await readMe()
+  if (!waiting) await vi.advanceTimersByTimeAsync(10_000)
+  const reading = readMe()
+  if (waiting) await vi.advanceTimersByTimeAsync(10_000)
+  held.release()
+  expect(await reading).toEqual(owner)
   await readProjects()
   expect(sent).toEqual(['/me', `/projects ${owner.id}`])
 })
