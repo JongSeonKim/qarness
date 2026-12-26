@@ -17,6 +17,14 @@ setup, fixtures, clients and database isolation.
 Register and apply the `unit`, `api`, and `integration` markers for their
 respective suites.
 
+## Tests worth writing
+
+Follow the test rules in [AGENTS.md](../../../AGENTS.md#개발-규칙). Before adding
+a test, name the realistic defect that only this test would catch. Add it only
+if you can name one. Skip tests that check a mock's configured return value or
+exercise the framework or library alone. Extend an existing test when the setup
+is the same. For a bug fix, confirm the test fails without the fix.
+
 ## Behavior to prove
 
 - For HTTP failures, assert the route contract's status and stable code,

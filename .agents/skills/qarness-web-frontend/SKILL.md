@@ -38,4 +38,4 @@ the route tree from file routes.
 Keep each screen region coherent with a server response. Use server results
 for filtering, counts, eligibility and business state. Put presentation rules
 in the feature and promote them to `domain/` when multiple features need them.
-Use Korean in frontend comments.
+When you leave a frontend comment, write it in Korean.
