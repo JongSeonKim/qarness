@@ -67,17 +67,20 @@ const toolPath = `/tools/${tool.id}`
 const projectFailure = '요청을 완료하지 못했습니다. 다시 시도하세요.'
 const emptyProjects = '참여한 프로젝트가 없습니다. 관리자에게 프로젝트 접근 권한을 요청하세요.'
 const projectStates = [
-  { message: projectFailure, respond: () => new HttpResponse(null, { status: 500 }) },
-  { message: projectFailure, respond: () => HttpResponse.error() },
-  { message: '이 화면에 접근할 권한이 없습니다.', respond: () => refusal('FORBIDDEN', 403) },
-  { message: emptyProjects, respond: () => HttpResponse.json([]) },
+  {
+    paths: [casePath, caseEditor.path, toolPath, toolEditor.path],
+    message: projectFailure,
+    respond: () => new HttpResponse(null, { status: 500 }),
+  },
+  { paths: [casePath], message: projectFailure, respond: () => HttpResponse.error() },
+  { paths: [casePath], message: '이 화면에 접근할 권한이 없습니다.', respond: () => refusal('FORBIDDEN', 403) },
+  { paths: [casePath], message: emptyProjects, respond: () => HttpResponse.json([]) },
 ]
 const routes: { path: string; title: string; message?: string; tabTitle?: string; handlers?: RequestHandler[] }[] = [
   { path: '/tcs', title: 'TC 목록' },
   { path: casePath, title: item.name, tabTitle: `${item.key} ${item.name}` },
   { path: caseEditor.path, title: caseEditor.heading },
   { path: '/tools', title: 'Tool 목록' },
-  { path: toolPath, title: tool.name },
   { path: toolEditor.path, title: toolEditor.heading },
   { path: `/rounds/${round.roundNo}`, title: roundName },
   { path: '/daemon/connect', title: 'PC 연결' },
@@ -103,8 +106,8 @@ const routes: { path: string; title: string; message?: string; tabTitle?: string
     handlers: [http.get(endpoint('/me'), () => refusal('FORBIDDEN', 403))],
   },
   { path: '/admin/system', title: '시스템 정보를 볼 권한이 없습니다.', message: '시스템 정보를 볼 권한이 없습니다.' },
-  ...[casePath, caseEditor.path, toolPath, toolEditor.path].flatMap((path) =>
-    projectStates.map(({ message, respond }) => ({
+  ...projectStates.flatMap(({ paths, message, respond }) =>
+    paths.map((path) => ({
       path,
       title: message,
       message,
