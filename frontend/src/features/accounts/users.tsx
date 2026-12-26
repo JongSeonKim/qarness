@@ -186,6 +186,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   }
 
   async function reloadRoster() {
+    if (tabUser() !== userId) return 'session' as const
     const refreshed = await roster.refetch({ cancelRefetch: true })
     if (!refreshed.isError && refreshed.data) return refreshed.data
     if (await handleSessionEnd(errorCode(refreshed.error))) return 'session' as const

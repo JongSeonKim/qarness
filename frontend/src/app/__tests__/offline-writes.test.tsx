@@ -166,14 +166,14 @@ test.each(actions)('$name 쓰기는 재동기화가 끝나야 입력한 값으�
   else act(() => streams.current()?.fail())
 
   const notice = await area.findByText(/^서버 연결 끊김/)
+  const checkbox = field.getAttribute('role') === 'checkbox'
+  if (checkbox) await input.click(field)
   expect(button).toHaveAttribute('aria-disabled', 'true')
   expect(button).toHaveAttribute('aria-describedby', notice.id)
   await input.click(button)
   expect(notice).toHaveFocus()
 
-  if (field.getAttribute('role') === 'checkbox') {
-    await input.click(field)
-  } else {
+  if (!checkbox) {
     await input.clear(field)
     await input.type(field, draft)
   }

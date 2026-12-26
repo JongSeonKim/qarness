@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import { onlineManager, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
 
 import { AccountError, isSessionExpired, tabUser } from '@/api/accounts'
@@ -92,10 +92,11 @@ function PermissionEditor({
 
   const addedProjectIds = [...projectChanges].filter(([, checked]) => checked).map(([id]) => id)
   const accessChanged = selected.size !== member.projectIds.length || member.projectIds.some((id) => !selected.has(id))
-  const accessUnavailable = !!accessReadError || (!accessChanged && accessError !== accessConflict)
+  const accessUnavailable = !!accessReadError || (!accessChanged && !accessError)
   const unknownProjects = hasUnknownProjects(projects, [...member.projectIds, ...addedProjectIds])
 
   async function refreshAccess(retryButton?: HTMLButtonElement) {
+    if (tabUser() !== currentUserId) return
     const [latestMembers, latestProjects] = await Promise.all([refetchMembers(), refetchProjects()])
     if (latestMembers.isError || latestProjects.isError) {
       setAccessReadError(catalogError(latestMembers.error ?? latestProjects.error))
@@ -107,8 +108,7 @@ function PermissionEditor({
     if (!missing && latest && document.activeElement === retryButton) {
       const needsSave =
         latest.role !== 'admin' &&
-        (accessError === accessConflict ||
-          [...projectChanges].some(([id, checked]) => checked !== latest.projectIds.includes(id)))
+        (!!accessError || [...projectChanges].some(([id, checked]) => checked !== latest.projectIds.includes(id)))
       const target = needsSave ? accessSave.current : heading.current
       target?.focus({ preventScroll: true })
     }
@@ -124,15 +124,28 @@ function PermissionEditor({
     void queryClient.invalidateQueries({ queryKey: key })
   }
 
-  async function handleSaveFailure(error: unknown, setError: (message: string) => void) {
+  async function handleSaveFailure(
+    error: unknown,
+    setError: (message: string) => void,
+    matches: (latest: UserAccess) => boolean,
+  ) {
     const session = await confirmSession(error, currentUserId, confirmUserId)
-    if (session.state === 'left') return
+    if (session.state === 'left') return false
     if (isSessionExpired(error)) {
       await refreshSession()
-      return
+      return false
+    }
+    if (tabUser() !== currentUserId) return false
+    if (uncertain(error) && onlineManager.isOnline()) {
+      const result = await refetchMembers()
+      if (tabUser() !== currentUserId) return false
+      const latest = result.data?.find(({ id }) => id === member.id)
+      if (result.isSuccess && latest && matches(latest)) return true
+    } else if (session.state === 'same') {
+      void refetchMembers()
     }
     setError(catalogError(session.state === 'failed' ? session.error : error))
-    if (session.state === 'same' || uncertain(error)) void refetchMembers()
+    return false
   }
 
   async function submitRole() {
@@ -143,19 +156,23 @@ function PermissionEditor({
     setRoleError('')
     setRoleSaved(false)
     try {
-      await saveRole(member.id, nextRole)
+      let confirmed = false
+      try {
+        await saveRole(member.id, nextRole)
+      } catch (error) {
+        confirmed = await handleSaveFailure(error, setRoleError, (latest) => latest.role === nextRole)
+        if (!confirmed) return
+      }
       if (tabUser() !== currentUserId) return
       setRoleDraft(null)
       setRoleSaved(true)
-      await reflectSaved({ role: nextRole })
+      if (!confirmed) await reflectSaved({ role: nextRole })
       if (member.id === currentUserId && nextRole === 'user') {
         await Promise.all([
           reloadSession(),
           queryClient.invalidateQueries({ queryKey: projectList(currentUserId).queryKey }),
         ])
       }
-    } catch (error) {
-      await handleSaveFailure(error, setRoleError)
     } finally {
       savingRef.current = false
       setSavingType(null)
@@ -176,18 +193,28 @@ function PermissionEditor({
         return
       }
       const nextProjectIds = projects.filter(({ id }) => selected.has(id)).map(({ id }) => id)
-      await saveAccess(member.id, { projectIds: nextProjectIds, expectedProjectIds: member.projectIds })
+      let confirmed = false
+      try {
+        await saveAccess(member.id, { projectIds: nextProjectIds, expectedProjectIds: member.projectIds })
+      } catch (error) {
+        if (error instanceof AccountError && error.code === 'STALE_REVISION') {
+          setAccessError(accessConflict)
+          await refreshAccess()
+          return
+        }
+        confirmed = await handleSaveFailure(
+          error,
+          setAccessError,
+          (latest) =>
+            latest.projectIds.length === nextProjectIds.length &&
+            nextProjectIds.every((id) => latest.projectIds.includes(id)),
+        )
+        if (!confirmed) return
+      }
       if (tabUser() !== currentUserId) return
       setProjectChanges(new Map())
       setAccessSaved(true)
-      await reflectSaved({ projectIds: nextProjectIds })
-    } catch (error) {
-      if (error instanceof AccountError && error.code === 'STALE_REVISION') {
-        setAccessError(accessConflict)
-        await refreshAccess()
-      } else {
-        await handleSaveFailure(error, setAccessError)
-      }
+      if (!confirmed) await reflectSaved({ projectIds: nextProjectIds })
     } finally {
       savingRef.current = false
       setSavingType(null)
