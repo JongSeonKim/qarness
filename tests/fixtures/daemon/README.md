@@ -1,11 +1,11 @@
 # Daemon contract fixtures
 
-Copied unchanged from `qarness-bmad` at commit `a8767f1`: the PC control contract (1.8.0) and all of its
+Copied unchanged from `qarness-bmad` at commit `8243e4d`: the PC control contract (1.8.0) and all of its
 examples.
 
 | File | Source | SHA-256 |
 | --- | --- | --- |
-| `daemon-control.yaml` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-control.yaml` | `c063772ff763fed31c98132346a1ac8c05c4155dacf3e20f49b9f214005aedeb` |
+| `daemon-control.yaml` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-control.yaml` | `ed936bda04688714d7c70d5f9fb530828d506cf48cbb63a7913d73c95e9f9459` |
 | `artifact-recovery.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/artifact-recovery.json` | `e29d47faaed1c8cf1556f7eaf6542494253fa807b7afa44e8ee665b63d423bb5` |
 | `registration-browser.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/registration-browser.json` | `417185b40b376240b737f0de824d5bd6ced80a42a8b33e09a33eadf53717322a` |
 | `registration-conflict.json` | `Project/initiative-qarness-web-daemon/tickets/epic-daemon-connection-readiness/arch-epic-daemon-connection-readiness/daemon-examples/registration-conflict.json` | `41afce853269e1bddc313cd08c028aa1ff7bc386f790fa7bf15d0b4229365559` |

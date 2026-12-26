@@ -125,6 +125,8 @@ async def pydantic_validation_exception_handler(
 
 
 async def assertion_error_handler(request: Request, exc: AssertionError) -> JSONResponse:
+    if uses_v1_contract(request.scope):
+        return _plain_error('internal', retryable=True, status_code=500)
     return MsgSpecJSONResponse(
         status_code=StandardResponseCode.HTTP_500,
         content=error_envelope(
@@ -137,18 +139,19 @@ async def assertion_error_handler(request: Request, exc: AssertionError) -> JSON
 
 async def server_error_handler(request: Request, exc: Exception) -> Response:
     # Starlette runs the 500 handler outside user middleware, so the response needs its own CORS and cache headers.
-    response = MsgSpecJSONResponse(
-        status_code=StandardResponseCode.HTTP_500,
-        content=error_envelope(
-            code=StandardResponseCode.HTTP_500,
-            msg=CustomResponseCode.HTTP_500.msg,
-            trace_id=get_request_trace_id(),
-        ),
-    )
+    if uses_v1_contract(request.scope):
+        response = _plain_error('internal', retryable=True, status_code=500)
+    else:
+        response = MsgSpecJSONResponse(
+            status_code=StandardResponseCode.HTTP_500,
+            content=error_envelope(
+                code=StandardResponseCode.HTTP_500,
+                msg=CustomResponseCode.HTTP_500.msg,
+                trace_id=get_request_trace_id(),
+            ),
+        )
     if settings.MIDDLEWARE_CORS:
         _add_cors_headers(request, response)
-    if uses_v1_contract(request.scope):
-        response.headers['Cache-Control'] = 'no-store'
     return response
 
 

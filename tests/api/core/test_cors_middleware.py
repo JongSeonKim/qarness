@@ -29,6 +29,14 @@ async def test_cors_uses_one_policy_for_success_preflight_and_500(
         def error() -> None:
             raise RuntimeError('unexpected failure')
 
+        @app.get('/v1/test/error')
+        def daemon_error() -> None:
+            raise RuntimeError('unexpected failure')
+
+        @app.get('/v1/test/assertion')
+        def daemon_assertion() -> None:
+            raise AssertionError('unexpected failure')
+
     monkeypatch.setattr(registrar, 'include_routers', include_fixture_route)
     app = fresh_http_app()
 
@@ -41,12 +49,18 @@ async def test_cors_uses_one_policy_for_success_preflight_and_500(
             headers={**headers, 'Access-Control-Request-Method': 'GET'},
         )
         failure = await client.get('/test/error', headers=headers)
+        daemon_failures = [await client.get(path, headers=headers) for path in ('/v1/test/error', '/v1/test/assertion')]
 
     expected_origin = origin if origin == allowed_origin else None
     assert health.status_code == 200
     assert failure.status_code == 500
+    assert failure.json()['code'] == 500
+    for response in daemon_failures:
+        assert response.status_code == 500
+        assert response.json() == {'error': {'code': 'internal', 'retryable': True}}
+        assert response.headers['cache-control'] == 'no-store'
     assert preflight.status_code == (200 if expected_origin else 400)
-    for response in (health, failure, preflight):
+    for response in (health, failure, preflight, *daemon_failures):
         assert response.headers.get('access-control-allow-origin') == expected_origin
         if expected_origin:
             assert 'Origin' in response.headers['vary']
