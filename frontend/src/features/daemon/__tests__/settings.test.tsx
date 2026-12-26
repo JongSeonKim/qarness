@@ -8,7 +8,7 @@ import { toast } from 'sonner'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
 
 import type { CurrentUser, EnvironmentView, ProfileSaved, ProviderView, SavedProfile } from '@/api/schema.gen'
-import { owner as user } from '@/test/account'
+import { owner as user, signedInElsewhere } from '@/test/account'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment, workloadHandler } from '@/test/environment'
 import { environmentChanged } from '@/test/event-source'
@@ -686,9 +686,7 @@ test('편집 중 프로필 삭제가 만료로 거절되면 다시 로그인한 
   await input.click(confirm.getByRole('button', { name: '삭제' }))
   await sheet('로그인 세션이 만료되었습니다')
   expired = false
-  act(() => {
-    window.dispatchEvent(new StorageEvent('storage', { key: 'qarness-web:session-reviewed', newValue: 'true' }))
-  })
+  signedInElsewhere(user.id)
   await waitFor(() => expect(screen.queryByText('로그인 세션이 만료되었습니다')).not.toBeInTheDocument())
   expect(screen.getByRole('dialog', { name: title })).toBeVisible()
   expect(memo).toHaveValue('결제 오류 추가')

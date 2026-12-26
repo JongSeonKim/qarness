@@ -18,6 +18,7 @@ import {
   tabUser,
 } from '@/api/accounts'
 import type { CategoryItem, CurrentUser, LoginResult, ProjectDetail, RoundOptions, TargetList } from '@/api/schema.gen'
+import { signedInElsewhere } from '@/test/account'
 import {
   caseDetailResponse,
   caseEditor,
@@ -121,12 +122,6 @@ async function expireWhileTyping(cookie: ReturnType<typeof useSession>, path = `
   readProjects(page.queryClient)
   await cover()
   return { ...page, name }
-}
-
-function signedInElsewhere(userId = user.id) {
-  const channel = new BroadcastChannel('qarness-web:login')
-  channel.postMessage(userId)
-  channel.close()
 }
 
 const expectInputGone = () => {
@@ -346,7 +341,7 @@ test('편집 중 다른 탭에서 같은 계정이 로그인하면 세션만 한
   await input.type(name, typed)
   await waitFor(() => expect(queryClient.isFetching()).toBe(0))
   const before = { ...cookie }
-  signedInElsewhere()
+  signedInElsewhere(user.id)
   await waitFor(() => expect(cookie.sessionReads).toBe(before.sessionReads + 1))
   await waitFor(() => expect(queryClient.isFetching()).toBe(0))
   expect(cookie.projectReads).toBe(before.projectReads)
@@ -380,7 +375,7 @@ test('다른 탭에서 같은 계정이 로그인하면 덮은 화면을 걷는�
   const cookie = useSession()
   const { name } = await expireWhileTyping(cookie)
   cookie.session = 'own'
-  signedInElsewhere()
+  signedInElsewhere(user.id)
   await waitFor(() => expect(queryCover()).not.toBeInTheDocument())
   expect(name).toBeInTheDocument()
   expect(name).toHaveValue(typed)
@@ -871,8 +866,7 @@ test('로그아웃하는 사이 조회가 먼저 만료로 거절돼도 입력�
   expectInputGone()
   cookie.session = 'own'
   const reads = cookie.sessionReads
-  signedInElsewhere()
-  void act(() => void queryClient.refetchQueries({ queryKey: ['console-session'] }))
+  signedInElsewhere(user.id)
   await waitFor(() => expect(cookie.sessionReads).toBeGreaterThan(reads))
   await waitFor(() => expect(queryClient.isFetching()).toBe(0))
   expectInputGone()
@@ -1063,7 +1057,7 @@ test.each([
   const cookie = useSession()
   const { input, name, queryClient } = await expireWhileTyping(cookie)
   server.use(http.get(endpoint('/me'), respond))
-  signedInElsewhere()
+  signedInElsewhere(user.id)
   await waitFor(() => expect(queryClient.getQueryState(['console-session'])?.status).toBe('error'))
   expect(queryCover()).toBeVisible()
   expect(name).toBeInTheDocument()
@@ -1322,7 +1316,7 @@ test.each(['권한을 확인하는 동안', '덮개를 걷은 뒤'])(
     await late.started
     const access = holdAccess()
     cookie.session = 'own'
-    signedInElsewhere()
+    signedInElsewhere(user.id)
     await access.started
     const answer = () =>
       act(async () => {
