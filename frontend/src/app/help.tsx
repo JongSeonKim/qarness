@@ -815,7 +815,7 @@ export function HelpPage({ layout }: { layout: HelpLayout }) {
     return (
       <div className={layout === 'public' ? 'p-6' : undefined}>
         <p role="alert">
-          도움말을 열 수 없습니다. <a href="/settings/help">다시 열기</a>
+          <span data-screen-message="">도움말을 열 수 없습니다.</span> <a href="/settings/help">다시 열기</a>
         </p>
       </div>
     )

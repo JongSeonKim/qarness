@@ -9,7 +9,12 @@ export const Route = createFileRoute('/admin/system')({
       query: { data },
     } = useSession()
     if (data?.state !== 'full') return null
-    if (!data.user.isAdmin) return <p role="alert">시스템 정보를 볼 권한이 없습니다.</p>
+    if (!data.user.isAdmin)
+      return (
+        <p role="alert" data-screen-message="">
+          시스템 정보를 볼 권한이 없습니다.
+        </p>
+      )
     return <System key={data.user.id} userId={data.user.id} />
   },
 })

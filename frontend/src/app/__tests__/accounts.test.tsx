@@ -1935,7 +1935,8 @@ for (const code of ['SESSION_EXPIRED', 'TEMPORARY_PASSWORD_EXPIRED'] as const) {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('암호 변경 시간이 끝났습니다. 관리자에게 새 임시 암호를 요청하세요.')
     expect(alert).toHaveFocus()
-    expect(screen.getByRole('heading', { name: '암호 바꾸기' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: '암호 변경' })).toBeVisible()
+    expect(document.title).toBe('암호 변경 | qarness')
     expect(screen.queryByLabelText('새 암호', { exact: true })).toBeNull()
     expect(screen.queryByLabelText('새 암호 확인')).toBeNull()
     expect(screen.queryByRole('button', { name: '저장' })).toBeNull()
@@ -2023,7 +2024,8 @@ test('만료 화면의 로그인으로가 실패하면 안내 상자 아래에 �
   const back = screen.getByRole('button', { name: '로그인으로' })
   await input.click(back)
   expect(await screen.findByText('로그아웃하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도하세요.')).toBeVisible()
-  expect(screen.getByRole('heading', { name: '암호 바꾸기' })).toBeVisible()
+  expect(screen.getByRole('heading', { name: '암호 변경' })).toBeVisible()
+  expect(document.title).toBe('암호 변경 | qarness')
   const callsBefore = meCalls
   await act(async () => {
     document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
