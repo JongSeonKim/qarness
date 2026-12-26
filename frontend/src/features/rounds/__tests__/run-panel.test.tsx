@@ -155,12 +155,12 @@ test('프로바이더 확인 대기에는 그 시도에 고정한 프로바이�
 
 test('열어 둔 시도의 run.changed 신호만 받아도 상세를 다시 읽는다', async () => {
   const state = serve([startedRun()])
-  show(address)
-  await within(await panel()).findAllByText('실행 중')
+  show(address + '&tab=environment')
+  await within(await panel()).findByText('TC 저장 버전')
 
   state.details = { ...state.details, deviceName: '다른 PC' }
   signal({ type: 'run.changed', entityId: startedRun().runId, projectId: project.id })
-  expect(await within(await panel()).findByText('담당 PC 다른 PC')).toBeVisible()
+  expect(await within(await panel()).findByText('다른 PC')).toBeVisible()
 })
 
 test('TC 이름을 누르면 최신 시도를 열고 닫으면 그 이름으로 초점이 돌아온다', async () => {
@@ -371,7 +371,6 @@ test('상세가 회차보다 오래됐으면 현재 시도의 판정과 실행 �
   const page = show('/rounds/12/runs/QA-001/2?project=QA')
   await screen.findByRole('tab', { name: '단계' })
   const region = await panel()
-  expect(within(region).getByText('판정 제출')).toBeVisible()
   expect(within(region).queryByRole('button', { name: '실행 중단' })).not.toBeInTheDocument()
   expect(within(region).queryByRole('button', { name: '실행 취소' })).not.toBeInTheDocument()
   expect(within(region).getByRole('button', { name: '이 TC 실행' })).toBeEnabled()
@@ -762,11 +761,11 @@ test('관찰과 사유가 비어 있는 단계는 펼침 버튼과 빈 문단을
 
 test('꺼진 실행 버튼 밖으로 초점이 옮겨진 뒤 바탕을 눌러 다시 그려도 제목이 초점을 받지 않는다', async () => {
   const state = serve([aborted('timeout')])
-  show(address)
+  show(address + '&tab=environment')
   const run = await screen.findByRole('button', { name: '이 TC 실행' })
   await waitFor(() => expect(run).toBeEnabled())
   act(() => run.focus())
-  const elsewhere = screen.getByRole('tab', { name: '단계' })
+  const elsewhere = screen.getByRole('tab', { name: '환경' })
   // Safari처럼 버튼이 꺼지며 초점이 다른 요소로 옮겨질 때 blur가 오지 않는 상황을 만든다.
   const noBlur = (event: FocusEvent) => event.stopPropagation()
   run.addEventListener('focusout', noBlur)
@@ -784,7 +783,7 @@ test('꺼진 실행 버튼 밖으로 초점이 옮겨진 뒤 바탕을 눌러 �
     Object.defineProperty(document, 'activeElement', { configurable: true, get: () => document.body })
     state.details = { ...state.details, deviceName: '다른 PC' }
     changed()
-    await waitFor(async () => expect(within(await panel()).getByText('담당 PC 다른 PC')).toBeVisible())
+    await waitFor(async () => expect(within(await panel()).getByText('다른 PC')).toBeVisible())
   } finally {
     run.removeEventListener('focusout', noBlur)
     Reflect.deleteProperty(document, 'activeElement')
@@ -1225,7 +1224,7 @@ test('거절 뒤 다시 읽지 못하면 이전 상태의 문장을 보이지 �
   expect(title()).toHaveFocus()
 
   changed()
-  await waitFor(() => expect(within(region).getByText('판정 제출')).toBeVisible())
+  await waitFor(() => expect(within(title().closest('header')!).getByText('PASS')).toBeVisible())
   const notice = await within(region).findByText('이미 판정이 기록되어 중단하지 않았습니다.')
   const box = alertOf(notice)
   await waitFor(() => expect(box).toHaveFocus())
@@ -1242,14 +1241,14 @@ test('보내는 사이 다른 읽기가 끼고 거절 뒤 다시 읽지 못하�
       return refusal('ALREADY_ENDED', 409)
     }),
   )
-  const page = show(address)
+  const page = show(address + '&tab=environment')
   await requestHalt(page, '실행 중단')
   await held.started
 
   const behind = screen.getByRole('region', { name: '실행 상세', hidden: true })
   state.details = { ...state.details, deviceName: '새로 읽은 PC' }
   changed()
-  await waitFor(() => expect(within(behind).getByText('담당 PC 새로 읽은 PC')).toBeInTheDocument())
+  await waitFor(() => expect(within(behind).getByText('새로 읽은 PC')).toBeInTheDocument())
 
   act(() => held.release())
   await dialogClosed()
@@ -1280,7 +1279,7 @@ test('창을 연 사이 새 값을 읽었고 거절 뒤 다시 읽은 값이 같
   state.details = { ...state.details, verdictReason: '모두 통과' }
   changed()
   const behind = await screen.findByRole('region', { name: '실행 상세', hidden: true })
-  await waitFor(() => expect(within(behind).getByText('판정 제출')).toBeInTheDocument())
+  await waitFor(() => expect(within(behind.querySelector('header')!).getByText('PASS')).toBeInTheDocument())
 
   await page.input.click(within(dialog).getByRole('button', { name: '실행 중단' }))
   await dialogClosed()
@@ -1330,6 +1329,7 @@ test('PC 확인 필요는 표에 보이고, 상세는 끊김을 먼저 알리다
   await page.input.click(name())
   const region = await panel()
   expect(await within(region).findByText('PC와 연결이 끊겼습니다')).toBeVisible()
+  expect(within(region).getByText(/모의 · dev의 상태를 확인하지 못했습니다/)).toBeVisible()
   expect(within(region).queryByText('실행이 끝났는지 확인하지 못했습니다')).not.toBeInTheDocument()
   expect(within(region).getByRole('link', { name: '도움말 보기' })).toHaveAttribute(
     'href',
@@ -1363,7 +1363,8 @@ test.each(['unconfirmed', 'update_required'] as const)(
     serve([startedRun({ stop: stopView('delivery_pending') })], { daemonConnection })
     show(address)
     const region = await panel()
-    expect(await within(region).findByText(/연결되면 중단 요청을 전달합니다/)).toBeVisible()
+    expect(await within(region).findByText(/PC의 상태를 확인하지 못했습니다/)).toBeVisible()
+    expect(within(region).getByText(/연결되면 중단 요청을 전달합니다/)).toBeVisible()
     expect(within(region).queryByRole('button', { name: '기록만 중단으로 바꾸기' })).not.toBeInTheDocument()
   },
 )

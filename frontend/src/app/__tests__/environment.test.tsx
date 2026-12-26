@@ -100,6 +100,7 @@ test('현황과 칩이 한 조회를 함께 쓰고 이전 PC를 따로 보인다
   expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
   const main = within(screen.getByRole('main'))
   expect(await main.findByText('실행 가능')).toBeVisible()
+  expect(main.getByText('연결됨')).toBeVisible()
   expect(main.getByText('macOS · arm64')).toBeVisible()
   expect(within(main.getByRole('table', { name: '이전 PC' })).getByText('이전 노트북')).toBeVisible()
   // StrictMode의 재장착까지 더해도 화면마다 따로 읽지 않는다.
@@ -124,23 +125,29 @@ test('신호를 받거나 화면으로 돌아오면 다시 읽고, 그 밖에는
 })
 
 test('서버에 닿지 않으면 띠와 슬롯 미확인을 보이고 다시 시도로 복구한다', async () => {
+  view = { ...connected, tcExecution: { state: 'blocked', reason: 'tc_unset' } }
   const { input } = show('/environment')
-  expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
+  expect(await chip('실행 환경 · 기본 프로필 확인 필요')).toBeVisible()
   expect(lost()).not.toBeInTheDocument()
+  const main = within(screen.getByRole('main'))
+  expect(main.getByText('PC 연결')).toBeVisible()
+  expect(main.getByText('연결됨')).toBeVisible()
 
   // 중계기가 계약의 오류 코드 없이 답한 경우다.
   server.use(http.get(endpoint('/me/daemon'), () => new HttpResponse('Bad Gateway', { status: 502 })))
   changed()
   expect(await screen.findByText(/^서버 연결 끊김/)).toHaveTextContent(/서버 연결 끊김 · \d\d:\d\d 기준/)
   expect(await chip('실행 환경 · 슬롯 미확인 · 남은 작업 0건')).toBeVisible()
-  const main = within(screen.getByRole('main'))
+  expect(main.getByText('연결됨')).toBeVisible()
+  expect(main.queryByText('PC 연결', { exact: true })).not.toBeInTheDocument()
   expect(main.getByText('서버 연결이 복구되면 새 실행 여부를 확인할 수 있습니다.')).toBeVisible()
   expect(main.queryByRole('alert')).not.toBeInTheDocument()
 
   server.resetHandlers()
   await input.click(screen.getByRole('button', { name: '다시 시도' }))
   await waitFor(() => expect(lost()).not.toBeInTheDocument())
-  expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
+  expect(await chip('실행 환경 · 기본 프로필 확인 필요')).toBeVisible()
+  expect(main.getByText('PC 연결')).toBeVisible()
 })
 
 test('서버에 닿지 않는 동안 화면으로 돌아와도 보던 화면과 띠를 둔다', async () => {

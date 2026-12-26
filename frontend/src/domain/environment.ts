@@ -100,17 +100,19 @@ const defaultProfileReasons = new Set<TcReason>([
   'effort_unsupported',
 ])
 
+/** 연결 상태 대신 배지에 올릴 실행 차단 상태다. */
+export function runBlockState(view: EnvironmentView): EnvironmentState | null {
+  if (view.connection !== 'connected') return null
+  if (isolationProblem(view)) return { label: newRunBlocked, tone: 'warning' }
+  const { state, reason } = view.tcExecution
+  if (state !== 'blocked') return null
+  const label = reason && defaultProfileReasons.has(reason) ? defaultNeedsCheck : newRunBlocked
+  return { label, tone: 'warning' }
+}
+
 /** 배지와 칩에 올리는 상태다. 연결돼 있어도 새 실행이 막혔으면 막힘을 앞세운다. */
 export function runState(view: EnvironmentView): EnvironmentState {
-  if (view.connection === 'connected') {
-    if (isolationProblem(view)) return { label: newRunBlocked, tone: 'warning' }
-    const { state, reason } = view.tcExecution
-    if (state === 'blocked') {
-      const label = reason && defaultProfileReasons.has(reason) ? defaultNeedsCheck : newRunBlocked
-      return { label, tone: 'warning' }
-    }
-  }
-  return connectionState(view)
+  return runBlockState(view) ?? connectionState(view)
 }
 
 const isolationCopy = {

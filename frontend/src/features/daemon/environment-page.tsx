@@ -10,7 +10,7 @@ import {
   lastSeenLabel,
   platformLabel,
   reviewRoleLabel,
-  runState,
+  runBlockState,
   runVerdict,
   tcRoleLabel,
   toneDotClass,
@@ -102,15 +102,17 @@ function ReviewHelp() {
 }
 
 function Status({ view, disconnected }: { view: EnvironmentView; disconnected: boolean }) {
-  // 서버에 닿지 않으면 마지막으로 읽은 값을 남기고 새 실행 판정과 해결 링크만 거둔다.
-  const state = disconnected ? connectionState(view) : runState(view)
+  // 서버에 닿지 않으면 마지막으로 읽은 연결 상태를 배지에 올린다.
+  const connection = connectionState(view)
+  const block = disconnected ? null : runBlockState(view)
+  const state = block ?? connection
   const issue = disconnected ? null : isolationIssue(view)
   const verdict = disconnected ? { text: offlineVerdict, link: null } : runVerdict(view)
   const update = disconnected ? null : updateNotice(view)
   const isolation = isolationLabel(view)
   const properties: [label: string, value: string | null, help?: ReactNode][] = [
     ['PC', view.deviceName ?? unknownValue],
-    ['PC 연결', connectionState(view).label],
+    ['PC 연결', block ? connection.label : null],
     ['마지막 확인', lastSeenLabel(view)],
     ['운영체제', platformLabel(view)],
     ['버전', versionLabel(view)],

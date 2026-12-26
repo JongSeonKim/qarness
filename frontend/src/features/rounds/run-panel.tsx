@@ -22,10 +22,10 @@ import { attemptState, stateLabels, verdictLabels } from '@/domain/attempt-state
 import { effortName, helpLink, hostLabel } from '@/domain/environment'
 import { useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { Highlight } from '@/domain/highlight'
+import { useChangeHighlight } from '@/domain/live-context'
 import { actualModel } from '@/domain/run-model'
 import { Alert, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
-import { ClockTime } from '@/ui/clock-time'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/collapsible'
 import { formatDateTime, formatMonthDayTime } from '@/ui/date-time'
 import { mainElementSelector } from '@/ui/main-scroll'
@@ -34,11 +34,20 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/tooltip'
 
 import { OutcomeMark } from './attempt-marks'
-import { elapsedLabel, endNotice, exitNotice, neverStarted, stepCounts, stepMark, waitNotice } from './attempt-rules'
+import {
+  elapsedLabel,
+  endNotice,
+  exitNotice,
+  neverStarted,
+  shortWait,
+  stepCounts,
+  stepMark,
+  waitNotice,
+} from './attempt-rules'
 import { EvidenceList } from './evidence-list'
 import { findFile, hasFiles, unavailableCount } from './evidence-rules'
 import { EvidenceViewer } from './evidence-viewer'
-import { CleanedBox, cleanupWhyId, ExitBox } from './run-exit'
+import { CleanedBox, cleanupWhyId, ExitBox, PcLastContact } from './run-exit'
 import { HaltDialog } from './run-halt'
 import { haltRefusal, type HaltRejection, type HaltTarget } from './run-halt-rules'
 import { EndedBy, Reason } from './run-parts'
@@ -102,6 +111,8 @@ export function RunPanel({
   const attempts = tc.attempts
   const attempt = data && data.projectSeq >= projectSeq ? data.detail.attempt : listed
   const mine = attempt.requesterId === user
+  const multiAttempt = attempts.length > 1
+  const wait = attempt.status === 'waiting' ? shortWait(attempt, mine) : null
   const ended = attempt.status === 'recorded' || attempt.status === 'aborted'
   const hideStatus = ended && (detail?.attempt.status === 'waiting' || detail?.attempt.status === 'running')
   // 접수한 요청이 읽은 내용에 아직 없다. 접수 전에 보낸 조회는 늦게 와도 옛 내용이라 시각으로 가르지 않는다.
@@ -233,20 +244,24 @@ export function RunPanel({
             </IconButton>
           </div>
         </div>
-        {attempts.length > 1 && <AttemptPicker attempts={attempts} selected={attempt} choose={choose} />}
-        <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-4">
-          <Highlight cell={`head:${attempt.runId}`} ids={[tc.tcId, attempt.runId]}>
-            <StatusMark attempt={attempt} />
-          </Highlight>
+        {multiAttempt && <AttemptPicker tcId={tc.tcId} attempts={attempts} selected={attempt} choose={choose} />}
+        <div className="text-muted-foreground flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-4">
+          {multiAttempt ? (
+            <span className="sr-only">{attemptLabel(attempt)}</span>
+          ) : (
+            <Highlight className="inline-flex" cell={`head:${attempt.runId}`} ids={[tc.tcId, attempt.runId]}>
+              {attempt.verdict ? <VerdictMark verdict={attempt.verdict} /> : <StatusMark attempt={attempt} />}
+            </Highlight>
+          )}
+          {wait && <span>{wait.text}</span>}
           <span>실행자 {attempt.requesterName}</span>
-          {detail?.deviceName && <span>담당 PC {detail.deviceName}</span>}
-          {summary && <span>{summary}</span>}
           <Elapsed
             key={`${attempt.runId}/${attempt.attemptNo}/${attempt.startedAt ?? ''}/${detail?.endedAt ?? ''}/${ended}`}
             startedAt={attempt.startedAt}
             endedAt={detail?.endedAt}
             ended={ended}
           />
+          {summary && <span>{summary}</span>}
           {!blocked && ended && latest && execute && <ExecuteSlot fallback={title}>{execute}</ExecuteSlot>}
           {!blocked && canWriteRounds && attempt.status === 'waiting' && (
             <HaltButton fallback={title} unread={unread} onClick={(event) => openHalt('cancel', event.currentTarget)}>
@@ -468,11 +483,12 @@ const attemptRow =
 const attemptLabel = (attempt: Attempt) =>
   attempt.verdict ? verdictLabels[attempt.verdict] : stateLabels[attemptState(attempt)]
 
-function AttemptColumns({ attempt }: { attempt: Attempt }) {
+function AttemptColumns({ attempt, mark }: { attempt: Attempt; mark?: RefObject<HTMLSpanElement | null> }) {
   return (
     <>
       <span className="tabular-nums">#{attempt.attemptNo}</span>
       <span
+        ref={mark}
         className="@max-[21rem]:truncate @max-[21rem]:[&_svg]:mr-1 @max-[21rem]:[&_svg]:inline @max-[21rem]:[&>span]:inline"
         title={attemptLabel(attempt)}
       >
@@ -490,10 +506,12 @@ function AttemptColumns({ attempt }: { attempt: Attempt }) {
 }
 
 function AttemptPicker({
+  tcId,
   attempts,
   selected,
   choose,
 }: {
+  tcId: string
   attempts: Attempt[]
   selected: Attempt
   choose: (attemptNo: number) => void
@@ -501,6 +519,8 @@ function AttemptPicker({
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(selected.attemptNo)
   const trigger = useRef<HTMLButtonElement>(null)
+  const mark = useRef<HTMLSpanElement>(null)
+  useChangeHighlight(mark, `head:${selected.runId}`, [tcId, selected.runId])
   const list = useRef<HTMLDivElement>(null)
   const newest = attempts.at(-1)!.attemptNo
   const previousNewest = useRef(newest)
@@ -587,7 +607,7 @@ function AttemptPicker({
           setOpen(true)
         }}
       >
-        <AttemptColumns attempt={selected} />
+        <AttemptColumns attempt={selected} mark={mark} />
         <ChevronDown aria-hidden="true" className={`size-3.5 ${open ? 'rotate-180' : ''}`} />
       </PopoverTrigger>
       <PopoverContent
@@ -788,23 +808,16 @@ function Notice({ detail, mine, cleanupButton }: { detail: RunDetail; mine: bool
     if (detail.daemonConnection !== 'connected' || stop?.phase === 'delivery_pending') {
       // PC에서 실행이 끝난 뒤에는 전달할 중단 요청이 없다.
       const undelivered = stop && stop.phase !== 'evidence_pending'
+      const reconnect = mine ? 'PC를 켜고 연결하세요.' : '실행자에게 PC를 켜고 연결해 달라고 하세요.'
+      const next = undelivered
+        ? '연결되면 중단 요청을 전달합니다.'
+        : '다시 연결된 뒤 실행이 끝나면 결과를 확인할 수 있습니다.'
       return (
         <Alert variant="warning">
           <AlertTitle>PC와 연결이 끊겼습니다</AlertTitle>
           <p>
-            {detail.lastSeenAt && (
-              <>
-                <ClockTime value={detail.lastSeenAt} /> 이후로 PC의 상태를 확인하지 못했습니다.{' '}
-              </>
-            )}
-            <Reason
-              text={
-                undelivered
-                  ? '연결되면 중단 요청을 전달합니다.'
-                  : '다시 연결된 뒤 실행이 끝나면 결과를 확인할 수 있습니다.'
-              }
-              link={mine ? helpLink('offline') : null}
-            />
+            <PcLastContact since={detail.lastSeenAt} pc={detail.deviceName ?? 'PC'} />
+            <Reason text={`실행은 PC에서 계속되고 있을 수 있습니다. ${reconnect} ${next}`} link={helpLink('offline')} />
           </p>
         </Alert>
       )
