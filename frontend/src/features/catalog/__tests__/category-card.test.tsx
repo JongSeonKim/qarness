@@ -136,7 +136,7 @@ test.each(['이름 변경', '삭제'])('분류 %s 창 대신 떠나기를 묻고
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })
 
-test.each(['503', '충돌', '시간 초과', '성공'] as const)(
+test.each(['503', '충돌', '시간 초과', '성공', '성공 중 입력'] as const)(
   '삭제 응답(%s) 전에 떠나기를 취소하면 결과와 입력이 남는다',
   async (outcome) => {
     const started = holdResponse()
@@ -150,7 +150,7 @@ test.each(['503', '충돌', '시간 초과', '성공'] as const)(
           categories = [payment, { ...order, tcCount: 3 }]
           return refused('STALE_REVISION')
         }
-        if (outcome !== '성공') return refusal('UNAVAILABLE', 503)
+        if (!outcome.startsWith('성공')) return refusal('UNAVAILABLE', 503)
         categories = [payment]
         return HttpResponse.json({ removedCount: 2 })
       }),
@@ -173,17 +173,26 @@ test.each(['503', '충돌', '시간 초과', '성공'] as const)(
       expect(removal).not.toBeInTheDocument()
       await input.click(stay)
       expect(draft).toHaveValue('새 분류')
+      if (outcome === '성공 중 입력') await input.type(draft, ' 입력')
     } finally {
       deadline?.abort(new DOMException('', 'TimeoutError'))
       answer.release()
       timeout?.mockRestore()
     }
-    if (outcome === '성공') {
+    if (outcome.startsWith('성공')) {
       await waitFor(() => expect(card.queryByRole('button', { name: '주문 삭제' })).not.toBeInTheDocument())
-      expect(card.getByRole('button', { name: '결제 삭제' })).toHaveFocus()
+      if (outcome === '성공 중 입력') {
+        expect(draft).toHaveFocus()
+        await input.keyboard(' 계속')
+        expect(draft).toHaveValue('새 분류 입력 계속')
+      } else {
+        expect(card.getByRole('button', { name: '결제 삭제' })).toHaveFocus()
+      }
     } else {
-      expect(await card.findByRole('alert')).toBeVisible()
-      expect(card.getByRole('button', { name: '주문 삭제' })).toBeVisible()
+      const row = card.getByRole('row', { name: /주문/ })
+      expect(await within(row).findByRole('alert')).toBeVisible()
+      await input.click(card.getByRole('button', { name: '분류 추가' }))
+      expect(within(row).queryByRole('alert')).not.toBeInTheDocument()
     }
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   },

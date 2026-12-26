@@ -144,7 +144,7 @@ export function CategoryCard({
   const [saving, setSaving] = useState(false)
   const [switching, setSwitching] = useState<{ to: Draft } | null>(null)
   const [removal, setRemoval] = useState<{ item: CategoryItem; position: number } | null>(null)
-  const [removalError, setRemovalError] = useState('')
+  const [removalError, setRemovalError] = useState<{ id: string; message: string } | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [refusal, setRefusal] = useState<unknown>(null)
   const locked = saving || deleting
@@ -164,11 +164,12 @@ export function CategoryCard({
     setDraft(null)
     setSwitching(null)
     setRemoval(null)
-    setRemovalError('')
+    setRemovalError(null)
     setInvalid('')
     setFeedback('')
   }
-  if (list.blocked && (draft || switching || removal)) discardOpen()
+  if (list.blocked && (draft || switching || removal || removalError)) discardOpen()
+  if (removalError && list.data && !items.some(({ id }) => id === removalError.id)) setRemovalError(null)
   const dirty = !!draft && draft.value !== draft.expectedName
   useEffect(() => {
     onDirtyChange(dirty)
@@ -242,6 +243,7 @@ export function CategoryCard({
 
   function startEdit(next: Draft) {
     if (busy.current) return
+    setRemovalError(null)
     setRefusal(null)
     // 이미 열린 입력은 다시 열지 않고 초점만 보낸다. 다시 열면 입력하던 이름이 사라진다.
     if (draft && draft.id === next.id) input.current?.focus()
@@ -271,7 +273,7 @@ export function CategoryCard({
   async function refuse(error: unknown) {
     const session = await confirmSession(error, userId, reloadSession)
     if (session.state === 'failed') {
-      if (removal) setRemovalError(failedMessage)
+      if (removal) setRemovalError({ id: removal.item.id, message: failedMessage })
       else {
         setFeedback(failedMessage)
         input.current?.focus()
@@ -297,6 +299,7 @@ export function CategoryCard({
 
   async function save() {
     if (blockWrite() || !draft || busy.current) return
+    setRemovalError(null)
     const name = cleanCategory(draft.value)
     const taken = items.some((item) => item.id !== draft.id && categoryKey(item.name) === categoryKey(name))
     const message = categoryError(draft.value) ?? (taken ? takenMessage : '')
@@ -380,7 +383,7 @@ export function CategoryCard({
   function closeRemoval(target: FocusTarget) {
     pendingFocus.current = target
     setRemoval(null)
-    setRemovalError('')
+    setRemovalError(null)
   }
 
   async function remove() {
@@ -388,13 +391,15 @@ export function CategoryCard({
     const { item, position } = removal
     busy.current = true
     setDeleting(true)
-    setRemovalError('')
+    setRemovalError(null)
     const done = () => {
       if (draft?.id === item.id) setDraft(null)
       const target = afterRemoval(item.id, position)
       if (closedForLeave.current) {
         afterLeaveRemoval.current = target
-        pendingFocus.current = target
+        const focused = document.activeElement
+        const row = focusElement({ id: item.id, control: 'delete' })?.closest('tr')
+        if (focused === document.body || row?.contains(focused)) pendingFocus.current = target
       } else closeRemoval(target)
     }
     try {
@@ -418,11 +423,11 @@ export function CategoryCard({
         const latest = (await reload())?.find((other) => other.id === item.id)
         invalidate()
         if (!latest) {
-          setRemovalError(failedMessage)
+          setRemovalError({ id: item.id, message: failedMessage })
         } else {
           // 새 값은 다시 확인받기 전에는 보내지 않는다.
           setRemoval((current) => (current ? { item: latest, position } : null))
-          setRemovalError('분류가 바뀌었습니다. 다시 확인해 주세요.')
+          setRemovalError({ id: item.id, message: '분류가 바뀌었습니다. 다시 확인해 주세요.' })
         }
       } else if (code === 'CATEGORY_DELETED' || code === 'NOT_FOUND') {
         toast(deletedNotice)
@@ -435,9 +440,9 @@ export function CategoryCard({
           // 몇 개에서 빠졌는지는 응답에만 있어 알리지 않는다.
           toast(`${quoted(item.name)}${particle(item.name, '을')} 삭제했습니다.`)
           done()
-        } else setRemovalError(failedMessage)
+        } else setRemovalError({ id: item.id, message: failedMessage })
       } else {
-        setRemovalError(failedMessage)
+        setRemovalError({ id: item.id, message: failedMessage })
         if (isAccessDenied(error)) invalidate()
       }
     } finally {
@@ -556,7 +561,6 @@ export function CategoryCard({
           <CatalogRefusalNotice error={listRefused ? list.error : refusal} />
         </div>
       )}
-      {!removal && !listRefused && removalError && <p role="alert">{removalError}</p>}
       {listRefused ? null : !list.data ? (
         list.isError && !list.isFetching ? (
           <div className="flex flex-wrap items-center gap-2">
@@ -602,6 +606,11 @@ export function CategoryCard({
                         ) : (
                           label
                         )}
+                        {!removal && removalError?.id === item.id && (
+                          <p role="alert" className="text-sm leading-5">
+                            {removalError.message}
+                          </p>
+                        )}
                       </TableCell>
                       <TableCell className="text-center">{item.tcCount}개</TableCell>
                       <TableCell className="text-center whitespace-normal">
@@ -629,7 +638,7 @@ export function CategoryCard({
                                   setRefusal(null)
                                   closedForLeave.current = false
                                   afterLeaveRemoval.current = null
-                                  setRemovalError('')
+                                  setRemovalError(null)
                                   setRemoval({ item, position: items.indexOf(item) })
                                 }}
                               >
@@ -662,9 +671,9 @@ export function CategoryCard({
                   ? `TC ${removal.item.tcCount}개에서 이 분류가 빠집니다. TC마다 새 저장 버전이 생깁니다.`
                   : '이 분류를 쓰는 TC가 없습니다.'}
               </DialogDescription>
-              {removalError && (
+              {removalError?.id === removal.item.id && (
                 <p role="alert" className="text-sm leading-5">
-                  {removalError}
+                  {removalError.message}
                 </p>
               )}
             </DialogHeader>
