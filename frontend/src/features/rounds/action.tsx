@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { AccountError, tabUser } from '@/api/accounts'
@@ -47,6 +47,22 @@ export function RoundAction(props: Props) {
   const { disconnected } = useEnvironment()
   const heading = useRef<HTMLElement | null>(null)
   const variant = kind === 'cases' ? 'outline' : 'ghost'
+  const resultToasts = useRef(new Set<string | number>())
+  useEffect(() => {
+    const ids = resultToasts.current
+    return () => {
+      // 창을 닫은 뒤에도 안내를 두고, 회차를 떠날 때 이 안내만 거둔다.
+      for (const id of ids) toast.dismiss(id)
+      ids.clear()
+    }
+  }, [])
+  function showResult(message: string) {
+    const ids = resultToasts.current
+    const forget = ({ id }: { id: string | number }) => {
+      ids.delete(id)
+    }
+    ids.add(toast(message, { onDismiss: forget, onAutoClose: forget }))
+  }
   return (
     <div className={`flex min-w-0 flex-wrap items-center gap-2 ${kind === 'cases' ? 'ml-auto justify-end' : ''}`}>
       <Button
@@ -72,6 +88,7 @@ export function RoundAction(props: Props) {
       {open && (
         <Editor
           {...props}
+          showResult={showResult}
           restore={() => {
             const el = trigger.current
             ;(el && !el.disabled ? el : heading.current)?.focus()
@@ -91,9 +108,10 @@ function Editor({
   project,
   kind,
   refresh,
+  showResult,
   close,
   restore,
-}: Props & { close: (freeze?: boolean) => void; restore: () => void }) {
+}: Props & { showResult: (message: string) => void; close: (freeze?: boolean) => void; restore: () => void }) {
   const cases = kind === 'cases'
   const config = options(user, project.id)
   const query = useQuery(config)
@@ -194,7 +212,7 @@ function Editor({
       const result = await modifyRound(row.roundId, request.body, request.key)
       if (!active.current || tabUser() !== user) return
       refreshViews()
-      toast(
+      showResult(
         'added' in result ? addedMessage(result.added.length, result.existing.length) : '회차 담당자를 변경했습니다.',
       )
       close()
