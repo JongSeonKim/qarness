@@ -2,6 +2,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, Maximize2, Minimize2, X } from 'lucide-react'
 import {
+  type CSSProperties,
   type KeyboardEvent,
   type MouseEventHandler,
   type ReactNode,
@@ -100,6 +101,15 @@ export function RunPanel({
   const accepted = useQuery(acceptedRun(user, project, roundId, listed.runId)).data
   const attempts = tc.attempts
   const attempt = data && data.projectSeq >= projectSeq ? data.detail.attempt : listed
+  // 다른 화면의 변경으로 순번만 앞선 경우에는 안내를 그대로 보여 준다.
+  const hideStatus =
+    !!detail &&
+    attempt !== detail.attempt &&
+    (attemptState(attempt) !== attemptState(detail.attempt) ||
+      attempt.exitUnconfirmed !== detail.attempt.exitUnconfirmed ||
+      attempt.verdict !== detail.attempt.verdict ||
+      attempt.abortCause !== detail.attempt.abortCause ||
+      attempt.waitReason !== detail.attempt.waitReason)
   const mine = attempt.requesterId === user
   const ended = attempt.status === 'recorded' || attempt.status === 'aborted'
   // 접수한 요청이 읽은 내용에 아직 없다. 접수 전에 보낸 조회는 늦게 와도 옛 내용이라 시각으로 가르지 않는다.
@@ -184,7 +194,7 @@ export function RunPanel({
       },
     })
   }
-  const cleanupHeld = !!detail && (unread || !detail.cleanupAllowed)
+  const cleanupHeld = !!detail && (ended || unread || !detail.cleanupAllowed)
   const cleanupButton = detail && (
     <ExecuteSlot fallback={title} className="justify-self-start">
       <Button
@@ -286,6 +296,7 @@ export function RunPanel({
               <Body
                 key={detail.attempt.runId}
                 detail={detail}
+                statusStyle={hideStatus ? { visibility: 'hidden' } : undefined}
                 mine={mine}
                 tab={tab}
                 changeTab={changeTab}
@@ -687,6 +698,7 @@ function Announcement({ attempt, name }: { attempt: Attempt; name: string }) {
 
 function Body({
   detail,
+  statusStyle,
   mine,
   tab,
   changeTab,
@@ -696,6 +708,7 @@ function Body({
   cleanupButton,
 }: {
   detail: RunDetail
+  statusStyle: CSSProperties | undefined
   mine: boolean
   tab: RunTab
   changeTab: (tab: RunTab) => void
@@ -719,8 +732,11 @@ function Body({
   return (
     <>
       {haltNotice}
-      <Notice detail={detail} mine={mine} cleanupButton={cleanupButton} />
-      <Verdict detail={detail} />
+      {/* 안내가 사라졌다 다시 생기는 동안에도 아래 탭과 단계의 자리를 지킨다. */}
+      <div className="contents" style={statusStyle}>
+        <Notice detail={detail} mine={mine} cleanupButton={cleanupButton} />
+        <Verdict detail={detail} />
+      </div>
       <Tabs value={tab} onValueChange={(next) => changeTab(next as RunTab)}>
         <TabsList aria-label="실행 상세 보기">
           {runTabs.map((item) => (
@@ -730,10 +746,10 @@ function Body({
           ))}
         </TabsList>
         <TabsContent value="steps">
-          <Steps detail={detail} expanded={expanded} toggle={toggle} open={open} />
+          <Steps detail={detail} statusStyle={statusStyle} expanded={expanded} toggle={toggle} open={open} />
         </TabsContent>
         <TabsContent value="evidence">
-          <EvidenceTab detail={detail} open={open} />
+          <EvidenceTab detail={detail} statusStyle={statusStyle} open={open} />
         </TabsContent>
         <TabsContent value="environment">
           <Environment detail={detail} />
@@ -873,17 +889,23 @@ function Verdict({ detail }: { detail: RunDetail }) {
 
 function Steps({
   detail,
+  statusStyle,
   expanded,
   toggle,
   open,
 }: {
   detail: RunDetail
+  statusStyle: CSSProperties | undefined
   expanded: Set<string>
   toggle: (stepId: string, open: boolean) => void
   open: (evidenceId: string) => void
 }) {
   if (neverStarted(detail.attempt)) {
-    return <p className="text-muted-foreground">TC를 시작하지 않아 단계 기록이 없습니다.</p>
+    return (
+      <p className="text-muted-foreground" style={statusStyle}>
+        TC를 시작하지 않아 단계 기록이 없습니다.
+      </p>
+    )
   }
   const mark = stepMark(detail.attempt)
   const rowClass = 'flex min-h-9 w-full min-w-0 items-center gap-2 py-[7px] text-left'
@@ -897,7 +919,11 @@ function Steps({
                 <span className="text-muted-foreground font-mono">{step.position}</span>
                 <span className="min-w-0">{step.title}</span>
               </span>
-              {mark && <span className="text-muted-foreground shrink-0 text-xs leading-4">{mark}</span>}
+              {mark && (
+                <span className="text-muted-foreground shrink-0 text-xs leading-4" style={statusStyle}>
+                  {mark}
+                </span>
+              )}
             </li>
           )
         }
@@ -959,8 +985,20 @@ function StepHead({ step, outcome }: { step: Step; outcome: NonNullable<Step['ou
   )
 }
 
-function EvidenceTab({ detail, open }: { detail: RunDetail; open: (evidenceId: string) => void }) {
-  const note = (text: string) => <p className="text-muted-foreground">{text}</p>
+function EvidenceTab({
+  detail,
+  statusStyle,
+  open,
+}: {
+  detail: RunDetail
+  statusStyle: CSSProperties | undefined
+  open: (evidenceId: string) => void
+}) {
+  const note = (text: string) => (
+    <p className="text-muted-foreground" style={statusStyle}>
+      {text}
+    </p>
+  )
   if (neverStarted(detail.attempt)) return note('TC를 시작하지 않아 증거가 없습니다.')
   const { status } = detail.attempt
   // 결과를 받은 뒤에는 파일을 올리는 중이어도 올라온 파일을 보인다.

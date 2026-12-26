@@ -1417,6 +1417,69 @@ test('기록만 중단으로 바꾸면 확인 창을 거쳐 남긴 증거를 알
   expect(box).not.toHaveTextContent('아직 돌고 있을 수 있습니다')
 })
 
+test('정리 접수 뒤 회차가 먼저 끝나도 옛 상세의 정리 버튼은 잠겨 있다', async () => {
+  const ended = aborted('cleanup', { startedAt })
+  const details = { ...cutDetail, daemonConnection: 'connected' } satisfies Partial<RunDetail>
+  serve([cutRun], details)
+  const read = holdRequest()
+  onTestFinished(read.release)
+  let accepted = false
+  let roundEnded = false
+  server.use(
+    http.post(cleanupUrl, () => {
+      accepted = true
+      return HttpResponse.json<Cleanup>(cleaned)
+    }),
+    http.get(path + '/execution-view', async ({ request }) => {
+      const screen = new URL(request.url).searchParams.get('screen')
+      if (accepted && screen === 'S7') {
+        await read.waitForRelease()
+        return HttpResponse.json<ExecutionView>({
+          ...streamPosition,
+          projectSeq: streamPosition.projectSeq + 1,
+          canWriteRounds: true,
+          screen,
+          rounds: [round([ended])],
+          detail: detailOf(ended, { cleanup: cleaned }),
+        })
+      }
+      if (roundEnded && screen === 'S6') {
+        return HttpResponse.json<ExecutionView>({
+          ...streamPosition,
+          projectSeq: streamPosition.projectSeq + 1,
+          canWriteRounds: true,
+          screen,
+          rounds: [round([ended])],
+        })
+      }
+      return undefined
+    }),
+  )
+
+  const page = show(address)
+  const button = await cleanupButton()
+  const region = await panel()
+  const warning = within(region).getByText('실행이 끝났는지 확인하지 못했습니다')
+  const stepTitle = within(region).getByText('첫 단계')
+  expect(button).toBeEnabled()
+
+  await requestHalt(page, '기록만 중단으로 바꾸기')
+  await read.started
+  await dialogClosed()
+  expect(button).toBeDisabled()
+
+  roundEnded = true
+  changed()
+  expect(await within(region).findByText('중단', { exact: true })).toBeVisible()
+  expect(button).toBeDisabled()
+  expect(warning).not.toBeVisible()
+  expect(stepTitle).toBeVisible()
+
+  read.release()
+  expect(await within(region).findByText('기록만 중단으로 바꿨습니다')).toBeVisible()
+  expect(within(region).queryByRole('button', { name: '기록만 중단으로 바꾸기' })).not.toBeInTheDocument()
+})
+
 test('쓰기 권한이 없으면 누르라는 문장 없이 버튼을 끄고 사유를 둔다', async () => {
   serve(
     [cutRun],
