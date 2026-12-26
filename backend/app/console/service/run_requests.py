@@ -24,8 +24,7 @@ from backend.app.console.schema.runs import ProfileSnapshot, RunProfiles
 from backend.app.console.service import environment, inbox, project_access, task_wake
 from backend.app.execution.service import rounds, runs
 from backend.app.system.service import replay
-from backend.app.user.service import accounts, sessions
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import accounts, daemon_control, daemon_view, sessions
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.common.log import log
 from backend.common.response.contract_error import ContractError
@@ -131,7 +130,7 @@ async def _record(
                 raise ContractFailureError('REQUEST_CHANGED')
             return _Recorded(request, StoredBatch.model_validate(previous.result), await replay.read_items(db, request))
 
-        await user_daemon.lock_view(db, owner)
+        await daemon_view.lock_view(db, owner)
         project_id = await _project(db, actor, round_id)
         row = await rounds.lock_for_request(db, project_id, round_id, changes_round=False)
         if row.phase == 'finalized':
@@ -141,7 +140,7 @@ async def _record(
         if await replay.item_keys_used(db, request, [item.item_key for item in body.items]):
             raise ContractFailureError('REQUEST_CHANGED')
 
-        facts = await user_daemon.read_environment_facts(db, owner, now=user_daemon.now_utc())
+        facts = await daemon_view.read_environment_facts(db, owner, now=daemon_control.now_utc())
         own = await rounds.profile_choices(db, round_id, owner)
         stored = StoredBatch(generation=_generation(facts), profiles=_profiles(body, own, facts.profiles))
         replay.save(db, request, round_id=round_id, result=stored.model_dump(mode='json', by_alias=True))
@@ -155,14 +154,14 @@ async def _record(
         return _Recorded(request, stored, await replay.read_items(db, request))
 
 
-def _generation(facts: user_daemon.EnvironmentFacts) -> int | None:
+def _generation(facts: daemon_view.EnvironmentFacts) -> int | None:
     """The generation of the registration that is in force, if any."""
     if facts.device is None or facts.device.connection == 'disconnected':
         return None
     return facts.history[0].generation
 
 
-def _profiles(batch: Batch, own: dict[str, UUID], profiles: tuple[user_daemon.ProfileRecord, ...]) -> RunProfiles:
+def _profiles(batch: Batch, own: dict[str, UUID], profiles: tuple[daemon_view.ProfileRecord, ...]) -> RunProfiles:
     """The profile each role runs with: the person's choice for the round, else the built-in one.
 
     The whole request is refused when these are not what the person saw. A review that was not compared is left empty
@@ -192,7 +191,7 @@ def _profiles(batch: Batch, own: dict[str, UUID], profiles: tuple[user_daemon.Pr
     return RunProfiles(tc=tc, review=chosen['review'])
 
 
-def _snapshot(profile: user_daemon.ProfileRecord) -> ProfileSnapshot | None:
+def _snapshot(profile: daemon_view.ProfileRecord) -> ProfileSnapshot | None:
     """The copy to keep, or nothing while a built-in profile has no model."""
     if profile.provider is None or profile.model is None:
         return None
@@ -220,14 +219,14 @@ async def _settle(
     owner = identity.account_id
     async with request_transaction(factory) as db:
         actor = await _requester(db, identity)
-        await user_daemon.lock_view(db, owner)
+        await daemon_view.lock_view(db, owner)
         project_id = await _project(db, actor, round_id)
         row = await rounds.lock_for_request(db, project_id, round_id, changes_round=True)
         # Another resend of the same request may have settled the item while this one waited for the locks.
         current = await replay.read_item(db, item.item_id)
         if current.result['state'] != 'pending':
             return current
-        now = user_daemon.now_utc()
+        now = daemon_control.now_utc()
         accepted = await _accept(db, owner, project_id, row, recorded, current, sent, now=now)
         if isinstance(accepted, str):
             await replay.finish_item(db, item.item_id, _refusal(accepted))
@@ -283,7 +282,7 @@ async def _accept(
     attempt_no = runs.next_attempt(latest, sent.expected_attempt_no)
     if attempt_no is None:
         return 'ATTEMPT_CHANGED'
-    facts = await user_daemon.read_environment_facts(db, owner, now=now)
+    facts = await daemon_view.read_environment_facts(db, owner, now=now)
     generation = _generation(facts)
     if generation is None:
         return 'NOT_CONNECTED'

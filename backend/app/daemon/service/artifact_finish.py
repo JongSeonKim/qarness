@@ -6,7 +6,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from backend.app.console.service import task_artifacts
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import daemon_control
 from backend.app.user.service.daemon import Refusal
 from backend.common.log import log
 from backend.core import storage
@@ -63,7 +63,7 @@ async def _register(
                 await db.begin()
                 if object_key is not None and upload_client is not None:
                     undo_if_rolled_back(db, undo)
-                locked = await user_daemon.lock_control_credential(
+                locked = await daemon_control.lock_control_credential(
                     db, token=token, device_id=device_id, device_epoch=device_epoch
                 )
                 if locked is None or isinstance(locked, Refusal):
@@ -118,7 +118,7 @@ async def complete(
 ) -> task_artifacts.Outcome:
     """Check the received file, register it under the PC's registration, and remove what nothing refers to."""
     file = await task_artifacts.finish_file(
-        plan, uploads=uploads, upload_client=upload_client, bucket=bucket, now=user_daemon.now_utc()
+        plan, uploads=uploads, upload_client=upload_client, bucket=bucket, now=daemon_control.now_utc()
     )
     if isinstance(file, task_artifacts.Outcome):
         return file

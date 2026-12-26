@@ -5,6 +5,7 @@ from backend.app.console.schema import daemon_pairing as schema
 from backend.app.execution.service import device_work as execution_work
 from backend.app.review.service import device_work as review_work
 from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import daemon_control
 from backend.app.user.service import sessions as user_sessions
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import request_transaction
@@ -119,7 +120,7 @@ def _result(outcome: user_daemon.ApprovalOutcome) -> ApprovalResult:
 
 
 async def read_pairing(db: AsyncSession, actor_id: UUID, pairing_id: str) -> schema.ApprovalView:
-    view = await user_daemon.read_pairing(db, now=user_daemon.now_utc(), actor_id=actor_id, pairing_id=pairing_id)
+    view = await user_daemon.read_pairing(db, now=daemon_control.now_utc(), actor_id=actor_id, pairing_id=pairing_id)
     if isinstance(view, user_daemon.Refusal):
         _raise_refusal(view)
     replacing = isinstance(view, user_daemon.PairingPrompt) and view.kind == 'replacement'

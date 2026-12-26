@@ -11,8 +11,7 @@ from backend.app.console.domain import environment as judgement
 from backend.app.console.service import environment, inbox
 from backend.app.execution.service import dispatch, launches
 from backend.app.execution.service.dispatch import Offer as Offer
-from backend.app.user.service import accounts, sessions
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import accounts, daemon_view, sessions
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -59,7 +58,7 @@ async def claim(
     if not permitted:
         return None
 
-    facts = await user_daemon.read_environment_facts(db, owner_id, now=now)
+    facts = await daemon_view.read_environment_facts(db, owner_id, now=now)
     device = facts.device
     assert device is not None  # The caller locked the registration the PC speaks for.
     surroundings = environment.surroundings_of(facts, now=now)

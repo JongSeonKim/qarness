@@ -23,7 +23,7 @@ from backend.app.execution.model import runs as run_model
 from backend.app.execution.model.rounds import Round
 from backend.app.system.model.instance import Audit
 from backend.app.user.model import DaemonRegistration
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import daemon_control
 from backend.core import storage
 from backend.core.conf import settings
 from backend.database import db as db_module
@@ -1067,7 +1067,7 @@ async def test_a_credential_lock_failure_after_put_removes_the_object_once(
         raise DBAPIError('SELECT', {}, LockTimeoutError())
 
     monkeypatch.setattr(storage, 'delete_object', record_delete)
-    monkeypatch.setattr(user_daemon, 'lock_control_credential', fail_lock)
+    monkeypatch.setattr(daemon_control, 'lock_control_credential', fail_lock)
     release.set()
     response = await finish_task
     assert response['ok'] is False, response

@@ -14,7 +14,7 @@ from backend.app.console.service.user_manager import Rejection, audit_rejection,
 from backend.app.execution.service import device_work as execution_work
 from backend.app.execution.service import dispatch, launches, rounds
 from backend.app.system.service import audit, instance
-from backend.app.user.service import accounts
+from backend.app.user.service import accounts, daemon_control
 from backend.app.user.service import daemon as user_daemon
 from backend.app.user.service import sessions as user_sessions
 from backend.common.exception.contract_failure import ContractFailureError
@@ -195,7 +195,7 @@ async def _disable(
     await accounts.disable(db, target.id)
     # The owner and registration locks come before the round locks, and the time is read under them.
     retired = await user_daemon.retire_for_disabled_account(db, target.id)
-    now = retired.retired_at if retired is not None else user_daemon.now_utc()
+    now = retired.retired_at if retired is not None else daemon_control.now_utc()
     await user_sessions.end_sessions(db, target.id, now=now)
     audit.record_account_event(
         db,

@@ -13,7 +13,7 @@ from backend.app.console.domain import environment as judgement
 from backend.app.console.schema.environment import EnvironmentView
 from backend.app.console.schema.profile_settings import BuiltinSettings
 from backend.app.console.service.environment import StoppedWork, environment_view, view_digest
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import daemon_view
 from backend.common.daemon_report import (
     HeartbeatReport,
     ReportedCapacity,
@@ -162,11 +162,11 @@ def test_selectable_models_follow_the_contract_table(
         )
     )
     connection = state if state in ('offline', 'reconnect_required', 'update_required') else 'connected'
-    facts = user_daemon.EnvironmentFacts(
+    facts = daemon_view.EnvironmentFacts(
         last_epoch=1,
         view_version=1,
         setup_completed_at=None,
-        device=user_daemon.CurrentDevice(
+        device=daemon_view.CurrentDevice(
             device_id='D1',
             name='laptop',
             os='macos',
@@ -185,10 +185,10 @@ def test_selectable_models_follow_the_contract_table(
         ),
         history=(),
         profiles=(
-            user_daemon.ProfileRecord(uuid4(), 'tc_default', 'TC 실행 기본', 0, None, None, None, ''),
-            user_daemon.ProfileRecord(uuid4(), 'review_default', 'AI 검토 기본', 0, None, None, None, ''),
+            daemon_view.ProfileRecord(uuid4(), 'tc_default', 'TC 실행 기본', 0, None, None, None, ''),
+            daemon_view.ProfileRecord(uuid4(), 'review_default', 'AI 검토 기본', 0, None, None, None, ''),
         ),
-        providers=(user_daemon.ProviderSetting('codex', 1, enabled=state != 'disabled'),),
+        providers=(daemon_view.ProviderSetting('codex', 1, enabled=state != 'disabled'),),
         announced_connection=connection,
         announced_session_id='s',
     )

@@ -15,8 +15,7 @@ from backend.app.console.domain import workload as rules
 from backend.app.console.schema import workload as schema
 from backend.app.console.service import environment, page_cursor
 from backend.app.execution.service import open_work
-from backend.app.user.service import daemon as user_daemon
-from backend.app.user.service import sessions
+from backend.app.user.service import daemon_control, daemon_view, sessions
 
 if TYPE_CHECKING:
     from datetime import datetime
@@ -38,12 +37,12 @@ async def read(
 ) -> schema.Workload:
     owner = actor.account.id
     # The clock the PC's reports are stored and judged by.
-    now = user_daemon.now_utc()
+    now = daemon_control.now_utc()
     # Nothing is counted for someone who may not read QA work; a scope of nothing means every project.
     scope: list[UUID] | None = []
     if 'console.qa.read' in await sessions.effective_permissions(db, actor):
         scope = await sessions.project_scope(db, actor)
-    facts = await user_daemon.read_environment_facts(db, owner, now=now)
+    facts = await daemon_view.read_environment_facts(db, owner, now=now)
     surroundings = environment.surroundings_of(facts, now=now)
     version, order_revision = await changes_crud.read_workload_head(db, owner)
     self_seq = (await changes_crud.read_heads(db, [('self', owner)]))['self', owner]

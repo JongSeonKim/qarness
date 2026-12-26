@@ -11,7 +11,7 @@ from backend.app.console.domain import environment as judgement
 from backend.app.console.service import task_claims
 from backend.app.execution.service import launches
 from backend.app.review.service import initial as initial_reviews
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import daemon_view
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -33,7 +33,7 @@ def offer_key(named: tuple[str, str, int]) -> launches.Key | None:
 
 async def _cli_versions(db: AsyncSession, owner_id: UUID, *, now: datetime) -> dict[str, str]:
     """The version the PC last reported of each provider's CLI, under the web's provider names."""
-    device = (await user_daemon.read_environment_facts(db, owner_id, now=now)).device
+    device = (await daemon_view.read_environment_facts(db, owner_id, now=now)).device
     if device is None or device.report is None:
         return {}
     reported = {item.provider: item.version for item in device.report.providers}

@@ -13,7 +13,7 @@ from backend.app.console.schema import environment as schema
 from backend.app.console.service import inbox as inbox_service
 from backend.app.execution.service import device_work as execution_work
 from backend.app.review.service import device_work as review_work
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import daemon_control, daemon_view
 from backend.common.daemon_contract import VIEW_SWEEP_INTERVAL_SECONDS
 from backend.common.log import log
 from backend.database.db import request_transaction
@@ -33,8 +33,8 @@ type ViewChange = Literal['daemon.readiness_changed', 'daemon.profiles_changed']
 async def read_environment(
     db: AsyncSession, actor_id: UUID, *, review_dispatch_enabled: bool
 ) -> schema.EnvironmentView:
-    now = user_daemon.now_utc()
-    facts = await user_daemon.read_environment_facts(db, actor_id, now=now)
+    now = daemon_control.now_utc()
+    facts = await daemon_view.read_environment_facts(db, actor_id, now=now)
     return environment_view(
         facts,
         await _stopped_work(db, actor_id),
@@ -66,7 +66,7 @@ async def _active_jobs(db: AsyncSession, owner_id: UUID) -> int:
     return running + reviewing
 
 
-def surroundings_of(facts: user_daemon.EnvironmentFacts, *, now: datetime) -> judgement.Surroundings:
+def surroundings_of(facts: daemon_view.EnvironmentFacts, *, now: datetime) -> judgement.Surroundings:
     """What the PC last reported, as far as it can still be trusted at ``now``."""
     device = facts.device
     connection: judgement.Connection = device.connection if device is not None else 'none'
@@ -79,7 +79,7 @@ def surroundings_of(facts: user_daemon.EnvironmentFacts, *, now: datetime) -> ju
     settings = {setting.provider: setting for setting in facts.providers}
     providers: dict[judgement.WebProvider, judgement.ProviderState] = {}
     for web, daemon_name in judgement.WEB_PROVIDERS.items():
-        setting = settings.get(web) or user_daemon.ProviderSetting.unsaved(web)
+        setting = settings.get(web) or daemon_view.ProviderSetting.unsaved(web)
         reported = None
         if report is not None:
             reported = next((item for item in report.providers if item.provider == daemon_name), None)
@@ -109,7 +109,7 @@ def surroundings_of(facts: user_daemon.EnvironmentFacts, *, now: datetime) -> ju
 
 
 def environment_view(
-    facts: user_daemon.EnvironmentFacts,
+    facts: daemon_view.EnvironmentFacts,
     stopped: StoppedWork,
     *,
     now: datetime,
@@ -177,7 +177,7 @@ def environment_view(
     )
 
 
-def _saved_choice(profile: user_daemon.ProfileRecord) -> judgement.SavedChoice | None:
+def _saved_choice(profile: daemon_view.ProfileRecord) -> judgement.SavedChoice | None:
     if profile.provider is None or profile.model is None:
         return None
     return judgement.SavedChoice(
@@ -188,7 +188,7 @@ def _saved_choice(profile: user_daemon.ProfileRecord) -> judgement.SavedChoice |
 
 
 def _profile(
-    profile: user_daemon.ProfileRecord,
+    profile: daemon_view.ProfileRecord,
     saved: judgement.SavedChoice | None,
     surroundings: judgement.Surroundings,
     *,
@@ -276,7 +276,7 @@ def view_digest(view: schema.EnvironmentView) -> bytes:
     return sha256(json.dumps(shown, sort_keys=True, separators=(',', ':')).encode()).digest()
 
 
-def _setup_reached(facts: user_daemon.EnvironmentFacts, *, now: datetime, review_dispatch_enabled: bool) -> bool:
+def _setup_reached(facts: daemon_view.EnvironmentFacts, *, now: datetime, review_dispatch_enabled: bool) -> bool:
     saved = {profile.kind: _saved_choice(profile) for profile in facts.profiles if profile.kind != 'custom'}
     return judgement.setup_reached(
         surroundings_of(facts, now=now),
@@ -296,7 +296,7 @@ async def publish_view(
     changes: launches.Changes | None = None,
     inbox: Collection[UUID] = (),
     causes: Collection[workload_rules.Cause] = (),
-    heartbeat: user_daemon.HeartbeatReceipt | None = None,
+    heartbeat: daemon_control.HeartbeatReceipt | None = None,
 ) -> None:
     """Store the owner's view as it reads now and signal what that changes.
 
@@ -309,7 +309,7 @@ async def publish_view(
     the runs are locked here and the stream heads are last. It records no signal of its own, so that stream heads are
     taken once and in one order: what it changed comes in ``changes`` and ``inbox`` and is recorded here with the rest.
     """
-    facts = await user_daemon.read_environment_facts(db, owner_id, now=now)
+    facts = await daemon_view.read_environment_facts(db, owner_id, now=now)
     completed_at = None
     if facts.setup_completed_at is None and _setup_reached(
         facts, now=now, review_dispatch_enabled=review_dispatch_enabled
@@ -330,7 +330,7 @@ async def publish_view(
     if shift is not None:
         runs = await execution_work.raise_link_versions(db, owner_id, unsettled_only=shift == 'session')
     told = set(inbox)
-    advanced = await user_daemon.save_view(
+    advanced = await daemon_view.save_view(
         db,
         owner_id,
         digest,
@@ -367,7 +367,7 @@ async def publish_view(
 
 
 def _slot_causes(
-    replaced: user_daemon.ReceivedReport | None, facts: user_daemon.EnvironmentFacts, *, now: datetime
+    replaced: daemon_control.ReceivedReport | None, facts: daemon_view.EnvironmentFacts, *, now: datetime
 ) -> set[workload_rules.Cause]:
     """What the stored report changed of the slots that would have been shown just before it."""
     before = None
@@ -376,14 +376,14 @@ def _slot_causes(
     return workload_rules.slot_causes(before, surroundings_of(facts, now=now).slots)
 
 
-def _link(facts: user_daemon.EnvironmentFacts) -> judgement.Link:
+def _link(facts: daemon_view.EnvironmentFacts) -> judgement.Link:
     device = facts.device
     if device is None or device.connection == 'none':
         return judgement.Link('none', None)
     return judgement.Link(device.connection, device.session_id)
 
 
-def _view_due(facts: user_daemon.EnvironmentFacts, *, now: datetime) -> datetime | None:
+def _view_due(facts: daemon_view.EnvironmentFacts, *, now: datetime) -> datetime | None:
     bases: list[tuple[judgement.ViewBasis, datetime | None]] = []
     device = facts.device
     if device is not None:
@@ -410,20 +410,22 @@ async def _sweep_owner(sessions: SessionFactory, owner_id: UUID, *, review_dispa
     async with request_transaction(sessions) as db:
         # Judged under the lock: the next check set from an earlier reading could put off a later change.
         # Whoever else holds it publishes its own change; an owner still due is found again on the next pass.
-        if await user_daemon.lock_view_if_free(db, owner_id):
-            await publish_view(db, owner_id, now=user_daemon.now_utc(), review_dispatch_enabled=review_dispatch_enabled)
+        if await daemon_view.lock_view_if_free(db, owner_id):
+            await publish_view(
+                db, owner_id, now=daemon_control.now_utc(), review_dispatch_enabled=review_dispatch_enabled
+            )
 
 
 async def check_every_view(sessions: SessionFactory) -> None:
     """Have the next sweep look at every registered PC: what a restart may judge differently has no due time."""
     async with request_transaction(sessions) as db:
-        await user_daemon.mark_registered_views_due(db, user_daemon.now_utc())
+        await daemon_view.mark_registered_views_due(db, daemon_control.now_utc())
 
 
 async def sweep_views(sessions: SessionFactory, *, review_dispatch_enabled: bool) -> None:
     """Signal the changes that only the passing of time made, for the owners whose view may have moved by now."""
     async with request_transaction(sessions) as db:
-        owner_ids = await user_daemon.list_due_owners(db, user_daemon.now_utc())
+        owner_ids = await daemon_view.list_due_owners(db, daemon_control.now_utc())
     for owner_id in owner_ids:
         try:
             await _sweep_owner(sessions, owner_id, review_dispatch_enabled=review_dispatch_enabled)
