@@ -10,8 +10,7 @@ import {
   providerLabels,
   providersLink,
 } from '@/domain/environment'
-
-import { deviceParticle, objectParticle } from './run-rules'
+import { objectParticle, pcObjectParticle } from '@/domain/korean-particle'
 
 export type StepOutcome = NonNullable<Step['outcome']>
 
@@ -98,7 +97,8 @@ export function neverStarted(attempt: Attempt) {
 }
 
 export interface EndNotice {
-  title: string
+  title?: string
+  action?: '취소했습니다.' | '중단했습니다.'
   /** 사람이 취소·중단한 시도의 행위자다. */
   actor?: string | null
   /** 시도가 끝난 시각이다. */
@@ -117,17 +117,16 @@ export function endNotice(detail: RunDetail, mine: boolean): EndNotice {
   const code = detail.abortCause ?? detail.attempt.abortCause
   if (code === 'waiting_cancelled') {
     return {
-      title: '실행을 취소했습니다',
+      action: '취소했습니다.',
       actor: detail.abortActor,
       at: detail.endedAt,
-      what: 'TC는 시작되지 않았습니다.',
       link: null,
       tone: 'neutral',
     }
   }
   if (code === 'human_stop') {
     return {
-      title: '실행을 중단했습니다',
+      action: '중단했습니다.',
       actor: detail.abortActor,
       at: detail.endedAt,
       reason: detail.abortReason?.trim() ? detail.abortReason : null,
@@ -221,7 +220,7 @@ function wait(reason: TcWaitReason, profile: Profile, mine: boolean, previousPc:
     case 'cleanup':
       return {
         what: `${previousPc}에서 이전 실행이 끝난 것을 확인하면 시작합니다.`,
-        start: `${previousPc}${deviceParticle(previousPc)} 켜고 연결해야 합니다. 다시 쓸 수 없는 PC라면 PC 주인이 「실행 환경」에서 연결을 해제해야 합니다.`,
+        start: `${previousPc}${pcObjectParticle(previousPc)} 켜고 연결해야 합니다. 다시 쓸 수 없는 PC라면 PC 주인이 「실행 환경」에서 연결을 해제해야 합니다.`,
         link: helpLink('exit-unconfirmed'),
         everyone: true,
         linkAll: true,

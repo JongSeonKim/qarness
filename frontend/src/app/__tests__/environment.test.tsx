@@ -101,7 +101,7 @@ test('현황과 칩이 한 조회를 함께 쓰고 이전 PC를 따로 보인다
   const main = within(screen.getByRole('main'))
   expect(await main.findByText('실행 가능')).toBeVisible()
   expect(main.getByText('macOS · arm64')).toBeVisible()
-  expect(within(main.getByRole('table', { name: '이전 기기' })).getByText('이전 노트북')).toBeVisible()
+  expect(within(main.getByRole('table', { name: '이전 PC' })).getByText('이전 노트북')).toBeVisible()
   // StrictMode의 재장착까지 더해도 화면마다 따로 읽지 않는다.
   expect(reads).toBeLessThanOrEqual(2)
 })

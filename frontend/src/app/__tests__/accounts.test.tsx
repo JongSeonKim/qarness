@@ -129,7 +129,7 @@ test('첫 로그인에서 CLI 안내 없이 임시 암호를 변경하고 원래
   await input.type(screen.getByLabelText('암호', { exact: true }), 'fixture-temporary')
   await input.click(screen.getByRole('button', { name: '로그인' }))
 
-  expect(await screen.findByRole('heading', { name: '암호 바꾸기' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '암호 변경' })).toBeVisible()
   expect(tabUser()).toBe(adminId)
   const passwordField = screen.getByLabelText('새 암호', { exact: true })
   const confirmationField = screen.getByLabelText('새 암호 확인')
@@ -958,7 +958,7 @@ test('암호 재설정 경합 뒤 목록 재조회에서 세션이 끝나면 세
     await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
 
     expect(
-      await screen.findByRole('heading', { name: code === 'SESSION_EXPIRED' ? '로그인' : '암호 바꾸기' }),
+      await screen.findByRole('heading', { name: code === 'SESSION_EXPIRED' ? '로그인' : '암호 변경' }),
     ).toBeVisible()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(listCalls).toBeGreaterThan(1)
@@ -1048,9 +1048,6 @@ test('결과 창은 바깥을 눌러서는 닫히지 않고 Esc로 바로 닫아
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(document.body.innerHTML).not.toContain(issued.temporaryPassword)
   await waitFor(() => expect(screen.getByRole('button', { name: '사용자 만들기' })).toHaveFocus())
-  const toastItem = await screen.findByText('사용자를 만들었습니다.')
-  expect(screen.getAllByText('사용자를 만들었습니다.')).toHaveLength(1)
-  expect(toastItem.closest('[data-sonner-toast]')?.textContent).not.toContain(issued.temporaryPassword)
 })
 
 test('암호 재설정 결과를 닫으면 알림을 띄우지 않는다', async () => {
@@ -1089,7 +1086,6 @@ test('암호 재설정 결과를 닫으면 알림을 띄우지 않는다', async
   const result = within(await screen.findByRole('dialog', { name: '암호를 재설정했습니다' }))
   await input.click(result.getByRole('button', { name: '닫기' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(screen.queryByText('사용자를 만들었습니다.')).toBeNull()
 })
 
 test('마지막 복사 결과만 남고 닫은 창의 늦은 복사는 다음 창에 보이지 않는다', async () => {
@@ -1233,7 +1229,6 @@ test('비활성 행의 재활성화는 요청 주소와 버전을 보내고 결�
 
   await input.click(result.getByRole('button', { name: '닫기' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(screen.queryByText('사용자를 만들었습니다.')).toBeNull()
   const convertedRow = screen.getByRole('rowheader', { name: 'disabled@example.org' }).closest('tr')
   expect(convertedRow).not.toBeNull()
   const disableButton = within(convertedRow!).getByRole('button', { name: 'disabled@example.org 비활성화' })
@@ -1766,7 +1761,7 @@ test('새 암호 조건을 어기면 요청하지 않고 새 암호 입력에 �
     }),
   )
   const input = showRoute('/')
-  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await screen.findByRole('heading', { name: '암호 변경' })
   const newField = screen.getByLabelText('새 암호', { exact: true })
   const confirmField = screen.getByLabelText('새 암호 확인')
   const invalid = ['abc1234', 'a1' + 'b'.repeat(63), 'abcdefgh', '12345678']
@@ -1842,7 +1837,7 @@ test('새 암호 확인이 다르면 확인 입력에 오류를 연결하고 초
     }),
   )
   const input = showRoute('/')
-  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await screen.findByRole('heading', { name: '암호 변경' })
   const newField = screen.getByLabelText('새 암호', { exact: true })
   const confirmField = screen.getByLabelText('새 암호 확인')
   await input.type(newField, 'abcd1234')
@@ -1878,7 +1873,7 @@ test('서버가 새 암호를 거절하면 새 암호 입력에 안내를 연결
     }),
   )
   const input = showRoute('/')
-  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await screen.findByRole('heading', { name: '암호 변경' })
   const newField = screen.getByLabelText('새 암호', { exact: true })
   const confirmField = screen.getByLabelText('새 암호 확인')
   await input.type(newField, 'abcd1234')
@@ -1924,7 +1919,7 @@ for (const code of ['SESSION_EXPIRED', 'TEMPORARY_PASSWORD_EXPIRED'] as const) {
       }),
     )
     const input = showRoute('/', client)
-    await screen.findByRole('heading', { name: '암호 바꾸기' })
+    await screen.findByRole('heading', { name: '암호 변경' })
     await input.type(screen.getByLabelText('새 암호', { exact: true }), 'abcd1234')
     await input.type(screen.getByLabelText('새 암호 확인'), 'abcd1234')
     await input.click(screen.getByRole('button', { name: '저장' }))
@@ -1965,7 +1960,7 @@ test('창으로 돌아왔을 때 제한 세션이 만료되면 변경 대신 만
     }),
   )
   const input = showRoute('/', client)
-  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await screen.findByRole('heading', { name: '암호 변경' })
   expect(screen.getByLabelText('새 암호', { exact: true })).toBeVisible()
   alive = false
   await act(async () => {
@@ -2010,7 +2005,7 @@ test('만료 화면의 로그인으로가 실패하면 안내 상자 아래에 �
     ),
   )
   const input = showRoute('/')
-  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await screen.findByRole('heading', { name: '암호 변경' })
   await input.type(screen.getByLabelText('새 암호', { exact: true }), 'abcd1234')
   await input.type(screen.getByLabelText('새 암호 확인'), 'abcd1234')
   await input.click(screen.getByRole('button', { name: '저장' }))
@@ -2071,7 +2066,7 @@ test('제한 세션 만료 안내는 창으로 두 번 돌아와도 남는다', 
     }),
   )
   const input = showRoute('/')
-  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await screen.findByRole('heading', { name: '암호 변경' })
   await input.type(screen.getByLabelText('새 암호', { exact: true }), 'abcd1234')
   await input.type(screen.getByLabelText('새 암호 확인'), 'abcd1234')
   await input.click(screen.getByRole('button', { name: '저장' }))
@@ -2112,7 +2107,7 @@ test('임시 암호 만료 뒤 세션을 다시 조회해도 만료 안내를 �
     ),
   )
   const input = showRoute('/')
-  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await screen.findByRole('heading', { name: '암호 변경' })
   await input.type(screen.getByLabelText('새 암호', { exact: true }), 'abcd1234')
   await input.type(screen.getByLabelText('새 암호 확인'), 'abcd1234')
   await input.click(screen.getByRole('button', { name: '저장' }))
@@ -2159,7 +2154,7 @@ test('만료 화면에서 로그아웃 응답을 기다리는 동안 창으로 �
     }),
   )
   const input = showRoute('/')
-  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await screen.findByRole('heading', { name: '암호 변경' })
   await input.type(screen.getByLabelText('새 암호', { exact: true }), 'abcd1234')
   await input.type(screen.getByLabelText('새 암호 확인'), 'abcd1234')
   await input.click(screen.getByRole('button', { name: '저장' }))
@@ -2261,7 +2256,7 @@ test('입력 이벤트 없이 DOM에 넣은 새 암호로 첫 로그인 암호�
     }),
   )
   showRoute('/')
-  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await screen.findByRole('heading', { name: '암호 변경' })
   const newField = screen.getByLabelText<HTMLInputElement>('새 암호', { exact: true })
   const confirmField = screen.getByLabelText<HTMLInputElement>('새 암호 확인')
   newField.value = 'abcd1234'
@@ -2289,7 +2284,7 @@ test('새 암호를 고쳐 확인 값과 같아지면 확인 불일치 오류를
     }),
   )
   const input = showRoute('/')
-  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await screen.findByRole('heading', { name: '암호 변경' })
   const newField = screen.getByLabelText('새 암호', { exact: true })
   const confirmField = screen.getByLabelText('새 암호 확인')
   await input.type(newField, 'abcd1234')
@@ -2386,7 +2381,7 @@ test('암호 저장 요청 중에는 저장과 로그아웃 버튼이 비활성�
     }),
   )
   const input = showRoute('/')
-  await screen.findByRole('heading', { name: '암호 바꾸기' })
+  await screen.findByRole('heading', { name: '암호 변경' })
   await input.type(screen.getByLabelText('새 암호', { exact: true }), 'abcd1234')
   await input.type(screen.getByLabelText('새 암호 확인'), 'abcd1234')
   await input.click(screen.getByRole('button', { name: '저장' }))
@@ -2477,7 +2472,7 @@ test('일반 암호 변경은 현재·새·확인 순서와 안내를 보이고 
   const confirmField = form.getByLabelText('새 암호 확인')
   expect(current.compareDocumentPosition(newField) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(newField.compareDocumentPosition(confirmField) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  expect(form.getByRole('button', { name: '암호 바꾸기' })).toBeVisible()
+  expect(form.getByRole('button', { name: '암호 변경' })).toBeVisible()
   expect(form.getByText('현재 암호를 모르면 관리자에게 재설정을 요청하세요.')).toBeVisible()
   expect(form.getByText('8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.')).toBeVisible()
   expect(newField).toHaveAccessibleDescription('8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.')
@@ -2485,7 +2480,7 @@ test('일반 암호 변경은 현재·새·확인 순서와 안내를 보이고 
   await input.type(current, 'old-pass1')
   await input.type(newField, 'bad')
   await input.type(confirmField, 'different')
-  await input.click(form.getByRole('button', { name: '암호 바꾸기' }))
+  await input.click(form.getByRole('button', { name: '암호 변경' }))
   expect(await form.findByText('암호 조건을 모두 충족해 주세요.')).toBeVisible()
   expect(form.getByText('새 암호와 암호 확인이 일치하지 않습니다.')).toBeVisible()
   expect(newField).toHaveFocus()
@@ -2499,7 +2494,7 @@ test('일반 암호 변경은 현재·새·확인 순서와 안내를 보이고 
   expect(confirmField).toHaveFocus()
 
   await input.type(confirmField, 'x')
-  await input.click(form.getByRole('button', { name: '암호 바꾸기' }))
+  await input.click(form.getByRole('button', { name: '암호 변경' }))
   expect(await form.findByText('새 암호와 암호 확인이 일치하지 않습니다.')).toBeVisible()
   expect(confirmField).toHaveFocus()
   expect(changes).toBe(0)
@@ -2524,7 +2519,7 @@ test('현재 암호 오류는 현재 암호 입력에 연결하고 고치면 지
   await input.type(current, 'wrong-old')
   await input.type(form.getByLabelText('새 암호', { exact: true }), 'abcd1234')
   await input.type(form.getByLabelText('새 암호 확인'), 'abcd1234')
-  await input.click(form.getByRole('button', { name: '암호 바꾸기' }))
+  await input.click(form.getByRole('button', { name: '암호 변경' }))
   const error = await form.findByText('현재 암호가 올바르지 않습니다.')
   expect(error).toHaveAttribute('role', 'alert')
   expect(current).toHaveAttribute('aria-invalid', 'true')
@@ -2559,7 +2554,7 @@ test('INVALID_PAYLOAD는 현재 암호가 1,024자를 넘을 때만 현재 암�
   const confirmField = form.getByLabelText('새 암호 확인')
   await input.type(newField, 'abcd1234')
   await input.type(confirmField, 'abcd1234')
-  const button = form.getByRole('button', { name: '암호 바꾸기' })
+  const button = form.getByRole('button', { name: '암호 변경' })
 
   const atLimit = '\u{1F600}'.repeat(1024)
   fireEvent.change(current, { target: { value: atLimit } })
@@ -2612,7 +2607,7 @@ test('암호 변경을 같은 순간 두 번 제출하면 한 번만 보내고 �
   await input.type(form.getByLabelText('현재 암호'), 'old-pass1')
   await input.type(form.getByLabelText('새 암호', { exact: true }), 'abcd1234')
   await input.type(form.getByLabelText('새 암호 확인'), 'abcd1234')
-  const button = form.getByRole('button', { name: '암호 바꾸기' })
+  const button = form.getByRole('button', { name: '암호 변경' })
   button.focus()
   await act(async () => {
     fireEvent.click(button)

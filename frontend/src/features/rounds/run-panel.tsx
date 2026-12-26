@@ -17,7 +17,7 @@ import type { Attempt, RoundViewCase, RunDetail, Step } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { StatusMark, VerdictMark } from '@/domain/attempt-marks'
 import { attemptState, stateLabels } from '@/domain/attempt-state'
-import { effortName, helpLink, hostLabel, osLabel } from '@/domain/environment'
+import { effortName, helpLink, hostLabel } from '@/domain/environment'
 import { useEnvironment } from '@/domain/environment-context'
 import { Highlight } from '@/domain/highlight'
 import { offlineButton } from '@/domain/offline-button'
@@ -695,8 +695,8 @@ function Notice({ detail, mine, cleanupButton }: { detail: RunDetail; mine: bool
   const notice = endNotice(detail, mine)
   return (
     <Alert variant={notice.tone}>
-      <AlertTitle>{notice.title}</AlertTitle>
-      <EndedBy actor={notice.actor} at={notice.at} reason={notice.reason} />
+      {notice.title && <AlertTitle>{notice.title}</AlertTitle>}
+      <EndedBy actor={notice.actor} at={notice.at} reason={notice.reason} action={notice.action} />
       {notice.what && <p>{notice.what}</p>}
       {notice.next && (
         <p>
@@ -840,15 +840,14 @@ function Environment({ detail }: { detail: RunDetail }) {
   const { name, revision, requestedModel, reasoningEffort } = profiles.tc
   const rows: [string, string | false | null | undefined][] = [
     ['실행자', detail.attempt.requesterName],
-    ['담당 PC', detail.deviceName],
-    ['호스트 OS', assignment && osLabel(assignment.os)],
-    ['플랫폼', assignment && hostLabel(assignment.os, assignment.arch)],
-    ['실행 ID', detail.launchId],
-    ['TC 저장 버전', String(detail.tcRevision)],
     [
       '프로필',
-      `${name} · 저장 버전 ${revision} · 요청 모델 ${requestedModel} · 요청 추론 강도 ${effortName(reasoningEffort)}`,
+      `${name} · rev.${revision} · 요청 모델 ${requestedModel} · 요청 추론 강도 ${effortName(reasoningEffort)}`,
     ],
+    ['TC 저장 버전', `rev.${detail.tcRevision}`],
+    ['담당 PC', detail.deviceName],
+    ['운영체제', assignment && hostLabel(assignment.os, assignment.arch)],
+    ['실행 ID', detail.launchId],
     ['실제 모델', actualModel(detail.attempt, detail.observations, requestedModel)],
   ]
   return (

@@ -14,6 +14,7 @@ import {
   unknownValue,
   waitingForPc,
 } from '@/domain/environment'
+import { objectParticle, pcObjectParticle } from '@/domain/korean-particle'
 
 export type Profile = SavedProfile | UnsetProfile
 
@@ -152,22 +153,9 @@ export function accountBlock(targets: string[]): RunBlock | null {
   }
 }
 
-/** 영문과 숫자는 읽는 소리로 받침을 가린다. */
-export function objectParticle(word: string) {
-  const last = word.slice(-1)
-  const code = last.charCodeAt(0)
-  const closed = code >= 0xac00 && code <= 0xd7a3 ? (code - 0xac00) % 28 > 0 : /[lmnr013678]/i.test(last)
-  return closed ? '을' : '를'
-}
-
-/** PC 이름 뒤의 조사다. MacBook(맥북)·Laptop(랩톱)처럼 k·p·t로 끝나는 영문 이름은 받침으로 읽는다. */
-export function deviceParticle(name: string) {
-  return /[kpt]$/i.test(name) ? '을' : objectParticle(name)
-}
-
 /** 기록만 바꿔서는 끝나지 않는 프로그램을 끝내는 방법이다. */
 export function restartToEnd(pc: string) {
-  return `PC를 쓸 수 있으면 ${pc}${deviceParticle(pc)} 다시 시작해 끝내세요. 그 PC의 다른 실행도 멈춥니다.`
+  return `PC를 쓸 수 있으면 ${pc}${pcObjectParticle(pc)} 다시 시작해 끝내세요. 그 PC의 다른 실행도 멈춥니다.`
 }
 
 /** 거절 사유를 쓸 때의 프로필이다. 접수 요청에 보낸 값을 그대로 쓴다. */

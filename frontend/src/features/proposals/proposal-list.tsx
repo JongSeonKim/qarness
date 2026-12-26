@@ -5,6 +5,7 @@ import { type MouseEvent, useEffect, useRef } from 'react'
 
 import { proposalList } from '@/api/proposals'
 import type { ProjectView } from '@/api/schema.gen'
+import { noProject } from '@/domain/project-messages'
 import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/ui/empty'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
@@ -74,6 +75,7 @@ function FailureNotice({
 
 export function ProposalsPage({
   userId,
+  isAdmin,
   search,
   change,
   project,
@@ -83,6 +85,7 @@ export function ProposalsPage({
   missingProject,
 }: {
   userId: string
+  isAdmin: boolean
   search: ProposalSearch
   change: (next: ProposalSearch) => void
   project: ProjectView | null
@@ -145,11 +148,15 @@ export function ProposalsPage({
 
   return (
     <section ref={container} tabIndex={-1} className="stack flex-1 outline-none focus-visible:outline-none">
-      <h1>Agent 제안</h1>
+      <h1>제안</h1>
       {projectsLoading && <p role="status">프로젝트를 불러오는 중</p>}
       {!!projectsError && <p role="alert">{proposalError(projectsError)}</p>}
-      {!missingProject && projects?.length === 0 && <p>접근할 수 있는 프로젝트가 없습니다.</p>}
-      {missingProject && (
+      {projects?.length === 0 && (
+        <p>
+          {noProject(isAdmin)} {isAdmin && <Link to="/admin/projects/new">프로젝트 만들기</Link>}
+        </p>
+      )}
+      {missingProject && projects?.length !== 0 && (
         <Empty className="border border-solid">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -245,7 +252,7 @@ export function ProposalsPage({
                     <EmptyMedia variant="icon">
                       <InboxIcon aria-hidden="true" />
                     </EmptyMedia>
-                    <EmptyTitle>대기 중인 Agent 제안이 없습니다.</EmptyTitle>
+                    <EmptyTitle>대기 중인 제안이 없습니다.</EmptyTitle>
                     <EmptyDescription>
                       {entity === 'tool'
                         ? '현재 등록된 Tool은 Tool 목록에서 확인할 수 있습니다.'
