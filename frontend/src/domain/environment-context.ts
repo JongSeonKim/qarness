@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react'
 
+import { AccountError } from '@/api/accounts'
 import type { EnvironmentView, SavedProfile } from '@/api/schema.gen'
 
 /** 끊김 안내의 id다. 끊겨서 막은 조작은 `aria-describedby`로 이 안내를 가리킨다. */
@@ -33,6 +34,11 @@ export function useEnvironment() {
   const store = useContext(EnvironmentContext)
   if (!store) throw new Error('EnvironmentProvider 밖에서는 실행 환경을 읽을 수 없습니다.')
   return store
+}
+
+/** 서버는 권한이 없어도, 탭의 계정이 세션과 달라도 FORBIDDEN으로 답한다. 계정이 바뀌었는지 세션을 다시 읽는다. */
+export function confirmSession(error: unknown, reloadSession: () => Promise<unknown>) {
+  if (error instanceof AccountError && error.code === 'FORBIDDEN') void reloadSession().catch(() => undefined)
 }
 
 /** 서버 연결이 끊긴 동안 쓰기를 막을지 판단한다. */

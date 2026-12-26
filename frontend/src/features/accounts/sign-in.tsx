@@ -12,10 +12,22 @@ import { useRetryCountdown } from '@/ui/use-retry-countdown'
 type Notice = { kind: 'danger'; message: string } | { kind: 'warning'; message: string } | { kind: 'rate-limited' }
 
 /** 로그인 폼과 오류 안내다. `fixedEmail`을 주면 그 계정으로만 다시 로그인한다. */
-export function SignInForm({ fixedEmail, onSignedIn }: { fixedEmail?: string; onSignedIn: () => Promise<void> }) {
+export function SignInForm({
+  fixedEmail,
+  locked = false,
+  onPendingChange,
+  onSignedIn,
+}: {
+  fixedEmail?: string
+  /** 보내는 중이 아니어도 잠근다. */
+  locked?: boolean
+  onPendingChange?: (pending: boolean) => void
+  onSignedIn: () => Promise<void>
+}) {
   const [email, setEmail] = useState('')
   const [notice, setNotice] = useState<Notice | null>(null)
-  const [pending, setPending] = useState(false)
+  const [sending, setSending] = useState(false)
+  const pending = sending || locked
   const { remaining, start: startCountdown, reset: resetCountdown } = useRetryCountdown()
   const passwordInput = useRef<HTMLInputElement>(null)
   const noticeBox = useRef<HTMLDivElement>(null)
@@ -29,18 +41,24 @@ export function SignInForm({ fixedEmail, onSignedIn }: { fixedEmail?: string; on
     else noticeBox.current?.focus()
   })
 
+  function mark(value: boolean) {
+    setSending(value)
+    onPendingChange?.(value)
+  }
+
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
     const data = new FormData(form)
     const submittedEmail = formText(data, 'email')
     const submittedPassword = formText(data, 'password')
-    setPending(true)
+    mark(true)
     setNotice(null)
     resetCountdown()
     setEmail(submittedEmail)
     try {
-      await login({ email: submittedEmail, password: submittedPassword })
+      // 기다리는 사이 이 탭의 계정이 바뀌었으면 늦은 답으로 화면을 바꾸지 않는다.
+      if (!(await login({ email: submittedEmail, password: submittedPassword }))) return
       form.reset()
       await onSignedIn()
     } catch (error) {
@@ -68,7 +86,7 @@ export function SignInForm({ fixedEmail, onSignedIn }: { fixedEmail?: string; on
         focusAfterRender.current = 'password'
       }
     } finally {
-      setPending(false)
+      mark(false)
     }
   }
 

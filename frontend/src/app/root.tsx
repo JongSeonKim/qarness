@@ -1,6 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { Outlet, useRouterState } from '@tanstack/react-router'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import {
@@ -51,7 +51,17 @@ export function Root() {
   })
   const help = path === '/settings/help'
   const skipSession = help && servedPublicHelp && !mayRestoreSession()
-  const { query: session, refresh, reload, expire, resume, discard, signOut } = useSession(!skipSession)
+  const {
+    query: session,
+    refresh,
+    reload,
+    expire,
+    resume,
+    confirmAccess,
+    readAgain,
+    discard,
+    signOut,
+  } = useSession(!skipSession)
   const [logoutError, setLogoutError] = useState(false)
   const [logoutPending, setLogoutPending] = useState(false)
   const expiredNotice = useRef<HTMLDivElement>(null)
@@ -92,12 +102,13 @@ export function Root() {
     return () => window.removeEventListener('pageshow', restore)
   }, [help, refresh, session.data, skipSession])
 
-  // 서버에 닿지 않을 뿐이면 들어와 있던 화면을 두고, 끊김 안내는 셸이 보인다.
-  const keepScreen = session.data?.state === 'full' && isUnreachable(session.error)
+  // 서버에 닿지 않을 뿐이면 들어와 있던 화면을 두고, 끊김 안내는 셸이 보인다. 덮은 화면은 어떻게 실패해도 둔다.
+  const keepScreen = session.data?.state === 'full' && (!!session.data.ended || isUnreachable(session.error))
   const current = !session.isPending && (!session.isError || keepScreen) ? session.data : undefined
   // 세션의 계정이 이 탭의 계정과 다르면 비공개 화면을 열지 않는다.
-  const ended = current?.state === 'full' && current.ended === true
-  const user = current?.state === 'full' && (ended || tabUser() === current.user.id) ? current.user : null
+  const cover = current?.state === 'full' ? current.ended : undefined
+  const ended = cover !== undefined
+  const user = current?.state === 'full' && (cover === 'expired' || tabUser() === current.user.id) ? current.user : null
 
   // 이전 계정의 화면이 내려간 뒤에 지운다. 화면이 떠 있을 때 지우면 그 화면이 다시 읽는다.
   const screenGone = current !== undefined && !user
@@ -112,13 +123,29 @@ export function Root() {
     // 다른 탭에서 로그인하면 누구인지 읽는다. 같은 계정이면 이어 쓰고, 다른 계정이면 입력을 버린다.
     return onSessionKnown(() => void reload())
   }, [ended, reload])
+  const confirming = cover === 'confirming' && !!user
+  const [accessUnread, setAccessUnread] = useState(false)
+  const readAccess = useEffectEvent(confirmAccess)
+  useEffect(() => {
+    if (!confirming) return
+    let left = false
+    void readAccess().then((read) => {
+      if (!left) setAccessUnread(!read)
+    })
+    return () => {
+      left = true
+      setAccessUnread(false)
+    }
+  }, [confirming])
+  // 로그인은 됐지만 세션이나 권한을 읽지 못했다.
+  const unread = confirming ? accessUnread : session.isError && !!user && tabUser() === user.id
   const covered = useRef(false)
   useEffect(() => {
     if (covered.current && resumed) {
       returnFocus(lastFocused.current)
       const unsent = takeUnsent()
       if (unsent) toast(unsentNotices[unsent])
-      // 그사이 권한이 사라졌을 수 있어 열린 화면을 모두 다시 읽는다.
+      // 덮은 동안 바뀌었을 수 있어 열린 화면을 모두 다시 읽는다.
       void client.invalidateQueries({ predicate: ({ queryKey }) => !isSessionKey(queryKey) }, { cancelRefetch: false })
     }
     covered.current = ended
@@ -196,7 +223,19 @@ export function Root() {
   return (
     <>
       <Shell user={user} pathname={path} ended={ended} />
-      {ended && <Relogin email={user.email} onSignedIn={() => resume(user.id)} onSwitch={() => void discard()} />}
+      {ended && (
+        <Relogin
+          email={user.email}
+          confirming={confirming}
+          unread={unread}
+          onSignedIn={() => resume(user.id)}
+          onSwitch={() => void discard()}
+          onRetry={async () => {
+            const read = await readAgain()
+            if (confirming) setAccessUnread(!read)
+          }}
+        />
+      )}
     </>
   )
 }

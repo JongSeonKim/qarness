@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AccountError, noteUnsent } from '@/api/accounts'
 import { catalogDetailQueryKey, catalogError } from '@/api/catalog'
 import type { ProjectView } from '@/api/schema.gen'
+import { confirmSession, useEnvironment } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
@@ -360,6 +361,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
 }) {
   const client = useQueryClient()
   const navigate = useNavigate()
+  const { reloadSession } = useEnvironment()
   const formRef = useRef<HTMLFormElement>(null)
   const headingRef = useRef<HTMLElement>(null)
   const compareButton = useRef<HTMLButtonElement>(null)
@@ -453,6 +455,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
     const stale = error instanceof AccountError && error.code === 'STALE_REVISION'
     if (stale) void invalidate()
     if (!mounted.current || noteUnsent(error, creating ? 'create' : 'save')) return
+    confirmSession(error, reloadSession)
     const handled = stale ? beginConflict() : (onError?.(error) ?? false)
     if (!handled) {
       setActionError(error)

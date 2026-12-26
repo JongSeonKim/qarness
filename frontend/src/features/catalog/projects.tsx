@@ -3,7 +3,7 @@ import { Link, useNavigate } from '@tanstack/react-router'
 import { ChevronLeft, Clock, InboxIcon, type LucideIcon, Search, TriangleAlert } from 'lucide-react'
 import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 
-import { AccountError, isSessionExpired, noteUnsent } from '@/api/accounts'
+import { AccountError, isSessionExpired, keepsAccount, noteUnsent, tabUser, type UnsentAction } from '@/api/accounts'
 import {
   catalogError,
   createProject,
@@ -15,6 +15,7 @@ import {
 } from '@/api/catalog'
 import type { ManagedProject, ProjectDetail, TargetInput } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
+import { confirmSession, useEnvironment } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
@@ -23,6 +24,7 @@ import { formText, lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
+import { useMountedRef } from '@/ui/use-mounted-ref'
 
 import { CategoryCard } from './category-card'
 
@@ -236,16 +238,23 @@ export function NewProject({ userId }: { userId: string }) {
   const [dirty, setDirty] = useState(false)
   const container = useRef<HTMLDivElement>(null)
   const submitting = useRef(false)
+  const mounted = useMountedRef()
+  const { reloadSession } = useEnvironment()
+  /** 지금 보내는 쓰기다. */
+  const sending = useRef<UnsentAction>('create')
   const action = useMutation({
     mutationFn: async (form: FormData) => {
       let id = created
       if (id === null) {
         id = (await createProject({ name: formText(form, 'name'), key: formText(form, 'key') })).id
         setCreated(id)
+        sending.current = 'save'
         void client.invalidateQueries({ queryKey: projectList(userId).queryKey })
       }
       const url = formText(form, 'url').trim()
       if (url) {
+        // 만드는 사이 이 탭의 계정이 바뀌었으면 그 계정으로 이어 보내지 않는다.
+        if (tabUser() !== userId) throw new AccountError('SESSION_EXPIRED', 0, 401)
         await saveTargets(id, {
           expectedVersion: 0,
           targets: [{ name: formText(form, 'target'), url, kind: 'none' }],
@@ -255,9 +264,12 @@ export function NewProject({ userId }: { userId: string }) {
       return id
     },
     onSuccess: async (id) => {
+      if (!mounted.current || !keepsAccount(userId)) return
       await navigate({ to: '/admin/projects/$projectId', params: { projectId: id }, ignoreBlocker: true })
     },
-    onError: (error) => noteUnsent(error, created === null ? 'create' : 'save'),
+    onError: (error) => {
+      if (!noteUnsent(error, sending.current)) confirmSession(error, reloadSession)
+    },
     onSettled: () => {
       submitting.current = false
     },
@@ -398,6 +410,7 @@ function Targets({
   const [draft, setDraft] = useState<TargetsDraft | null>(null)
   const [conflict, setConflict] = useState<TargetsConflict | null>(null)
   const [accountOpen, setAccountOpen] = useState<number | null>(null)
+  const { reloadSession } = useEnvironment()
   const submitting = useRef(false)
   const reloading = useRef(false)
   const mounted = useRef(true)
@@ -444,6 +457,7 @@ function Targets({
     },
     onError: (error, body) => {
       if (noteUnsent(error, 'save')) return
+      confirmSession(error, reloadSession)
       if (!(error instanceof AccountError) || error.code !== 'STALE_REVISION') return
       void client.invalidateQueries({ queryKey: projectDetail(userId, item.id).queryKey })
       if (!mounted.current) return
@@ -727,7 +741,9 @@ export function ProjectEditor({
       void client.invalidateQueries({ queryKey: detailKey })
       void client.invalidateQueries({ queryKey: projectList(userId).queryKey })
     },
-    onError: (error) => noteUnsent(error, 'save'),
+    onError: (error) => {
+      if (!noteUnsent(error, 'save')) confirmSession(error, reloadSession)
+    },
   })
   const failed = query.isError
   const fatal = failed && denied

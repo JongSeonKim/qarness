@@ -20,7 +20,7 @@ const knownSessionKey = 'qarness-web:session-reviewed'
  * `unannounced`는 쓰기가 만료로 거절돼 지웠고 세션을 다시 읽으라고 아직 알리지 않은 것이다.
  */
 let cleared: false | 'announced' | 'unannounced' = false
-/** 이 탭의 계정을 새로 정한 횟수다. 그 전에 보낸 요청의 만료 응답은 지금 계정에 적용하지 않는다. */
+/** 이 탭의 계정을 새로 정하거나 버린 횟수다. 그 전에 보낸 요청의 만료와 로그인 응답은 지금 계정에 적용하지 않는다. */
 let generation = 0
 
 export function mayRestoreSession() {
@@ -45,13 +45,13 @@ export function tabUser() {
   return sessionStorage.getItem(tabUserKey)
 }
 
-/** 만료된 뒤에도 화면을 두어 지킬 입력이다. 저장하지 않은 입력이 있는 화면마다 하나씩 둔다. */
-const protectedInputs = new Set<symbol>()
+/** 만료된 뒤에도 화면을 두어 지킬 입력과 그 입력을 쓴 계정이다. 저장하지 않은 입력이 있는 화면마다 하나씩 둔다. */
+const protectedInputs = new Map<symbol, string | null>()
 
 /** 이 화면에 저장하지 않은 입력이 있음을 알린다. 돌려준 함수를 부르면 거둔다. */
 export function protectInput() {
   const token = Symbol('input')
-  protectedInputs.add(token)
+  protectedInputs.set(token, tabUser())
   return () => void protectedInputs.delete(token)
 }
 
@@ -86,13 +86,20 @@ export function isInputHeld() {
   return hold?.open ?? false
 }
 
+/** 이 탭의 계정이 `userId`다. 그 계정의 입력을 지키며 다시 로그인하기를 기다리는 동안도 그렇다. */
+export function keepsAccount(userId: string) {
+  return tabUser() === userId || (isInputHeld() && hold?.userId === userId)
+}
+
 /** 기다림을 끝낸다. 기다리던 계정으로 로그인했으면 멈춘 조회를 보내고, 아니면 모두 거절한다. */
 export function settleHold(userId: string | null) {
   if (!hold?.open) return
   const resumed = hold.userId === userId
   hold.open = false
   hold.settle(resumed)
-  if (!resumed) hold = null
+  if (resumed) return
+  hold = null
+  generation += 1
 }
 
 /** 쓰기가 만료로 거절됐고 입력을 지키는 중이면 맡아 둔다. 맡았으면 화면은 따로 알리지 않는다. */
@@ -114,7 +121,9 @@ async function waitForLogin(waiting: Hold, signal: AbortSignal | undefined) {
   const cancelled = new Promise<never>((_, reject) => {
     signal?.addEventListener('abort', () => reject(signal.reason as Error), { once: true })
   })
-  if (!(await Promise.race([waiting.resumed, cancelled]))) throw new AccountError('SESSION_EXPIRED', 0, 401)
+  const resumed = await Promise.race([waiting.resumed, cancelled])
+  // 그사이 다른 계정이 로그인했으면 그 계정으로 보내지 않는다.
+  if (!resumed || tabUser() !== waiting.userId) throw new AccountError('SESSION_EXPIRED', 0, 401)
 }
 
 export function resetTabUserPage() {
@@ -141,6 +150,9 @@ function adoptTabUser(userId: string) {
   if (cleared && !(hold?.open && hold.userId === userId)) return
   setTabUser(userId)
 }
+
+/** 로그아웃의 답을 기다리는 동안이다. */
+let signingOut: Promise<void> | null = null
 
 let readRefused: (() => void) | null = null
 
@@ -230,16 +242,19 @@ async function send(
   })
   if (!response.ok) {
     const error = (await response.json().catch(() => null)) as ContractError | null
+    const expired = error?.code === 'SESSION_EXPIRED'
+    // 로그아웃을 눌렀으면 만료로 다루지 않고 그 답을 기다린다. 로그아웃하지 못했을 때만 만료로 처리한다.
+    if (expired && signingOut && path !== '/session') await signingOut
     const current = sentIn === generation && user === tabUser()
-    if (error?.code === 'SESSION_EXPIRED' && !signal?.aborted && current) {
-      const held = user !== null && protectedInputs.size > 0
+    if (expired && !signal?.aborted && current) {
+      const held = user !== null && [...protectedInputs.values()].includes(user)
       forgetTabUser(user !== null && (method === 'GET' || held ? 'announced' : 'unannounced'))
       if (held) holdInput(user)
       // 세션 조회의 거절은 그 조회를 부른 쪽이 처리한다.
       if (read || (held && !identify)) readRefused?.()
     }
     // 함께 나간 조회가 만료를 화면에 알리면 입력하던 폼이 내려간다. 다시 로그인한 뒤 한 번 더 보낸다.
-    if (read && error?.code === 'SESSION_EXPIRED' && hold?.userId === user && sentIn <= hold.generation) {
+    if (read && expired && hold?.userId === user && sentIn <= hold.generation) {
       await waitForLogin(hold, signal)
       return send(path, method, body, signal, idempotencyKey)
     }
@@ -270,15 +285,27 @@ export async function consoleFile(path: string, signal: AbortSignal) {
   return response.blob()
 }
 
+/** 로그인한다. 답을 기다리는 사이 이 탭의 계정이 바뀌었거나 입력을 버렸으면 늦은 답을 버리고 `null`을 준다. */
 export async function login(input: Login) {
+  const sentIn = generation
   const result = await consoleRequest<LoginResult>('/login', 'POST', input)
+  if (sentIn !== generation) return null
   setTabUser(result.userId)
   return result
 }
 
 export async function logout() {
-  await consoleRequest<void>('/session', 'DELETE')
-  forgetTabUser('announced')
+  let answered!: () => void
+  signingOut = new Promise((resolve) => {
+    answered = resolve
+  })
+  try {
+    await consoleRequest<void>('/session', 'DELETE')
+    forgetTabUser('announced')
+  } finally {
+    signingOut = null
+    answered()
+  }
 }
 
 export async function me(signal: AbortSignal) {

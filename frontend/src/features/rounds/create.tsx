@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { type FormEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 
-import { AccountError, isInputHeld, noteUnsent, tabUser } from '@/api/accounts'
+import { AccountError, keepsAccount, noteUnsent, tabUser } from '@/api/accounts'
 import { createRound, options, refusedResend, roundKey, uncertain } from '@/api/rounds'
 import type { RoundCreate, RoundCreated, RoundOptions } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
@@ -204,7 +204,7 @@ function RoundForm({
     void sendAndPresent(client, user, request, reloadSession)
   }
   /** 화면을 떠났거나 계정이 바뀌었다. 입력을 지키며 다시 로그인하기를 기다리는 동안은 아니다. */
-  const gone = () => !active.current || (tabUser() !== user && !isInputHeld())
+  const gone = () => !active.current || !keepsAccount(user)
   async function send(request: Create) {
     setRetryWrite(null)
     submitting.current = true

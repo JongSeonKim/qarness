@@ -1,6 +1,14 @@
-import { type QueryClient, type QueryKey, queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  type Query,
+  type QueryClient,
+  type QueryKey,
+  queryOptions,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query'
 
-import { AccountError, isInputHeld, logout, me, settleHold, tabUser } from '@/api/accounts'
+import { decidesAccess } from '@/api/access-blocked'
+import { AccountError, isAccessDenied, isInputHeld, logout, me, settleHold, tabUser } from '@/api/accounts'
 import type { CurrentUser } from '@/api/schema.gen'
 import { forgetWorkload } from '@/api/workload'
 
@@ -9,15 +17,16 @@ const sessionKey = ['console-session'] as const
 export const isSessionKey = (queryKey: QueryKey) => queryKey[0] === sessionKey[0]
 
 type SessionData =
-  // `ended`는 세션이 끝났지만 쓰던 입력을 지키려고 화면을 두고 다시 로그인하기를 기다리는 것이다.
-  | { state: 'full'; user: CurrentUser; ended?: true }
+  // `ended`는 세션이 끝났지만 쓰던 입력을 지키려고 화면을 두고 덮은 것이다. `expired`는 다시 로그인하기를 기다리고,
+  // `confirming`은 같은 계정으로 로그인한 뒤 지금 권한을 확인한다.
+  | { state: 'full'; user: CurrentUser; ended?: 'expired' | 'confirming' }
   | { state: 'restricted' }
   | { state: 'anonymous' }
   | { state: 'expired' }
 
 export function currentSessionUserId(client: QueryClient) {
   const session = client.getQueryData<SessionData>(sessionKey)
-  return session?.state === 'full' && !session.ended ? session.user.id : null
+  return session?.state === 'full' && session.ended !== 'expired' ? session.user.id : null
 }
 
 export function clearAccountCaches(client: QueryClient) {
@@ -36,13 +45,17 @@ async function readSession({ signal, client }: { signal: AbortSignal; client: Qu
   const previous = client.getQueryData<SessionData>(sessionKey)
   try {
     const user = await me(signal)
-    if (!signal.aborted) settleHold(user.id)
-    return { state: 'full', user }
+    // 덮기 전 계정이 이 탭의 계정일 때만 이어 쓴다.
+    const same = tabUser() === user.id
+    if (!signal.aborted) settleHold(same ? user.id : null)
+    const shown = client.getQueryData<SessionData>(sessionKey)
+    const covered = same && shown?.state === 'full' && shown.ended && shown.user.id === user.id
+    return covered ? { state: 'full', user, ended: 'confirming' } : { state: 'full', user }
   } catch (error) {
     if (error instanceof AccountError) {
       if (error.code === 'SESSION_EXPIRED') {
         if (signal.aborted) throw error
-        if (isInputHeld() && previous?.state === 'full') return { ...previous, ended: true }
+        if (isInputHeld() && previous?.state === 'full') return { ...previous, ended: 'expired' }
         clearAccountCaches(client)
         return { state: previous?.state === 'restricted' || previous?.state === 'expired' ? 'expired' : 'anonymous' }
       }
@@ -75,7 +88,7 @@ export function useSession(enabled = true) {
     if (isInputHeld()) {
       await client.cancelQueries({ queryKey: sessionQuery.queryKey })
       client.setQueryData<SessionData>(sessionKey, (current) =>
-        current?.state === 'full' ? { ...current, ended: true } : current,
+        current?.state === 'full' ? { ...current, ended: 'expired' } : current,
       )
       // 다른 탭에서 이미 로그인했을 수 있다. 읽지 못하면 화면을 덮은 채 로그인을 기다린다.
       await readNow().catch(() => undefined)
@@ -107,8 +120,32 @@ export function useSession(enabled = true) {
       settleHold(null)
       return refresh()
     }
-    await readNow()
-    if (isInputHeld()) throw new AccountError('SESSION_EXPIRED', 0, 401)
+    // 로그인하기 전에 읽지 못한 것은 지우고, 이번에도 읽지 못하면 덮은 채 다시 읽게 한다.
+    client.setQueryData<SessionData>(sessionKey, (current) => current && { ...current })
+    await readNow().catch(() => undefined)
+    if (tabUser() !== userId && isInputHeld()) throw new AccountError('SESSION_EXPIRED', 0, 401)
+  }
+  /** 다시 로그인한 계정의 지금 권한을 확인하고 덮은 화면을 걷는다. 확인하지 못하면 덮어 둔 채 `false`를 준다. */
+  async function confirmAccess() {
+    // 사이드바의 건수만 정하는 받은 일은 화면의 접근과 무관하다.
+    const access = (query: Query) => decidesAccess(query) && query.queryKey[0] !== 'inbox'
+    await client.invalidateQueries({ predicate: access }, { cancelRefetch: false })
+    const unread = client
+      .getQueryCache()
+      .findAll({ type: 'active', predicate: access })
+      .some(({ state }) => state.fetchStatus === 'paused' || (state.status === 'error' && !isAccessDenied(state.error)))
+    if (unread) return false
+    client.setQueryData<SessionData>(sessionKey, (current) =>
+      current?.state === 'full' && current.ended === 'confirming' ? { state: 'full', user: current.user } : current,
+    )
+    return true
+  }
+  /** 덮은 화면에서 읽지 못한 세션이나 권한을 다시 읽는다. */
+  async function readAgain() {
+    const current = client.getQueryData<SessionData>(sessionKey)
+    if (current?.state === 'full' && current.ended === 'confirming') return confirmAccess()
+    await readNow().catch(() => undefined)
+    return true
   }
   /** 쓰던 입력을 버리고 로그인 화면을 연다. */
   async function discard() {
@@ -119,5 +156,5 @@ export function useSession(enabled = true) {
     await logout()
     await refresh()
   }
-  return { query: session, refresh, reload, confirmUserId, expire, resume, discard, signOut }
+  return { query: session, refresh, reload, confirmUserId, expire, resume, confirmAccess, readAgain, discard, signOut }
 }
