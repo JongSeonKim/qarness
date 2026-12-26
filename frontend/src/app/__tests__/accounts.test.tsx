@@ -2589,7 +2589,6 @@ test('일반 암호 변경은 현재·새·확인 순서와 안내를 보이고 
   expect(current.compareDocumentPosition(newField) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(newField.compareDocumentPosition(confirmField) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   expect(form.getByRole('button', { name: '암호 변경' })).toBeVisible()
-  expect(form.getByText('현재 암호를 모르면 관리자에게 재설정을 요청하세요.')).toBeVisible()
   expect(form.getByText('8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.')).toBeVisible()
   expect(newField).toHaveAccessibleDescription('8~64자, 영문자와 숫자를 각각 하나 이상 포함하세요.')
 

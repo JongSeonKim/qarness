@@ -13,6 +13,7 @@ import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
 import { lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
+import { PageHeader } from '@/ui/page-header'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { auditEventLabels, auditOutcomeLabels } from './audit-labels'
@@ -299,7 +300,11 @@ export function Audit({ userId, reloadSession }: { userId: string; reloadSession
     if (token === copySeq.current) setCopied({ text, seq: token })
   }
 
-  const header = <h1 className="flex h-8 items-center">감사 기록</h1>
+  const header = (
+    <PageHeader>
+      <h1>감사 기록</h1>
+    </PageHeader>
+  )
 
   if (forbidden) {
     return (

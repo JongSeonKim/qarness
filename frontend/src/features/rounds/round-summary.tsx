@@ -24,7 +24,7 @@ export function RoundSummaryLines({ row, grid }: { row: RoundView; grid: boolean
           PASS가 아닌 TC를 확인하고, 필요하면 다시 실행하세요.
         </Alert>
       )}
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex min-h-7 items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-muted-foreground text-xs leading-4">
             <strong className="text-foreground">TC {row.tcCount}</strong>
