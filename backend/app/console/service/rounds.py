@@ -45,13 +45,12 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
 
 
-# How many rounds the home screen chooses: the newest of all and the newest still open.
 _RECENT_ROUNDS = 3
 _OPEN_ROUNDS = 2
 
 
 async def _require_choosable(db: AsyncSession, owner: UUID, profile_id: UUID) -> None:
-    """The caller holds the owner's account lock, which every profile write takes first."""
+    # Every profile write takes the account lock held by the caller, so this read needs no profile lock.
     profile = await accounts.find_profile(db, owner, profile_id)
     if not judgement.choosable(profile.kind if profile else None):
         raise ContractFailureError('PROFILE_UNAVAILABLE')
@@ -110,10 +109,7 @@ def _round_view(
 
 
 async def _home(db: AsyncSession, actor: sessions.Principal, project_id: UUID, *, writable: bool) -> ExecutionView:
-    """The fixed home screen: the inbox, the newest rounds and the newest rounds still open.
-
-    The two sets of rounds are chosen apart, so that old open rounds are not hidden behind ended ones.
-    """
+    # Select open rounds separately so newer finished rounds cannot hide them.
     now = daemon_control.now_utc()
     recent = await rounds.recent_ids(db, project_id, _RECENT_ROUNDS)
     unfinished, open_count = await rounds.in_progress_ids(db, project_id, _OPEN_ROUNDS)
@@ -141,7 +137,6 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
     if query.screen == 'S3':
         return await _home(db, actor, project_id, writable=writable)
     rows = await rounds.read(db, project_id, query.search or '', query.round_id, round_no=query.round_no)
-    # The one round a detail screen reads, however the query named it.
     round_id = None if query.screen == 'S4' else rows[0].round_id
     # One moment for the whole response, so that the counts and the attempts read every PC the same way.
     now = daemon_control.now_utc()
@@ -149,7 +144,7 @@ async def view(db: AsyncSession, actor: sessions.Principal, project_id: UUID, qu
     if query.filter:
         rows = [row for row in rows if counted[row.round_id][0] == query.filter]
     found = await runs.round_attempts(db, round_id) if round_id else {}
-    # Refused before anything about the run is read: it has to be an attempt of this round.
+    # Check membership before loading details by run ID to prevent reads outside the authorized round.
     if query.run_id and not any(item.run_id == query.run_id for items in found.values() for item in items):
         raise ContractFailureError('NOT_FOUND')
     requesters = [item.requester_id for items in found.values() for item in items]
@@ -240,7 +235,7 @@ async def request_result(db: AsyncSession, actor: sessions.Principal, key: str) 
 async def restore_request(
     db: AsyncSession, actor: sessions.Principal, previous: replay.RoundResult, request: replay.Request
 ) -> RequestResult:
-    """Restore a stored request result after checking the actor may still read its project."""
+    # Recheck project access before replay. The actor may have lost it since the original request.
     return await _restore(db, actor, previous, request)
 
 
@@ -408,10 +403,7 @@ async def choose_profile(
     *,
     operation: str,
 ) -> ChosenProfile:
-    """Save the person's own choice for one role of a round.
-
-    It is a personal setting, so the round keeps its version and activity and nothing is signalled or audited.
-    """
+    # A personal choice must not advance the shared round version or trigger a round signal or audit.
     owner = identity.account_id
     async with request_transaction(factory) as db:
         await accounts.lock_accounts(db, [owner])

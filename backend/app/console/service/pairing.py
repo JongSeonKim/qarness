@@ -50,8 +50,6 @@ def _device(device: user_daemon.DeviceSummary) -> schema.PreviousDevice:
 
 @dataclass(frozen=True, slots=True)
 class _Impact:
-    """Work a replacement would stop or hand over, as read with the screen."""
-
     running: int = 0
     waiting: int = 0
     reviewing: int = 0

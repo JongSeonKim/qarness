@@ -36,10 +36,6 @@ async def recent_ids(db: AsyncSession, project_id: UUID, limit: int) -> list[UUI
 
 
 async def in_progress_ids(db: AsyncSession, project_id: UUID, limit: int) -> tuple[list[UUID], int]:
-    """The newest rounds that are in progress and how many there are, judged by newest attempts in one query.
-
-    A round is in progress while it is open and has no case, or a case whose newest attempt has not ended.
-    """
     newest = (
         select(Run.status).where(Run.case_id == RoundCase.id).order_by(Run.attempt.desc()).limit(1).scalar_subquery()
     )
@@ -136,7 +132,7 @@ async def lock_affected(db: AsyncSession, user: UUID, *, shared: Collection[UUID
 async def lock_round(
     db: AsyncSession, project: UUID, key: UUID, *, read: bool = False, key_share: bool = False
 ) -> None:
-    """FOR UPDATE by default, FOR NO KEY UPDATE with ``key_share`` and FOR SHARE with ``read``."""
+    # SQLAlchemy's key_share=True alone requests FOR NO KEY UPDATE on PostgreSQL.
     stmt = select(Round.id).where(Round.project_id == project, Round.id == key)
     await db.scalar(stmt.with_for_update(read=read, key_share=key_share))
 

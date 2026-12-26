@@ -48,8 +48,6 @@ TcReason = Literal[
     'tc_unknown',
 ]
 
-# Optional fields have a default and are left out of the response when not given.
-
 
 class TcExecution(WireOutput):
     state: Literal['ready', 'wait', 'blocked']

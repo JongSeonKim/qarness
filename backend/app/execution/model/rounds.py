@@ -41,7 +41,6 @@ class RoundCase(Base):
         UniqueConstraint('round_id', 'tc_id'),
         ForeignKeyConstraint(['project_id', 'round_id'], ['qa_round.project_id', 'qa_round.id']),
         ForeignKeyConstraint(['project_id', 'tc_id'], ['tc.project_id', 'tc.id']),
-        # Reads every attempt of one case across rounds.
         Index('ix_round_case_project_tc', 'project_id', 'tc_id'),
     )
     id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -60,8 +59,6 @@ class RoundAssignee(Base):
 
 
 class RoundProfile(Base):
-    """The added profile a person chose to run one role of a round with; no row means the built-in default."""
-
     __tablename__ = 'round_profile'
     __table_args__ = (CheckConstraint("role IN ('tc','review')", name='ck_round_profile_role'),)
     round_id: Mapped[UUID] = mapped_column(ForeignKey('qa_round.id'), primary_key=True)

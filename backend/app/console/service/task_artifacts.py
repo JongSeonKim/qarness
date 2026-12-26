@@ -1,4 +1,4 @@
-"""Compose artifact transactions with the signals and initial review they commit."""
+# Create the initial review with the verdict before signaling. No business locks may follow stream heads.
 
 from typing import TYPE_CHECKING
 

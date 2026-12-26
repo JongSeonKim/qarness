@@ -1,5 +1,3 @@
-"""Detect secrets in agent text and evidence files, mask them, and judge what a file may become."""
-
 import re
 import struct
 import zlib
@@ -111,18 +109,16 @@ _PC_REASON = re.compile(r'^[a-z][a-z0-9_]{0,63}$')
 
 @dataclass(frozen=True, slots=True)
 class FileVerdict:
-    """What became of one file: its state and, if it does not pass, why."""
-
     state: FileState
     reason: str | None
 
 
 class _DamagedError(Exception):
-    """A file that is not in the agreed form."""
+    pass
 
 
 class _UncheckedError(Exception):
-    """The compressed texts of one file inflate past the limit together."""
+    pass
 
 
 def _matches(text: str) -> list[tuple[str, int, int]]:
@@ -130,7 +126,6 @@ def _matches(text: str) -> list[tuple[str, int, int]]:
 
 
 def mask_text(text: str) -> str:
-    """Replace each secret value in the text with the mask, joining overlapping or touching spans."""
     spans: list[list[int]] = []
     for start, end in sorted((start, end) for _, start, end in _matches(text)):
         if spans and start <= spans[-1][1]:
@@ -147,7 +142,6 @@ def mask_text(text: str) -> str:
 
 
 def mask_body(body: dict[str, object]) -> dict[str, object]:
-    """Mask every string value in a stored result body, leaving keys as they are."""
     return cast('dict[str, object]', _mask_value(body))
 
 
@@ -216,7 +210,7 @@ def _png_chunk(raw: bytes, pos: int, seen: list[bytes]) -> tuple[bytes, bytes, i
 
 
 def _png_text(name: str, data: bytes, room: int | None) -> tuple[str | None, int | None]:
-    """Read one text chunk and take what it inflates from the room left, which is None once the limit is passed."""
+    # All compressed text chunks share one limit so splitting a payload cannot bypass it.
     keyword, zero, rest = data.partition(b'\0')
     if not zero:
         raise _DamagedError
@@ -260,7 +254,6 @@ def _png_texts(raw: bytes) -> list[str]:
 
 
 def classify_file(form: FileForm, raw: bytes) -> FileVerdict:
-    """Judge one file from its form and bytes, saying only its state and, when it does not pass, why."""
     if not raw:
         return FileVerdict('missing', 'empty')
     if form == 'png' and raw[:8] != _PNG_SIGNATURE:
@@ -286,10 +279,8 @@ def classify_file(form: FileForm, raw: bytes) -> FileVerdict:
 
 
 def check_size(declared: int, received: int) -> Literal['check', 'conflict']:
-    """Whether a file's bytes match the size its upload was opened with."""
     return 'check' if declared == received else 'conflict'
 
 
 def pc_fail_reason(reason: str) -> str:
-    """Keep a code-shaped failure reason the PC reported, and replace anything else."""
     return reason if _PC_REASON.fullmatch(reason) else 'reported_by_pc'

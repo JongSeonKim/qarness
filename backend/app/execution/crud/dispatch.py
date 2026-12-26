@@ -18,14 +18,10 @@ if TYPE_CHECKING:
 
     from backend.database import AsyncSession
 
-# Columns are selected rather than rows of the models, so that a second read sees what was committed in between.
+# Select columns so replanning after the round locks sees concurrent commits despite the ORM identity map.
 
 
 def _givable[S: Select](query: S, roles: Sequence[str]) -> S:
-    """Narrow a select of jobs to the work that may be given out now, whoever owns it.
-
-    Work of a finished round or of a round whose targets need a test account is no candidate.
-    """
     return (
         query
         .join(Run, Run.id == Job.run_id)
@@ -45,7 +41,6 @@ def _givable[S: Select](query: S, roles: Sequence[str]) -> S:
 async def queued(
     db: AsyncSession, owner_id: UUID, *, roles: Sequence[str], projects: Sequence[UUID] | None
 ) -> Sequence[Row[UUID, str, int, str | None, UUID, UUID, UUID, bool, dict[str, object] | None, bool]]:
-    """The owner's work that may be given out now, in queue order; work outside ``projects`` is left out."""
     earlier = aliased(Run)
     cleanup_held = exists(
         select(Closure.run_id)
@@ -77,13 +72,11 @@ async def queued(
 
 
 async def owners_with_queued(db: AsyncSession, owner_ids: Collection[UUID], *, roles: Sequence[str]) -> Sequence[UUID]:
-    """Which of these owners have work that may be given out now, in one query."""
     query = _givable(select(Job.owner_id).select_from(Job), roles).where(Job.owner_id.in_(owner_ids)).distinct()
     return (await db.scalars(query.order_by(Job.owner_id))).all()
 
 
 async def lock_rounds(db: AsyncSession, round_ids: Sequence[UUID]) -> None:
-    """FOR SHARE, in ID order."""
     await db.execute(select(Round.id).where(Round.id.in_(round_ids)).order_by(Round.id).with_for_update(read=True))
 
 
@@ -143,7 +136,6 @@ async def bump_run(db: AsyncSession, run_id: UUID) -> int:
 async def unstarted(
     db: AsyncSession, owner_id: UUID, generation: int
 ) -> Sequence[Row[UUID, UUID, int, dict[str, object], UUID]]:
-    """What this generation of the PC was given and not yet allowed to start, in queue order."""
     return (
         await db.execute(
             select(Job.id, Job.run_id, Assignment.no, Job.spec, Round.project_id)
@@ -166,10 +158,6 @@ async def unstarted(
 async def open_offers(
     db: AsyncSession, owner_id: UUID, *, before: int | None = None, job_id: UUID | None = None
 ) -> Sequence[Row[UUID, str, int, str | None, UUID, str, UUID, UUID]]:
-    """The owner's offers that are open and not yet allowed to start, with the run and round of each.
-
-    ``before`` keeps those of earlier generations of the PC, ``job_id`` the one of that job.
-    """
     query = (
         select(
             Job.id,
@@ -210,7 +198,7 @@ async def close_assignment(db: AsyncSession, job_id: UUID, no: int, now: datetim
 
 
 async def release_occupancy(db: AsyncSession, job_id: UUID, no: int, now: datetime) -> None:
-    # A slot freed earlier, when the run ended before its offer was closed, keeps that time.
+    # Closing an offer can follow an earlier release. Preserve the first release time and avoid a second wake.
     owner_id = await db.scalar(
         update(Occupancy)
         .where(Occupancy.job_id == job_id, Occupancy.assignment_no == no, Occupancy.released_at.is_(None))

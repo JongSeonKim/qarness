@@ -1,9 +1,3 @@
-"""The header chip's totals and job list, and the signal of a changed label.
-
-Only the person's own work in the projects they can read now is counted. Everything of one response is read from the
-caller's snapshot with a number of statements that does not depend on how much work there is.
-"""
-
 from typing import TYPE_CHECKING, cast
 
 import msgspec
@@ -36,9 +30,8 @@ async def read(
     cursor_key: bytes | None,
 ) -> schema.Workload:
     owner = actor.account.id
-    # The clock the PC's reports are stored and judged by.
     now = daemon_control.now_utc()
-    # Nothing is counted for someone who may not read QA work; a scope of nothing means every project.
+    # Start with an empty scope when QA access is missing. None would include every project.
     scope: list[UUID] | None = []
     if 'console.qa.read' in await sessions.effective_permissions(db, actor):
         scope = await sessions.project_scope(db, actor)
@@ -64,7 +57,7 @@ async def read(
     if query.view == 'summary':
         return shown
 
-    # A key answers only the session, access, PC and list order it was issued under.
+    # Bind page keys to the session, access, PC generation and list order so stale pages cannot mix with new ones.
     context = msgspec.json.encode([
         'qarness-web/workload-cursor/v1',
         instance_id,
@@ -76,10 +69,8 @@ async def read(
     ])
     after = None
     if query.page_after is not None:
-        # Only this server writes a payload that its signature accepts.
         payload = page_cursor.unseal(cursor_key, context, query.page_after)
         after = msgspec.json.decode(payload, type=open_work.Position)
-    # One more than a page says whether another one follows.
     found = await open_work.read(
         db, owner, readable, connection=surroundings.connection, after=after, limit=PAGE_SIZE + 1
     )
@@ -131,6 +122,6 @@ def _job(item: open_work.Work, project_name: str, case: tuple[str, str], slots: 
 
 
 async def signal_label(db: AsyncSession, project_id: UUID, *, tc_id: UUID | None = None, now: datetime) -> None:
-    """Tell everyone whose open work shows a renamed project or TC. No business row is locked after this."""
+    # Signal last to avoid acquiring business locks after personal stream heads.
     owners = await open_work.owners(db, project_id, tc_id=tc_id)
     await changes_crud.record_changes(db, [], set(), now, work={owner: {'label'} for owner in owners})

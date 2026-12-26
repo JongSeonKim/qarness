@@ -16,8 +16,6 @@ class StreamQuery(WireModel):
 
 
 class Change(WireOutput):
-    """One row of the change record; a column without a value is left out."""
-
     scope: Literal['project', 'self']
     seq: int
     type: str
@@ -42,10 +40,9 @@ class Reset(WireOutput):
 
 @dataclass(frozen=True, slots=True)
 class Message:
-    """One server-sent event; only a change carries the cursor to continue from."""
-
     event: Literal['change', 'heartbeat', 'reset']
     data: Change | Ping | Reset
+    # Only changes carry an ID. Browsers reuse the last event ID when reconnecting.
     id: str | None = None
 
     def encode(self) -> bytes:

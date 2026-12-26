@@ -22,7 +22,6 @@ if TYPE_CHECKING:
 
     from backend.database import AsyncSession
 
-# The one job that runs the TC itself.
 _TC_JOB = and_(Job.run_id == Run.id, Job.role == 'tc')
 _TC_PROFILE = and_(RunProfile.run_id == Run.id, RunProfile.role == 'tc')
 _OPEN_OFFER = and_(Assignment.job_id == Job.id, Assignment.closed_at.is_(None))
@@ -66,7 +65,6 @@ async def insert_run(db: AsyncSession, run: Run, steps: list[RunStep], profiles:
 
 
 def _cleaned_device() -> ScalarSelect:
-    """The PC name of the latest earlier attempt of the same case that a person cleaned up."""
     earlier, ended, worked = aliased(Run), aliased(Closure), aliased(Job)
     granted, given = aliased(Launch), aliased(Assignment)
     return (
@@ -85,7 +83,6 @@ def _cleaned_device() -> ScalarSelect:
 
 
 def _attempts(done: Collection[str]) -> Select:
-    """Attempts with their work, verdict or why they ended without one; ``done`` names the counted step outcomes."""
     step_done = (
         select(func.count())
         .select_from(RunStep)
@@ -117,14 +114,11 @@ def _attempts(done: Collection[str]) -> Select:
             Closure.cause,
             Job.state,
             Job.wait_reason,
-            # What the PC reports of the offer it holds now.
             Assignment.wait_reason.label('offer_wait_reason'),
             Stop.run_id.label('stop_run_id'),
             Stop.received_at.label('stop_received_at'),
             pending_files.label('pending_files'),
-            # Looked up only for an attempt that waits on a cleanup, which alone says it.
             case((Job.wait_reason == 'cleanup', _cleaned_device())).label('cleaned_device_name'),
-            # As frozen for the attempt at acceptance.
             RunProfile.snapshot['provider'].astext.label('tc_provider'),
         )
         .join(Run, Run.case_id == RoundCase.id)
@@ -139,13 +133,11 @@ def _attempts(done: Collection[str]) -> Select:
 
 
 async def round_runs(db: AsyncSession, round_id: UUID, done: Collection[str]) -> Sequence[Row]:
-    """Every attempt of the round in attempt order."""
     query = _attempts(done).where(RoundCase.round_id == round_id).order_by(Run.attempt)
     return (await db.execute(query)).all()
 
 
 async def latest_run_groups(db: AsyncSession, round_ids: Collection[UUID]) -> Sequence[Row]:
-    """The cases of the rounds, counted here by what their newest attempts read as; a case never run has no status."""
     newest = (
         select(Run.id, Run.status, Run.verdict, Run.requester_id)
         .where(Run.case_id == RoundCase.id)
@@ -176,7 +168,6 @@ async def latest_run_groups(db: AsyncSession, round_ids: Collection[UUID]) -> Se
 
 
 async def targets(db: AsyncSession, run_ids: Collection[UUID]) -> Sequence[Row]:
-    """The round, case and end of each run; a run that has not ended has no cause."""
     query = (
         select(
             Run.id.label('run_id'),
@@ -197,7 +188,6 @@ async def targets(db: AsyncSession, run_ids: Collection[UUID]) -> Sequence[Row]:
 
 
 async def waiting_by_project(db: AsyncSession, owner_id: UUID) -> Sequence[Row]:
-    """For each project, the owner's waiting run first in the queue and how many wait, in one row."""
     query = (
         select(
             RoundCase.project_id,
@@ -217,7 +207,6 @@ async def runs_by_id(db: AsyncSession, run_ids: Collection[UUID], done: Collecti
 
 
 async def latest_runs(db: AsyncSession, project_id: UUID) -> Sequence[Row]:
-    """The last accepted run of each TC that was ever run in the project, the larger run ID first on a tie."""
     query = (
         select(RoundCase.tc_id, Run.id.label('run_id'), Job.queued_at)
         .join(Run, Run.case_id == RoundCase.id)
@@ -237,10 +226,6 @@ async def case_history(
     after: tuple[datetime, UUID] | None,
     limit: int,
 ) -> Sequence[Row]:
-    """One page of every round's runs of the TC, the last accepted first, with what each run had frozen.
-
-    ``after`` is the position of the last row already read.
-    """
     chosen = (
         select(Run.id.label('run_id'), Job.id.label('job_id'), Job.queued_at)
         .select_from(RoundCase)
@@ -251,7 +236,6 @@ async def case_history(
     if after is not None:
         last = (literal(after[0], Job.queued_at.type), literal(after[1], Run.id.type))
         chosen = chosen.where(tuple_(Job.queued_at, Run.id) < tuple_(*last))
-    # Only the rows of the page are joined to what they show.
     page = chosen.order_by(Job.queued_at.desc(), Run.id.desc()).limit(limit).cte('page')
     query = (
         select(
@@ -315,10 +299,7 @@ async def run_profiles(db: AsyncSession, run_id: UUID) -> dict[str, dict[str, ob
 
 
 async def shown_offer(db: AsyncSession, job_id: UUID) -> Assignment | None:
-    """The offer that still names the job's PC.
-
-    An offer closed before the PC asked to start it or reported its end was taken back, and names no PC any more.
-    """
+    # A withdrawn offer with neither a decision nor a result no longer identifies the PC for this job.
     return await db.scalar(
         select(Assignment)
         .where(
@@ -340,7 +321,6 @@ async def count_runs(db: AsyncSession, requester_id: UUID, status: str) -> int:
 
 
 def _open_work(owner_id: UUID, projects: Sequence[UUID], *columns: ColumnElement[Any]) -> Select:
-    """The owner's open TC runs in ``projects``, one row for each job."""
     return (
         select(*columns)
         .select_from(Job)
@@ -351,7 +331,6 @@ def _open_work(owner_id: UUID, projects: Sequence[UUID], *columns: ColumnElement
 
 
 async def open_work_totals(db: AsyncSession, owner_id: UUID, projects: Sequence[UUID]) -> Row[int, int, int]:
-    """How many of the open runs are running, waiting and, of the waiting, reported as held by the PC."""
     waiting = Run.status == 'waiting'
     query = _open_work(
         owner_id,
@@ -371,11 +350,6 @@ async def open_work(
     after: tuple[bool, datetime, UUID] | None,
     limit: int,
 ) -> Sequence[Row]:
-    """One page of the open runs with what says where each stands, in one query.
-
-    Running ones come first, then each group from the oldest: a waiting one since it was queued and a running one since
-    it was allowed to start. ``after`` is that position of the last row already read.
-    """
     waiting = Run.status == 'waiting'
     since = case((waiting, Job.queued_at), else_=Launch.approved_at)
     chosen = _open_work(
@@ -384,7 +358,6 @@ async def open_work(
     if after is not None:
         last = (literal(after[0]), literal(after[1], Job.queued_at.type), literal(after[2], Job.id.type))
         chosen = chosen.where(tuple_(waiting, since, Job.id) > tuple_(*last))
-    # Only the rows of the page are joined to what they show.
     page = chosen.order_by(waiting, since, Job.id).limit(limit).cte('page')
     query = (
         select(
@@ -400,9 +373,7 @@ async def open_work(
             Round.name.label('round_name'),
             Round.project_id,
             RoundCase.tc_id,
-            # As frozen for the attempt at acceptance.
             RunProfile.snapshot['provider'].astext.label('provider'),
-            # What the PC reported of the offer it holds now.
             Assignment.daemon_state,
             Assignment.wait_reason.label('offer_wait_reason'),
             Launch.approved_at,
@@ -438,11 +409,7 @@ async def open_work_owners(db: AsyncSession, project_id: UUID, tc_id: UUID | Non
 
 
 async def raise_open_versions(db: AsyncSession, owner_id: UUID, *, unsettled_only: bool) -> Sequence[Row]:
-    """Raise the version of the owner's open runs with one statement, taking their rows in ID order.
-
-    ``unsettled_only`` keeps to the running ones with files the server still waits for. Returns each run's ID, project
-    and new version.
-    """
+    # Lock runs in ID order before updating them. Concurrent writers must acquire them in the same order.
     chosen = (
         select(Run.id, Round.project_id)
         .join(Job, _TC_JOB)
@@ -465,7 +432,6 @@ async def raise_open_versions(db: AsyncSession, owner_id: UUID, *, unsettled_onl
 
 
 async def unfinished_uses(db: AsyncSession, owner_id: UUID, provider: str, roles: tuple[str, ...]) -> bool:
-    """Whether a run that has not ended froze a profile of this provider for one of these roles."""
     found = await db.scalar(
         select(Run.id)
         .join(RunProfile, RunProfile.run_id == Run.id)
@@ -481,8 +447,6 @@ async def unfinished_uses(db: AsyncSession, owner_id: UUID, provider: str, roles
 
 
 async def step_results(db: AsyncSession, run_id: UUID, job_id: UUID) -> Sequence[Row]:
-    """What is kept of each step of the run, with the counts of its quarantined and missing files."""
-
     def files(state: str) -> ScalarSelect:
         return (
             select(func.count())
@@ -502,13 +466,11 @@ async def step_results(db: AsyncSession, run_id: UUID, job_id: UUID) -> Sequence
 
 
 async def count_files(db: AsyncSession, job_id: UUID, states: Collection[str]) -> int:
-    """How many of the files the job's reports listed stand in one of these states."""
     query = select(func.count()).select_from(Artifact).where(Artifact.job_id == job_id, Artifact.state.in_(states))
     return await db.scalar(query) or 0
 
 
 async def observations(db: AsyncSession, job_ids: Collection[UUID]) -> Sequence[Row]:
-    """The model observed at each launch of the jobs, with the provider asked of it."""
     query = (
         select(
             Launch.job_id,

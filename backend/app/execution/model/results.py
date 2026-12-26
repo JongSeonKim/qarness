@@ -20,8 +20,6 @@ from backend.database.base import Base
 
 
 class ModelObservation(Base):
-    """What one launch is known to have run with; the model is only what the CLI itself reported."""
-
     __tablename__ = 'model_observation'
     __table_args__ = (
         CheckConstraint(
@@ -32,15 +30,12 @@ class ModelObservation(Base):
     )
     launch_id: Mapped[UUID] = mapped_column(ForeignKey('launch.id'), primary_key=True)
     cli_version: Mapped[str | None] = mapped_column(Text)
-    # The revision of the requested profile the PC says it applied.
     applied_revision: Mapped[int | None]
     observed_model: Mapped[str | None] = mapped_column(Text)
     source: Mapped[str] = mapped_column(Text)
 
 
 class Artifact(Base):
-    """A file the accepted end report of an assignment lists for one step."""
-
     __tablename__ = 'artifact'
     __table_args__ = (
         ForeignKeyConstraint(['job_id', 'assignment_no'], ['assignment.job_id', 'assignment.no']),
@@ -71,8 +66,6 @@ class Artifact(Base):
 
 
 class Evidence(Base):
-    """The stored original of one registered file."""
-
     __tablename__ = 'evidence'
     __table_args__ = (
         ForeignKeyConstraint(['run_id', 'step_id'], ['run_step.run_id', 'run_step.step_id']),
@@ -91,8 +84,6 @@ class Evidence(Base):
 
 
 class Seal(Base):
-    """The files of one launch as they stood when its run ended. It never changes."""
-
     __tablename__ = 'seal'
     __table_args__ = (CheckConstraint('octet_length(manifest_hash) = 32', name='ck_seal_hash'),)
     launch_id: Mapped[UUID] = mapped_column(ForeignKey('launch.id'), primary_key=True)

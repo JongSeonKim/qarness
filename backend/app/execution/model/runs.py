@@ -18,8 +18,6 @@ from backend.database.base import Base
 
 
 class Snapshot(Base):
-    """The definition a round case was first run with; every later attempt uses it unchanged."""
-
     __tablename__ = 'snapshot'
     __table_args__ = (CheckConstraint('octet_length(digest) = 32', name='ck_snapshot_digest'),)
     id: Mapped[UUID] = mapped_column(primary_key=True)
@@ -52,15 +50,12 @@ class Run(Base):
     requester_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'))
     status: Mapped[str] = mapped_column(Text)
     version: Mapped[int]
-    # Both are set when the run is recorded; the reason is the one given with the verdict.
     verdict: Mapped[str | None] = mapped_column(Text)
     reason: Mapped[str | None] = mapped_column(Text)
     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Closure(Base):
-    """Why and when a run was ended without a verdict."""
-
     __tablename__ = 'closure'
     __table_args__ = (
         CheckConstraint(
@@ -76,20 +71,15 @@ class Closure(Base):
         ),
     )
     run_id: Mapped[UUID] = mapped_column(ForeignKey('run.id'), primary_key=True)
-    # The person who ended it; none when the PC or the server did.
     actor_id: Mapped[UUID | None] = mapped_column(ForeignKey('account.id'))
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     cause: Mapped[str] = mapped_column(Text)
-    # The sentence a person wrote when ending it; none when the PC or the server did.
     reason: Mapped[str | None] = mapped_column(Text)
-    # Only of a cleanup: the evidence it kept, and when another attempt of the TC may first be given to a PC.
     preserved_count: Mapped[int | None]
     retry_open_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class Stop(Base):
-    """A person's one request to stop a running attempt."""
-
     __tablename__ = 'stop'
     __table_args__ = (CheckConstraint("reason ~ '[^[:space:]]'", name='ck_stop_reason'),)
     run_id: Mapped[UUID] = mapped_column(ForeignKey('run.id'), primary_key=True)
@@ -104,13 +94,10 @@ class RunStep(Base):
     run_id: Mapped[UUID] = mapped_column(ForeignKey('run.id'), primary_key=True)
     step_id: Mapped[str] = mapped_column(Text, primary_key=True)
     result: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
-    # The revision of the evidence criteria written into the specification.
     criteria_version: Mapped[int]
 
 
 class RunProfile(Base):
-    """The requested profile of one role as it stood at acceptance; review is null while none is chosen."""
-
     __tablename__ = 'run_profile'
     __table_args__ = (
         CheckConstraint("role IN ('tc','review')", name='ck_run_profile_role'),
@@ -123,8 +110,6 @@ class RunProfile(Base):
 
 
 class Job(Base):
-    """One piece of work for the requester's PC. Its specification never changes."""
-
     __tablename__ = 'job'
     __table_args__ = (
         UniqueConstraint('run_id', 'role'),
@@ -145,9 +130,7 @@ class Job(Base):
     role: Mapped[str] = mapped_column(Text)
     spec: Mapped[dict[str, object]] = mapped_column(JSONB)
     spec_fingerprint: Mapped[str] = mapped_column(Text)
-    # Counted per owner, in the order their work was accepted.
     queue_no: Mapped[int]
     queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     state: Mapped[str] = mapped_column(Text)
-    # Why the PC was not given it when it last asked.
     wait_reason: Mapped[str | None] = mapped_column(Text)

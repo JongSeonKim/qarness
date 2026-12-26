@@ -72,7 +72,6 @@ async def recent_ids(db: AsyncSession, project_id: UUID, limit: int) -> list[UUI
 
 
 async def in_progress_ids(db: AsyncSession, project_id: UUID, limit: int) -> tuple[list[UUID], int]:
-    """The newest in-progress rounds of the project and how many there are in all."""
     return await rounds_crud.in_progress_ids(db, project_id, limit)
 
 
@@ -126,19 +125,16 @@ async def create(
 
 
 async def profile_choices(db: AsyncSession, round_id: UUID, owner: UUID) -> dict[str, UUID]:
-    """The added profiles the owner chose for this round, by role; other people have their own."""
     return {row.role: row.profile_id for row in await rounds_crud.profiles(db, round_id, owner)}
 
 
 async def choose_profile(db: AsyncSession, round_id: UUID, owner: UUID, role: str, profile_id: UUID | None) -> None:
-    """Replace the owner's choice for one role; none goes back to the built-in default."""
     await rounds_crud.delete_profile(db, round_id, owner, role)
     if profile_id is not None:
         rounds_crud.insert_profiles(db, round_id, owner, {role: profile_id})
 
 
 async def lock_affected(db: AsyncSession, user: UUID, *, shared: Collection[UUID] = ()) -> list[tuple[UUID, UUID]]:
-    """Lock for update the open rounds the user is assigned to, and in the same ID order ``shared`` for sharing."""
     return await rounds_crud.lock_affected(db, user, shared=shared)
 
 
@@ -151,7 +147,7 @@ async def lock_open(db: AsyncSession, project: UUID, key: UUID) -> Summary:
 
 
 async def lock_for_request(db: AsyncSession, project: UUID, key: UUID, *, changes_round: bool) -> Summary:
-    """Lock a round for a run request: shared to record it, and against other writers to add an attempt."""
+    # Use a shared lock to exclude finalization and a write lock to serialize changes to the round version.
     await rounds_crud.lock_round(db, project, key, read=not changes_round, key_share=changes_round)
     return (await read(db, project, '', key))[0]
 

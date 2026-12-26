@@ -1,8 +1,4 @@
-"""Answer a PC that asks to start an offer, reports on it, or compares what it holds.
-
-The caller holds the account, daemon owner and registration locks and has checked that the PC speaks for the current
-registration.
-"""
+# The caller locks account, daemon owner and registration so the PC cannot be replaced after authentication.
 
 from typing import TYPE_CHECKING
 from uuid import UUID
@@ -23,7 +19,6 @@ if TYPE_CHECKING:
 
 
 def offer_key(named: tuple[str, str, int]) -> launches.Key | None:
-    """The server's names for what the PC calls task, attempt and dispatch generation, if they can be its own."""
     task_id, attempt_id, dispatch_gen = named
     try:
         return launches.Key(UUID(task_id), UUID(attempt_id), dispatch_gen)
@@ -32,7 +27,6 @@ def offer_key(named: tuple[str, str, int]) -> launches.Key | None:
 
 
 async def _cli_versions(db: AsyncSession, owner_id: UUID, *, now: datetime) -> dict[str, str]:
-    """The version the PC last reported of each provider's CLI, under the web's provider names."""
     device = (await daemon_view.read_environment_facts(db, owner_id, now=now)).device
     if device is None or device.report is None:
         return {}
@@ -55,7 +49,6 @@ async def start(
     capable: bool,
     now: datetime,
 ) -> launches.StartOutcome:
-    """Allow or refuse one start, judging the requester again, and signal what changed."""
     key = offer_key(named)
     if key is None:
         return 'stale_dispatch'
@@ -86,7 +79,6 @@ async def report_progress(
     *,
     now: datetime,
 ) -> launches.ProgressOutcome:
-    """Apply one progress report, and signal what changed."""
     key = offer_key(named)
     if key is None:
         return 'stale_dispatch'
@@ -104,10 +96,7 @@ async def take_end(
     *,
     now: datetime,
 ) -> launches.ReportOutcome:
-    """Accept the end report of an offer, and signal what changed.
-
-    A verdict and the first review of it are committed together.
-    """
+    # Create the initial review before signaling so readers cannot observe a verdict without its review.
     key = offer_key(named)
     if key is None:
         return 'stale_dispatch'
@@ -128,7 +117,6 @@ async def reconcile(
     updates: Sequence[launches.TerminationUpdate] = (),
     now: datetime,
 ) -> tuple[list[Held], list[Missing]]:
-    """What was decided about what the PC holds and sent as late confirmations, and what it lacks."""
     keys = [key for item in named if (key := offer_key(item)) is not None]
     held, changes = await launches.reconcile(
         db, owner_id, generation, keys, held_ids=held_ids, updates=updates, now=now
@@ -140,7 +128,7 @@ async def reconcile(
 async def started_elsewhere(
     db: AsyncSession, owner_id: UUID, generation: int, *, held_ids: Collection[str]
 ) -> list[Missing]:
-    """Offers allowed to start that the PC no longer holds; a claim reports these and sends no specification."""
+    # A missing assignment may already be running. Report the grant without resending the specification.
     return [
         item
         for item in await launches.missing(db, owner_id, generation, held=held_ids)

@@ -42,7 +42,7 @@ async def create_console_test_case(
     key: IdempotencyKey,
     sessions: CurrentSessionFactory,
 ) -> CaseDetail:
-    # Built from the parsed ID, so one project has one operation however the request spelled it.
+    # Build the replay key from the parsed UUID so alternate spellings cannot create a second TC.
     path = request.app.url_path_for(request.scope['route'].name, project_id=project_id)
     return await test_cases.create_test_case(
         actor.identity, sessions, project_id, body, operation=f'{request.method} {path}', key=key

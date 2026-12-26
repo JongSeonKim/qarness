@@ -1,8 +1,3 @@
-"""The signed-in person's work in every project and the slots of their PC.
-
-A field with a default is left out of the response until there is something to say; every other field is always sent.
-"""
-
 from typing import Literal, Self
 from uuid import UUID
 
@@ -41,8 +36,6 @@ class WorkloadQuery(WireModel):
 
 
 class SlotWait(WireOutput):
-    """Which limit a queued job waits for, judged with the profile frozen for it."""
-
     provider: Provider
     scope: Literal['pc', 'provider', 'both', 'unknown']
 
@@ -67,14 +60,12 @@ class WorkloadJob(WireOutput):
     wait_reason: TcWaitReason | ReviewWaitReason | None = None
     slot_wait: SlotWait | SkipJsonSchema[None] = None
     wait_provider: Provider | SkipJsonSchema[None] = None
-    # The PC does not report which step it runs yet.
     active_step: None = None
 
 
 class Workload(WireOutput):
     view: WorkloadView
     as_of: UtcOutput
-    # Opens the personal stream of a screen with no project selected.
     cursor: str
     self_seq: int
     version: int
@@ -82,7 +73,6 @@ class Workload(WireOutput):
     slots: Slots | None
     running: int
     waiting: int
-    # Both are counted within ``waiting``.
     waiting_review: int
     reserved: int
     items: list[WorkloadJob] | SkipJsonSchema[None] = None

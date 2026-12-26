@@ -41,7 +41,7 @@ async def create_test_case(
     operation: str,
     key: str,
 ) -> CaseDetail:
-    """Create a TC once per key: a request sent again gets the first revision of the TC it already created."""
+    # Replay revision 1 because the TC may have been edited since creation.
     async with request_transaction(sessions) as db:
         actor = await write_access.recheck_write_permission(identity, db, 'console.qa.write')
         await project_access.project_for(db, actor, project_id, lock=True)

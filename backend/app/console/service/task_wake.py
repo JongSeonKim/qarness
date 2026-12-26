@@ -1,8 +1,5 @@
-"""Which PCs to tell, after a transaction commits, that work may now be waiting for them.
-
-A use case that queues work, removes a waiting run, frees a slot or opens a retry reads the targets inside its
-transaction and sends to them only once that has committed. A claim does not, as its PC is already asking.
-"""
+# Resolve targets in the transaction and wake them after commit so a claim sees the new work.
+# Claims need no wake because the PC is already asking.
 
 from collections.abc import Callable, Collection
 from typing import TYPE_CHECKING
@@ -18,7 +15,6 @@ type Wake = Callable[[Collection[WakeTarget]], None]
 
 
 async def targets(db: AsyncSession) -> list[WakeTarget]:
-    """The current PC sessions of the owners this transaction left with work to take."""
     owners = await dispatch.owners_to_wake(db)
     if not owners:
         return []

@@ -1,5 +1,3 @@
-"""Receive the files a confirmed result lists, keep them, and settle their run."""
-
 import asyncio
 import builtins  # ruff:ignore[typing-only-standard-library-import]
 import hashlib
@@ -34,8 +32,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class Outcome:
-    """The answer to one artifact operation, with what it changed."""
-
     body: dict[str, object] | None = None
     error: str | None = None
     changes: Changes = field(default_factory=Changes)
@@ -46,8 +42,6 @@ class Outcome:
 
 @dataclass(frozen=True, slots=True)
 class FinishPlan:
-    """What a finish needs to check outside a transaction and register in a fresh one."""
-
     key: Key
     ran: results.Ran
     result: dict[str, object]
@@ -63,8 +57,6 @@ class FinishPlan:
 
 @dataclass(frozen=True, slots=True)
 class FileOutcome:
-    """The result of checking one uploaded file and, when registered, putting its object."""
-
     state: Literal['registered', 'quarantined', 'missing']
     reason: str | None = None
     bytes: int | None = None
@@ -75,8 +67,6 @@ class FileOutcome:
 
 @dataclass(frozen=True, slots=True)
 class EvidenceOriginal:
-    """A registered original file with where it is stored and what it must contain."""
-
     project_id: UUID
     object_key: str
     size: int
@@ -138,7 +128,6 @@ async def _settle_changes(
     now: datetime,
     result: dict[str, object],
 ) -> tuple[Changes, results.Judged | None]:
-    """Signal the settled file, concluding the run when it was the last one."""
     pending = await artifacts_crud.pending_count(db, found.job_id, found.no)
     if pending > 0:
         version = await dispatch_crud.bump_run(db, found.run_id)
@@ -165,7 +154,6 @@ async def begin(
     uploads: EvidenceUploads,
     now: datetime,
 ) -> Outcome:
-    """Open an upload round for a listed place, replacing an unfinished earlier round."""
     found = await _offer(db, owner_id, epoch, key, changes_round=False)
     if found is None:
         return Outcome(error='stale_dispatch')
@@ -223,7 +211,6 @@ async def chunk(
     uploads: EvidenceUploads,
     now: datetime,
 ) -> Outcome:
-    """Append one chunk in order to the current upload round."""
     found = await _offer(db, owner_id, epoch, key, changes_round=False)
     if found is None:
         return Outcome(error='stale_dispatch')
@@ -261,7 +248,6 @@ async def status(
     artifact_id: str,
     uploads: EvidenceUploads,
 ) -> Outcome:
-    """Report a place's stored upload state."""
     found = await _offer(db, owner_id, epoch, key, changes_round=False)
     if found is None:
         return Outcome(error='stale_dispatch')
@@ -297,7 +283,6 @@ async def fail(
     uploads: EvidenceUploads,
     now: datetime,
 ) -> Outcome:
-    """Close a listed place as missing because the PC could not send the file."""
     found = await _offer(db, owner_id, epoch, key, changes_round=True)
     if found is None:
         return Outcome(error='stale_dispatch')
@@ -343,7 +328,7 @@ async def finish_precheck(
     uploads: EvidenceUploads,
     now: datetime,
 ) -> FinishPlan | Outcome:
-    """Check a finish may run, so the external checks and put happen outside any transaction."""
+    # End this transaction before checking the file and writing to object storage to avoid holding locks during I/O.
     found = await artifacts_crud.offer(db, owner_id, epoch, key.job_id, key.attempt_id, key.assignment_no)
     if found is None:
         return Outcome(error='stale_dispatch')
@@ -431,7 +416,6 @@ async def finish_file(
     bucket: str,
     now: datetime,
 ) -> FileOutcome | Outcome:
-    """Check the received file for its size, form and secrets, and put a registered file's object."""
     upload_key: tuple[UUID, int, str] = (plan.key.job_id, plan.key.assignment_no, plan.artifact_id)
     raw = await asyncio.to_thread(
         uploads.read, upload_key, round_no=plan.upload_round, upload_id=plan.upload_id, now=now
@@ -474,7 +458,7 @@ async def finish_register(
     *,
     now: datetime,
 ) -> Outcome:
-    """Register a checked file under the round lock, concluding the run when its last file is in."""
+    # The upload may have been replaced during the object write. Recheck it under lock before registering the file.
     await rounds_crud.lock_round(db, plan.project_id, plan.round_id, key_share=True)
     found = await artifacts_crud.offer(
         db, owner_id, epoch, plan.key.job_id, plan.key.attempt_id, plan.key.assignment_no
@@ -531,7 +515,7 @@ async def finish_register(
 
 
 async def finish_lookup(db: AsyncSession, plan: FinishPlan, file: FileOutcome) -> Outcome:
-    """After an unknown commit outcome, lock the artifact row and find whether our evidence committed."""
+    # Wait on the artifact lock before deciding to delete the object. The original commit may still succeed.
     await artifacts_crud.set_lock_timeout_ms(db, EVIDENCE_LOOKUP_LOCK_TIMEOUT_MS)
     row = await artifacts_crud.artifact(db, plan.ran.job_id, plan.ran.assignment_no, plan.artifact_id, lock=True)
     if file.state == 'registered':
@@ -559,7 +543,6 @@ async def finish_lookup(db: AsyncSession, plan: FinishPlan, file: FileOutcome) -
 
 
 async def evidence_original(db: AsyncSession, run_id: UUID, evidence_id: UUID) -> EvidenceOriginal | None:
-    """The stored original a run lists, or nothing when this run has no such registered file."""
     row = await artifacts_crud.evidence_original(db, run_id, evidence_id)
     if row is None:
         return None

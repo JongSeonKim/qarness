@@ -1,5 +1,3 @@
-"""Which answer a person gets when asking to end a run, and when a cleaned run stops holding its TC back."""
-
 from typing import TYPE_CHECKING, Literal
 
 from backend.app.execution.domain import stop as stop_rules
@@ -18,15 +16,10 @@ type CleanupDenial = Literal['ended', 'waiting', 'use_stop', 'no_permission']
 
 
 def cleanup_allowed(*, connection: str, termination: str | None) -> bool:
-    """Whether a running attempt may be ended without its PC.
-
-    Its PC is cut off, or is heard from and reported an exit it has not confirmed since.
-    """
     return connection in stop_rules.PC_CUT or termination == 'unconfirmed'
 
 
 def cleanup_denial(*, status: str, connection: str, termination: str | None, can_write: bool) -> CleanupDenial | None:
-    """The first reason this person cannot clean the run up now, or nothing."""
     if status in ('recorded', 'aborted'):
         return 'ended'
     if status == 'waiting':
@@ -39,11 +32,7 @@ def cleanup_denial(*, status: str, connection: str, termination: str | None, can
 def provider_slot_empty(
     *, cleaned_at: datetime, observed_at: datetime, received_at: datetime, used: int | None
 ) -> bool:
-    """Whether a capacity report shows the provider's slot free again after a cleanup.
-
-    It has to arrive after the cleanup and be observed later than the clock skew, so that a report made before the
-    cleanup and delivered late does not count.
-    """
+    # A delayed pre-cleanup report can arrive after cleanup. Allow for PC clock skew before trusting it.
     return used == 0 and received_at > cleaned_at and (observed_at - cleaned_at).total_seconds() > CLOCK_SKEW_SECONDS
 
 
@@ -55,7 +44,6 @@ def judge_action(
     stop_requested: bool,
     cleanable: bool = False,
 ) -> ActionOutcome:
-    """The action's answer, in the route contract's order."""
     if not attempt_matches:
         return 'ATTEMPT_CHANGED'
     if status in ('recorded', 'aborted'):
@@ -74,7 +62,6 @@ def judge_action(
 
 
 def closed_result_answer(*, closed_by: str, stored: bool, same: bool) -> ClosedResultOutcome:
-    """What an end report for a closed assignment is answered."""
     if stored and same:
         return 'same_response'
     return 'result_conflict' if closed_by == 'result' else 'stale_dispatch'
@@ -83,7 +70,6 @@ def closed_result_answer(*, closed_by: str, stored: bool, same: bool) -> ClosedR
 def reconcile_answer(
     assignment: AssignmentClosure, *, stop_requested: bool, waiting_cancelled: bool
 ) -> tuple[bool, bool]:
-    """What tasks.reconcile answers for one assignment: whether to cancel, and whether it is already closed by us."""
     return stop_rules.cancel_requested(
         stop_requested=stop_requested, waiting_cancelled=waiting_cancelled
     ), assignment == 'closed_by_server'
@@ -99,7 +85,6 @@ def termination_update_outcome(
     closed_by_server: bool,
     open_assignment: bool,
 ) -> TerminationUpdateOutcome:
-    """What a PC's late confirmation does for one assignment, in the contract's order."""
     if not known_assignment:
         return 'left_out'
     if not granted:
