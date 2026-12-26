@@ -54,13 +54,104 @@ async def test_only_public_build_files_are_served(
     monkeypatch.setattr(registrar.settings, 'FRONTEND_DIST_DIR', dist)
     monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value='ready'))
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=fresh_http_app()), base_url='http://test') as client:
-        assert (await client.get('/assets/app.js')).text == 'export {};'
-        assert (await client.get('/favicon.svg')).text == '<svg/>'
+        asset = await client.get('/assets/app.js')
+        assert asset.text == 'export {};'
+        assert 'cache-control' not in asset.headers
+        assert 'accept-encoding' not in asset.headers.get('vary', '').lower()
+        favicon = await client.get('/favicon.svg')
+        assert favicon.text == '<svg/>'
+        assert 'cache-control' not in favicon.headers
         head = await client.head('/favicon.svg')
         assert head.status_code == 200
         assert head.content == b''
-        for path in ('/assets/missing.js', '/assets/outside.txt', '/favicon.ico', '/index.html'):
-            assert (await client.get(path)).status_code == 404
+        assert (await client.get('/')).headers['cache-control'] == 'no-store'
+        for path in ('/assets/missing-AB12cd_3.js', '/assets/outside.txt', '/favicon.ico', '/index.html'):
+            missing = await client.get(path)
+            assert missing.status_code == 404
+            assert 'cache-control' not in missing.headers
+
+
+async def test_build_asset_encodings_have_separate_validators_and_ranges(
+    fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Negotiate a sidecar without leaking its URL or mixing byte ranges and cached representations."""
+    assets = tmp_path / 'assets'
+    assets.mkdir()
+    name = 'console-AB12cd_3.js'
+    source = b'export const answer = 42;\n' * 10
+    brotli = bytes.fromhex('1b0301f81d07762cf88d1bcd6436ad1564687674cf98db9b0499a3cb4268992d53e8c7249f105ec730127200')
+    (assets / name).write_bytes(source)
+    (assets / f'{name}.br').write_bytes(brotli)
+    (assets / 'console-AB12cd_3.css').write_text('body {}')
+
+    monkeypatch.setattr(registrar, 'register_logger', lambda: None)
+    monkeypatch.setattr(registrar.settings, 'FRONTEND_DIST_DIR', tmp_path)
+    monkeypatch.setattr(registrar.settings, 'MIDDLEWARE_CORS', True)
+    app = fresh_http_app()
+    path = f'/assets/{name}'
+    cache = 'public, max-age=31536000, immutable'
+    origin = 'http://127.0.0.1:59010'
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url='http://test', headers={'Origin': origin}
+    ) as client:
+        identity = await client.get(path, headers={'Accept-Encoding': '*;q=1, br;q=0'})
+        assert identity.status_code == 200
+        assert identity.content == source
+        assert 'content-encoding' not in identity.headers
+
+        async with client.stream('GET', path, headers={'Accept-Encoding': 'gzip, BR;q=0.8'}) as encoded:
+            assert encoded.status_code == 200
+            assert encoded.headers['content-encoding'] == 'br'
+            assert encoded.headers['content-type'] == identity.headers['content-type']
+            assert encoded.headers['content-length'] == str(len(brotli))
+            assert b''.join([chunk async for chunk in encoded.aiter_raw()]) == brotli
+
+        assert identity.headers['etag'] != encoded.headers['etag']
+        for response, coding in ((identity, 'identity'), (encoded, 'br')):
+            tag = response.headers['etag']
+            cached = await client.get(path, headers={'Accept-Encoding': coding, 'If-None-Match': tag})
+            assert cached.status_code == 304
+            assert cached.content == b''
+            assert cached.headers['etag'] == tag
+            for headers in (response.headers, cached.headers):
+                assert headers['cache-control'] == cache
+                assert {token.strip().lower() for token in headers['vary'].split(',')} == {'origin', 'accept-encoding'}
+
+        head = await client.head(path, headers={'Accept-Encoding': 'br', 'If-None-Match': identity.headers['etag']})
+        assert head.status_code == 200
+        assert head.content == b''
+        for key in ('etag', 'content-encoding', 'content-type', 'content-length', 'cache-control', 'vary'):
+            assert head.headers[key] == encoded.headers[key]
+
+        headers = {'Accept-Encoding': 'br', 'Range': 'bytes=0-3', 'If-Range': encoded.headers['etag']}
+        async with client.stream('GET', path, headers=headers) as partial:
+            assert partial.status_code == 206
+            assert partial.headers['content-range'] == f'bytes 0-3/{len(brotli)}'
+            assert partial.headers['cache-control'] == cache
+            assert b''.join([chunk async for chunk in partial.aiter_raw()]) == brotli[:4]
+        async with client.stream('GET', path, headers=headers | {'If-Range': identity.headers['etag']}) as full:
+            assert full.status_code == 200
+            assert b''.join([chunk async for chunk in full.aiter_raw()]) == brotli
+        async with client.stream('GET', path, headers=headers | {'Range': 'bytes=0-3,8-11'}) as full:
+            assert full.status_code == 200
+            assert b''.join([chunk async for chunk in full.aiter_raw()]) == brotli
+
+        invalid = await client.get(path, headers=headers | {'Range': 'bytes=1000-'})
+        assert invalid.status_code == 416
+        assert invalid.headers['content-range'] == f'bytes */{len(brotli)}'
+        assert 'cache-control' not in invalid.headers
+        assert 'Accept-Encoding' in invalid.headers['vary']
+
+        fallback = await client.get('/assets/console-AB12cd_3.css', headers={'Accept-Encoding': 'br'})
+        assert fallback.status_code == 200
+        assert fallback.text == 'body {}'
+        assert fallback.headers['cache-control'] == cache
+        assert 'content-encoding' not in fallback.headers
+        assert 'Accept-Encoding' not in fallback.headers['vary']
+
+        hidden = await client.get(f'{path}.br', headers={'Accept-Encoding': 'br'})
+        assert hidden.status_code == 404
+        assert 'cache-control' not in hidden.headers
 
 
 async def test_readiness_reports_unknown_instance_as_unavailable(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -123,6 +214,7 @@ async def test_help_bypasses_instance_state_and_preserves_safe_query(
     assert page.status_code == head.status_code == 200
     assert page.text == '<h1>도움말</h1>'
     assert head.content == b''
+    assert page.headers['cache-control'] == 'no-store'
     assert 'set-cookie' not in page.headers
     assert alias.status_code == 308
     assert alias.headers['location'] == '/settings/help?next=%2F%2Fother.example.org&value=%2F++'

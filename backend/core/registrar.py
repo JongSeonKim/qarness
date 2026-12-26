@@ -10,7 +10,6 @@ from fastapi import FastAPI
 from fastapi_pagination import add_pagination
 from starlette.exceptions import HTTPException
 from starlette.responses import FileResponse, Response
-from starlette.staticfiles import StaticFiles
 from starlette_context.middleware import RawContextMiddleware
 from starlette_context.plugins import RequestIdPlugin
 
@@ -29,6 +28,7 @@ from backend.core import entry_gate, storage, sut_secrets, system_checks
 from backend.core import install_guide as guide_assets
 from backend.core.audit_cursor import AuditCursorSettings
 from backend.core.conf import settings
+from backend.core.console_assets import ConsoleAssets
 from backend.core.evidence_uploads import EvidenceUploads
 from backend.core.health import router as health_router
 from backend.core.path_conf import FRONTEND_DIST_DIR, PROJECT_ROOT
@@ -281,7 +281,7 @@ def register_static(app: FastAPI) -> None:
     """Register the console build's public assets and favicons."""
     dist = console_dist()
     if (assets := dist / 'assets').is_dir() and assets.resolve().is_relative_to(dist):
-        app.mount('/assets', StaticFiles(directory=assets), name='assets')
+        app.mount('/assets', ConsoleAssets(directory=assets), name='assets')
 
     def favicon(request: Request) -> FileResponse:
         path = (dist / request.url.path.rsplit('/', 1)[-1]).resolve()
