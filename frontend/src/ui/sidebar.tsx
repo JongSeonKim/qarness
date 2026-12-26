@@ -85,6 +85,7 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
     (returnTo?: HTMLElement | null) => {
       if (isNarrow) {
         if (!openMobile) {
+          if (afterMobileClose.current) return
           returnFocus.current =
             returnTo ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
           setOpenMobile(true)

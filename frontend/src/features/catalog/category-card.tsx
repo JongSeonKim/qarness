@@ -150,7 +150,7 @@ export function CategoryCard({
   const locked = saving || deleting
   const listRefused = isCatalogAccessDenied(list.error)
   const busy = useRef(false)
-  const removalCheck = useRef<Promise<CategoryItem[] | undefined> | null>(null)
+  const removalCheck = useRef<{ dismissed: boolean } | null>(null)
   const card = useRef<HTMLElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
@@ -376,14 +376,14 @@ export function CategoryCard({
   }
 
   /** 삭제한 자리의 다음 행, 마지막이었으면 앞 행으로 초점을 옮긴다. */
-  function afterRemoval(removedId: string, position: number): FocusTarget {
-    const rest = items.filter((item) => item.id !== removedId)
+  function afterRemoval(removedId: string, position: number, categories = items): FocusTarget {
+    const rest = categories.filter((item) => item.id !== removedId)
     const next = rest[Math.min(position, rest.length - 1)]
     return next ? { id: next.id, control: 'delete' } : 'add'
   }
 
   function closeRemoval(target: FocusTarget) {
-    removalCheck.current = null
+    if (removalCheck.current) removalCheck.current.dismissed = true
     pendingFocus.current = target
     setRemoval(null)
     setRemovalError(null)
@@ -396,14 +396,17 @@ export function CategoryCard({
     busy.current = true
     setDeleting(true)
     setRemovalError(null)
-    const done = () => {
+    const done = (target: FocusTarget, dismissed = false) => {
       if (draft?.id === item.id) setDraft(null)
-      const target = afterRemoval(item.id, position)
-      if (closedForLeave.current) {
+      if (closedForLeave.current || dismissed) {
         afterLeaveRemoval.current = target
         const focused = document.activeElement
         const row = focusElement({ id: item.id, control: 'delete' })?.closest('tr')
-        if (focused === document.body || row?.contains(focused)) pendingFocus.current = target
+        if (focused === document.body || row?.contains(focused)) {
+          const element = focusElement(target)
+          if (element) element.focus()
+          else pendingFocus.current = target
+        }
       } else closeRemoval(target)
     }
     try {
@@ -416,7 +419,7 @@ export function CategoryCard({
         `${quoted(item.name)}${particle(item.name, '을')} 삭제했습니다.` +
           (result.removedCount ? ` TC ${result.removedCount}개에서 이 분류가 빠졌습니다.` : ''),
       )
-      done()
+      done(afterRemoval(item.id, position))
       invalidate()
     } catch (error) {
       if (!shouldHandleFailure(error)) return
@@ -425,26 +428,26 @@ export function CategoryCard({
         await refuse(error)
       } else if (code === 'CATEGORY_DELETED' || code === 'NOT_FOUND') {
         toast(deletedNotice)
-        done()
+        done(afterRemoval(item.id, position))
         invalidate()
       } else if (code === 'STALE_REVISION' || uncertain(error)) {
         setRemovalError({ id: item.id, message: failedMessage })
-        // 결과 확인은 창을 풀고 진행한다. 닫거나 다른 편집을 시작하면 옛 결과로 창을 바꾸지 않는다.
-        const check = reload()
+        // 창을 닫아도 삭제는 확인한다. 다른 편집을 시작하면 옛 결과로 창을 바꾸지 않는다.
+        const check = { dismissed: false }
         removalCheck.current = check
-        void check.then((rows) => {
+        void reload().then((rows) => {
           if (!card.current || !keepsAccount(userId) || removalCheck.current !== check) return
           removalCheck.current = null
           invalidate()
           if (!rows) return
           const latest = rows.find((other) => other.id === item.id)
-          if (code === 'STALE_REVISION' && latest) {
+          if (code === 'STALE_REVISION' && latest && !check.dismissed) {
             // 새 값은 다시 확인받기 전에는 보내지 않는다.
             setRemoval((current) => (current ? { item: latest, position } : null))
             setRemovalError({ id: item.id, message: '분류가 바뀌었습니다. 다시 확인해 주세요.' })
           } else if (code !== 'STALE_REVISION' && !latest) {
             toast(`${quoted(item.name)}${particle(item.name, '을')} 삭제했습니다.`)
-            done()
+            done(afterRemoval(item.id, position, sortCategories(rows)), check.dismissed)
           }
         })
       } else {

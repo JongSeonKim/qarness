@@ -381,21 +381,26 @@ export function ProfileEditor({
       // 세션을 다시 확인하는 동안에는 편집 중인 시트와 삭제 확인 창을 그대로 둔다.
       if (code === 'SESSION_EXPIRED') return
       const next = code === 'STALE_REVISION' || code === 'STALE_GENERATION' ? await reread() : undefined
-      if (!mounted.current || stale() || closedDeleteForLeave.current) return
+      if (!mounted.current || stale()) return
       const current = next?.profiles.find((item) => item.profileId === profile.profileId)
-      if (next && current) {
+      const message = current
+        ? '프로필 또는 실행 환경이 바뀌었습니다. 내용을 확인하고 다시 눌러 주세요.'
+        : problemText(code)
+      if (closedDeleteForLeave.current) {
+        setFailure({ text: message })
+      } else if (next && current) {
         // 확인하는 사이 바뀌었으면 다시 읽은 값으로 다시 확인한다.
         setDeleting({
           revision: current.revision,
           deviceId: next.deviceId,
           generation: next.generation,
-          message: '프로필 또는 실행 환경이 바뀌었습니다. 내용을 확인하고 다시 눌러 주세요.',
+          message,
         })
       } else if (code === null || code === 'UNAVAILABLE') {
-        setDeleting({ ...deleting, message: writeProblem(code) })
+        setDeleting({ ...deleting, message })
       } else {
         setDeleting(null)
-        setFailure({ text: problemText(code) })
+        setFailure({ text: message })
       }
     } finally {
       mark(false)

@@ -13,6 +13,7 @@ import { refusal } from '@/test/contract-error'
 import { connectedEnvironment, workloadHandler } from '@/test/environment'
 import { environmentChanged } from '@/test/event-source'
 import { forbidWrite, sessions, sessionsWithExpiry } from '@/test/forbidden-write'
+import { holdRequest } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 import { renderRoute as show } from '@/test/render-route'
 
@@ -355,6 +356,59 @@ test('프로필 삭제 확인 중 떠나려 하면 떠나기만 묻고 머무르
   expect(removal).not.toBeInTheDocument()
   await input.click(stay)
   await waitFor(() => expect(opener).toHaveFocus())
+  expect(memo).toHaveValue('결제 오류 추가')
+})
+
+test.each([
+  {
+    label: '503',
+    answer: () => refusal('UNAVAILABLE', 503),
+    message: '서버가 지금 저장할 수 없습니다. 잠시 뒤 다시 시도하세요.',
+  },
+  {
+    label: '응답 없음',
+    answer: () => HttpResponse.error(),
+    message: '저장 결과를 확인하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.',
+  },
+  {
+    label: '버전 충돌',
+    answer: () => {
+      view = { ...connected, profiles: [...connected.profiles.slice(0, 2), custom({}, 2)] }
+      return refusal('STALE_REVISION', 409)
+    },
+    message: '프로필 또는 실행 환경이 바뀌었습니다. 내용을 확인하고 다시 눌러 주세요.',
+  },
+  {
+    label: '403',
+    answer: () => refusal('FORBIDDEN', 403),
+    message: '요청을 완료하지 못했습니다. 최신 상태를 확인한 뒤 다시 시도하세요.',
+  },
+])('삭제 요청 중 떠나기를 취소하면 $label 안내를 편집 시트에 표시한다', async ({ answer, message }) => {
+  const removal = holdRequest()
+  server.use(
+    http.post(endpoint('/me/daemon/profiles/' + ids.custom + '/archive'), async () => {
+      await removal.waitForRelease()
+      return answer()
+    }),
+  )
+  const { input, router } = show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+  const memo = panel.getByRole('textbox', { name: /사용 시점/ })
+  await input.type(memo, ' 추가')
+  await input.click(panel.getByRole('button', { name: '결제 재현 삭제' }))
+  const confirm = await sheet('결제 재현 프로필을 삭제할까요?')
+  try {
+    await input.click(confirm.getByRole('button', { name: '삭제' }))
+    await removal.started
+    act(() => {
+      void router.navigate({ to: '/environment/profiles', search: {} })
+    })
+    await input.click(await screen.findByRole('button', { name: '머무르기' }))
+  } finally {
+    removal.release()
+  }
+  expect(await panel.findByRole('alert')).toHaveTextContent(message)
+  expect(screen.getAllByRole('dialog')).toHaveLength(1)
   expect(memo).toHaveValue('결제 오류 추가')
 })
 

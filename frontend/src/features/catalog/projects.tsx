@@ -132,7 +132,15 @@ export function Projects({ userId }: { userId: string }) {
         role="alert"
         titleClassName="text-danger-foreground"
         action={
-          <Button variant="outline" type="button" onClick={retry}>
+          <Button
+            variant="outline"
+            type="button"
+            onMouseDown={(event) => {
+              // 두 번째 누름과 조회 화면 전환이 겹쳐도 사라질 버튼에 초점을 주지 않는다.
+              if (event.button === 0 && event.detail > 1) event.preventDefault()
+            }}
+            onClick={retry}
+          >
             다시 시도
           </Button>
         }
