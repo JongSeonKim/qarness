@@ -617,31 +617,34 @@ test('판정과 이유, 끝난 실행의 단계 결과별 건수와 펼친 관�
   expect(within(region).getByText('앞 단계가 실패해 실행하지 않았습니다.')).toBeVisible()
 })
 
-test('증거를 올리는 동안 받은 단계 결과를 보이고 연결 상태를 미확인하면 남은 파일을 알린다', async () => {
-  const state = serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })], {
-    pendingEvidence: 2,
-    steps: [
-      step(1, '주문 조회', { outcome: 'passed', observation: '조회했다' }),
-      step(2, '응답 확인', { outcome: 'failed', observation: '다르다' }),
-    ],
-  })
-  show(address)
-  await waitFor(async () =>
-    expect(within(await panel()).getByText('실행이 끝나 증거 파일 2개를 올리고 있습니다.')).toBeVisible(),
-  )
-  const region = await panel()
-  expect(within(region).getByText('실행 중')).toBeVisible()
-  expect(within(region).getByText('통과')).toBeVisible()
-  expect(within(region).getByText('실패')).toBeVisible()
-  expect(within(region).getByRole('button', { name: /응답 확인/ })).toHaveAttribute('aria-expanded', 'false')
+test.each(['unconfirmed', 'update_required'] as const)(
+  '증거를 올리는 동안 받은 단계 결과를 보이고 PC 연결 상태가 %s이면 남은 파일을 알린다',
+  async (daemonConnection) => {
+    const state = serve([attempt({ status: 'running', startedAt: '2026-12-24T05:03:00Z' })], {
+      pendingEvidence: 2,
+      steps: [
+        step(1, '주문 조회', { outcome: 'passed', observation: '조회했다' }),
+        step(2, '응답 확인', { outcome: 'failed', observation: '다르다' }),
+      ],
+    })
+    show(address)
+    await waitFor(async () =>
+      expect(within(await panel()).getByText('실행이 끝나 증거 파일 2개를 올리고 있습니다.')).toBeVisible(),
+    )
+    const region = await panel()
+    expect(within(region).getByText('실행 중')).toBeVisible()
+    expect(within(region).getByText('통과')).toBeVisible()
+    expect(within(region).getByText('실패')).toBeVisible()
+    expect(within(region).getByRole('button', { name: /응답 확인/ })).toHaveAttribute('aria-expanded', 'false')
 
-  state.details = { ...state.details, daemonConnection: 'unconfirmed', deviceName: 'QA-Desktop', lastSeenAt: startedAt }
-  changed()
-  const notice = await within(region).findByText(/실행은 끝났지만 증거 파일 2개를 아직 받지 못했습니다/)
-  expect(notice).toHaveTextContent(
-    '이후로 QA-Desktop의 상태를 확인하지 못했습니다. 실행은 끝났지만 증거 파일 2개를 아직 받지 못했습니다. PC를 켜고 연결하세요. 다시 연결되면 남은 파일을 자동으로 받습니다.',
-  )
-})
+    state.details = { ...state.details, daemonConnection, deviceName: 'QA-Desktop', lastSeenAt: startedAt }
+    changed()
+    const notice = await within(region).findByText(/실행은 끝났지만 증거 파일 2개를 아직 받지 못했습니다/)
+    expect(notice).toHaveTextContent(
+      '이후로 QA-Desktop의 상태를 확인하지 못했습니다. 실행은 끝났지만 증거 파일 2개를 아직 받지 못했습니다. PC를 켜고 연결하세요. 다시 연결되면 남은 파일을 자동으로 받습니다.',
+    )
+  },
+)
 
 test('시작 뒤 중단된 실행은 기록된 단계 결과를 보이고 나머지에만 기록 없음을 보인다', async () => {
   serve([aborted('model_mismatch', { startedAt: '2026-12-24T05:03:00Z' })], {
@@ -1958,6 +1961,9 @@ test('다른 곳에서 바뀐 실행 상태와 판정 칸, 열어 둔 상세의 
   changed()
   await waitFor(() => expect(targets.some((node) => selected.contains(node) && node.textContent === 'FAIL')).toBe(true))
   expect(selected).toHaveAccessibleName(/^시도 #2 FAIL/)
+  const header = within((await panel()).querySelector('header')!)
+  const meta = within(header.getByText(`실행자 ${user.email}`).parentElement!)
+  expect(meta.getByText('FAIL')).toBeInTheDocument()
 })
 
 test('움직임을 줄인 설정과 다시 연결해 읽은 값은 강조하지 않는다', async () => {

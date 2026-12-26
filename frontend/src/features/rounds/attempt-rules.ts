@@ -319,8 +319,7 @@ export function runEvidenceUpload({ attempt, pendingEvidence, steps }: RunDetail
 
 export function connectionLostText(detail: RunDetail, mine: boolean) {
   const todo = mine ? 'PC를 켜고 연결하세요.' : '실행자에게 PC를 켜고 연결해 달라고 하세요.'
-  // 업데이트가 필요한 PC에는 앞 배포의 안내를 둔다.
-  const files = detail.daemonConnection === 'update_required' ? undefined : runEvidenceUpload(detail)
+  const files = runEvidenceUpload(detail)
   if (files !== undefined) {
     const evidence = files === null ? '증거 파일을' : `증거 파일 ${files}개를`
     return `실행은 끝났지만 ${evidence} 아직 받지 못했습니다. ${todo} 다시 연결되면 남은 파일을 자동으로 받습니다.`
@@ -351,7 +350,6 @@ export function exitNotice(detail: RunDetail, mine: boolean): ExitNotice | null 
   if (detail.attempt.status !== 'running') return null
   const cut = pcCut.has(detail.daemonConnection)
   if (!cut && !detail.exitUnconfirmed) return null
-  if (detail.daemonConnection === 'unconfirmed' && runEvidenceUpload(detail) !== undefined) return null
   const pc = detail.deviceName ?? 'PC'
   if (!cut) {
     const todo = mine ? 'PC를 다시 시작하고 연결하세요.' : '실행자에게 PC를 다시 시작하고 연결해 달라고 하세요.'
