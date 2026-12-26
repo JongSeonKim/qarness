@@ -139,7 +139,8 @@ test('회차를 만들 때 첫 오류 칸으로 초점을 옮긴다', async () =
   server.use(http.get(path + '/round-options', () => HttpResponse.json({ ...data, sutUrls: null })))
   const { input } = show('/rounds/new')
   const version = await screen.findByLabelText('SUT 버전')
-  await input.click(submit())
+  submit().focus()
+  await input.keyboard('{Enter}')
   expect(version).toHaveFocus()
   expect(version).toHaveAccessibleDescription('버전을 입력하세요.')
 

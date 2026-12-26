@@ -554,7 +554,7 @@ test('대상 저장만 실패하면 프로젝트 입력은 읽기 전용으로 �
   expect(url).toHaveValue('https://test.example.org')
   expect(targetName).toBeEnabled()
   expect(url).toBeEnabled()
-  expect(main.getByRole('button', { name: '테스트 대상 저장' })).toBeEnabled()
+  expect(main.getByRole('button', { name: '테스트 대상 저장' })).not.toHaveAttribute('aria-disabled')
   expect(main.getByRole('link', { name: '프로젝트 열기' })).toHaveAttribute('href', `/admin/projects/${createdId}`)
   expect(createCount).toBe(1)
 
@@ -596,6 +596,46 @@ test('프로젝트가 만들어지면 대상 저장이 실패해도 목록을 �
   expect(listRequests).toBe(2)
 })
 
+test('이미 쓰인 TC 번호 앞글자는 그 칸에 오류를 연결하고 초점을 옮긴다', async () => {
+  server.use(
+    http.get(endpoint('/admin/projects'), () => HttpResponse.json<ManagedProject[]>([])),
+    http.post(endpoint('/projects'), async ({ request }) => {
+      expect(await request.json()).toEqual({ name: '새 품질', key: 'QA' })
+      return HttpResponse.json<ContractError>(
+        { code: 'PROJECT_KEY_TAKEN', reason: 'PROJECT_KEY_TAKEN', retryable: false },
+        { status: 409 },
+      )
+    }),
+  )
+  const { input } = show('/admin/projects/new')
+  const main = await loadedMain()
+  const key = await main.findByLabelText('TC 번호 앞글자')
+  await input.type(main.getByLabelText('이름'), '새 품질')
+  await input.type(key, 'QA')
+  main.getByRole('button', { name: '만들기' }).focus()
+  await input.keyboard('{Enter}')
+  expect(await main.findByRole('alert')).toHaveTextContent('이미 사용했거나 사용 중인 TC 번호 앞글자입니다.')
+  expect(key).toHaveAccessibleDescription(/이미 사용했거나 사용 중인 TC 번호 앞글자입니다\./)
+  expect(key).toHaveFocus()
+  await input.type(key, 'B')
+  expect(main.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('마지막 테스트 대상을 키보드로 제거하면 대상 추가로 초점을 옮긴다', async () => {
+  const target = { name: 'orders', url: 'https://orders.example.invalid', kind: 'none' as const, testAccountRef: null }
+  server.use(
+    http.get(endpoint(`/projects/${projectId}`), () =>
+      HttpResponse.json<ProjectDetail>(detail({ sutTargets: { version: 1, targets: [target] } })),
+    ),
+  )
+  const { input } = show(`/admin/projects/${projectId}`)
+  const remove = await screen.findByRole('button', { name: '대상 제거' })
+  remove.focus()
+  await input.keyboard('{Enter}')
+  expect(remove).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '대상 추가' })).toHaveFocus()
+})
+
 test('저장 응답을 기다리는 동안 새 프로젝트 입력을 모두 잠근다', async () => {
   const requested = holdResponse()
   const held = holdResponse()
@@ -627,7 +667,7 @@ test('저장 응답을 기다리는 동안 새 프로젝트 입력을 모두 잠
   await waitFor(() => {
     for (const field of fields) expect(field).toBeDisabled()
   })
-  expect(main.getByRole('button', { name: '만들기' })).toBeDisabled()
+  expect(main.getByRole('button', { name: '만들기' })).toHaveAttribute('aria-disabled', 'true')
   held.release()
   await waitFor(() => expect(screen.getByRole('heading', { name: '새 품질', level: 1 })).toBeVisible())
 })
@@ -662,20 +702,26 @@ test('상세에서 대상 저장 응답을 기다리는 동안 대상 입력과 
   const account = main.getByRole('combobox', { name: '테스트 계정' })
   const add = main.getByRole('button', { name: '대상 추가' })
   const remove = main.getByRole('button', { name: '대상 제거' })
-  const save = main.getByRole('button', { name: '테스트 대상 저장' })
-  await input.click(save)
+  const save = main.getByRole('button', { name: '목록 저장' })
+  save.focus()
+  await input.keyboard('{Enter}')
   await requested.pending
-  await waitFor(() => {
-    expect(name).toBeDisabled()
-    expect(url).toBeDisabled()
-    expect(secret).toBeDisabled()
-    expect(account).toBeDisabled()
-    expect(add).toBeDisabled()
-    expect(remove).toBeDisabled()
-    expect(save).toBeDisabled()
-  })
-  held.release()
-  await waitFor(() => expect(save).toBeEnabled())
+  try {
+    await waitFor(() => {
+      expect(name).toBeDisabled()
+      expect(url).toBeDisabled()
+      expect(secret).toBeDisabled()
+      expect(account).toBeDisabled()
+      expect(add).toBeDisabled()
+      expect(remove).toBeDisabled()
+      expect(save).toHaveAttribute('aria-disabled', 'true')
+      expect(save).toHaveFocus()
+    })
+  } finally {
+    held.release()
+  }
+  expect(await screen.findByText('테스트 대상 목록을 저장했습니다.')).toBeVisible()
+  expect(save).toHaveFocus()
 })
 
 test.each([
@@ -778,7 +824,7 @@ test('상세에서 대상 주소를 바꿔 저장하고 목록으로 가면 새 
   const url = main.getByLabelText('SUT 주소')
   await input.clear(url)
   await input.type(url, 'https://new.example.invalid')
-  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(main.getByRole('button', { name: '목록 저장' }))
   await waitFor(() => expect(savedBody).toBeDefined())
   expect(savedBody).toMatchObject({
     expectedVersion: 1,
@@ -937,7 +983,7 @@ test('목록 재조회와 대상 저장이 실패해도 폼과 입력을 남기�
   expect(createCount).toBe(1)
   expect(targetCount).toBe(1)
   const retry = main.getByRole('button', { name: '테스트 대상 저장' })
-  expect(retry).toBeEnabled()
+  expect(retry).not.toHaveAttribute('aria-disabled')
   await input.click(retry)
   await waitFor(() => expect(targetCount).toBe(2))
   expect(createCount).toBe(1)
@@ -1104,7 +1150,7 @@ test('상세에서 주소를 고치는 중 재조회가 실패해도 입력이 �
   expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
   expect(main.getByRole('heading', { name: item.name, level: 1 })).toBeVisible()
   expect(main.getByLabelText('SUT 주소')).toHaveValue('https://edited.example.invalid')
-  expect(main.getByRole('button', { name: '테스트 대상 저장' })).toBeVisible()
+  expect(main.getByRole('button', { name: '목록 저장' })).toBeVisible()
   failure = 'none'
   await input.click(screen.getByRole('button', { name: '다시 시도' }))
   await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
@@ -1164,14 +1210,14 @@ test('대상 저장 뒤 재조회가 실패해도 다음 저장은 새 버전을
   const url = main.getByLabelText('SUT 주소')
   await input.clear(url)
   await input.type(url, newUrl)
-  const save = main.getByRole('button', { name: '테스트 대상 저장' })
+  const save = main.getByRole('button', { name: '목록 저장' })
   await input.click(save)
   await secondGetStarted.pending
   await waitFor(() => expect(postCount).toBe(1))
-  await waitFor(() => expect(save).toBeEnabled())
+  await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
   heldSecondGet.release()
   expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
-  expect(save).toBeEnabled()
+  expect(save).not.toHaveAttribute('aria-disabled')
   expect(url).toHaveValue(newUrl)
   await input.click(save)
   await waitFor(() => expect(postCount).toBe(2))
@@ -1243,7 +1289,7 @@ test('테스트 대상 저장을 연달아 두 번 제출해도 요청은 한 �
   const { input } = show(`/admin/projects/${projectId}`)
   const main = await loadedMain()
   await main.findByRole('heading', { name: item.name, level: 1 })
-  const form = main.getByRole('button', { name: '테스트 대상 저장' }).closest('form')
+  const form = main.getByRole('button', { name: '목록 저장' }).closest('form')
   if (!form) throw new Error('폼을 찾지 못했습니다.')
   fireEvent.submit(form)
   fireEvent.submit(form)
@@ -1252,8 +1298,8 @@ test('테스트 대상 저장을 연달아 두 번 제출해도 요청은 한 �
   expect(saveCount).toBe(1)
   held.release()
   expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
-  const save = main.getByRole('button', { name: '테스트 대상 저장' })
-  await waitFor(() => expect(save).toBeEnabled())
+  const save = main.getByRole('button', { name: '목록 저장' })
+  await waitFor(() => expect(save).not.toHaveAttribute('aria-disabled'))
   await input.click(save)
   await waitFor(() => expect(saveCount).toBe(2))
 })
@@ -1371,6 +1417,9 @@ test('새 프로젝트를 만들면 사이드바 프로젝트 목록에도 반�
 })
 
 test('프로젝트 이름을 바꾸면 사이드바 프로젝트 목록에도 반영된다', async () => {
+  const response = holdResponse()
+  const requested = holdResponse()
+  let requests = 0
   let listCalls = 0
   let renamed = false
   const original: ProjectView = { id: projectId, key: 'QA', name: '주문 처리 QA', tcCount: 2 }
@@ -1383,7 +1432,10 @@ test('프로젝트 이름을 바꾸면 사이드바 프로젝트 목록에도 �
     http.get(endpoint(`/projects/${projectId}`), () =>
       HttpResponse.json<ProjectDetail>(detail({ name: renamed ? '바뀐 품질' : original.name })),
     ),
-    http.post(endpoint(`/projects/${projectId}`), () => {
+    http.post(endpoint(`/projects/${projectId}`), async () => {
+      requests += 1
+      requested.release()
+      await response.pending
       renamed = true
       return HttpResponse.json<ProjectDetail>(detail({ name: '바뀐 품질' }))
     }),
@@ -1399,7 +1451,20 @@ test('프로젝트 이름을 바꾸면 사이드바 프로젝트 목록에도 �
   expect(await within(sidebar).findByRole('button', { name: `${original.name} · 프로젝트 선택` })).toBeVisible()
   await input.clear(main.getByLabelText('프로젝트 이름'))
   await input.type(main.getByLabelText('프로젝트 이름'), '바뀐 품질')
-  await input.click(main.getByRole('button', { name: '이름 저장' }))
+  const save = main.getByRole('button', { name: '프로젝트 이름 저장' })
+  save.focus()
+  await input.keyboard('{Enter}')
+  await requested.pending
+  try {
+    await waitFor(() => expect(save).toHaveAttribute('aria-disabled', 'true'))
+    expect(save).toHaveFocus()
+    await input.keyboard('{Enter}')
+  } finally {
+    response.release()
+  }
+  expect(await screen.findByText('프로젝트 이름을 저장했습니다.')).toBeVisible()
+  expect(save).toHaveFocus()
+  expect(requests).toBe(1)
   const trigger = await within(sidebar).findByRole('button', { name: '바뀐 품질 · 프로젝트 선택' })
   expect(document.title).toBe('바뀐 품질 | qarness')
   expect(trigger).toBeVisible()
@@ -1444,7 +1509,7 @@ test('테스트 대상을 편집하는 중 새 버전이 반영된 뒤 저장하
   )
   expect(url).toHaveValue('https://edited.example.invalid')
 
-  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(main.getByRole('button', { name: '목록 저장' }))
   await waitFor(() => expect(savedBody).toBeDefined())
   expect(savedBody).toEqual({
     expectedVersion: 1,
@@ -1487,7 +1552,7 @@ test('테스트 대상을 편집하지 않았으면 다시 읽은 목록과 버�
   )
   expect(main.getByLabelText('SUT 주소')).toHaveValue('https://latest.example.invalid')
 
-  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(main.getByRole('button', { name: '목록 저장' }))
   await waitFor(() => expect(savedBody).toBeDefined())
   expect(savedBody).toEqual({
     expectedVersion: 2,
@@ -1517,7 +1582,7 @@ test('테스트 대상 저장이 충돌하면 입력을 유지하고 편집과 �
   const url = main.getByLabelText('SUT 주소')
   await input.clear(url)
   await input.type(url, 'https://edited.example.invalid')
-  const save = main.getByRole('button', { name: '테스트 대상 저장' })
+  const save = main.getByRole('button', { name: '목록 저장' })
   await input.click(save)
 
   const alert = await screen.findByRole('alert')
@@ -1573,7 +1638,7 @@ test('테스트 대상 저장이 충돌했을 때 사용자가 옮긴 초점은 
   const url = main.getByLabelText('SUT 주소')
   await input.clear(url)
   await input.type(url, 'https://edited.example.invalid')
-  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(main.getByRole('button', { name: '목록 저장' }))
   await requested.pending
   const projectName = main.getByLabelText('프로젝트 이름')
   await input.click(projectName)
@@ -1619,7 +1684,7 @@ test('테스트 대상 충돌에서 최신 목록을 다시 불러오면 목록�
   const url = main.getByLabelText('SUT 주소')
   await input.clear(url)
   await input.type(url, 'https://edited.example.invalid')
-  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(main.getByRole('button', { name: '목록 저장' }))
   const alert = await screen.findByRole('alert')
   const reload = within(alert).getByRole('button', { name: '최신 목록 다시 불러오기' })
   expect(reload).toHaveFocus()
@@ -1631,7 +1696,7 @@ test('테스트 대상 충돌에서 최신 목록을 다시 불러오면 목록�
   const heading = main.getByRole('heading', { name: '테스트 대상', level: 2 })
   expect(heading).toHaveFocus()
   expect(main.getByLabelText('SUT 주소')).not.toHaveAttribute('readonly')
-  const save = main.getByRole('button', { name: '테스트 대상 저장' })
+  const save = main.getByRole('button', { name: '목록 저장' })
   expect(save).not.toHaveAttribute('aria-disabled')
 })
 
@@ -1675,7 +1740,7 @@ test('테스트 대상 충돌에서 최신 목록 불러오기가 실패하면 �
   const url = main.getByLabelText('SUT 주소')
   await input.clear(url)
   await input.type(url, 'https://edited.example.invalid')
-  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(main.getByRole('button', { name: '목록 저장' }))
   const alert = await screen.findByRole('alert')
   const reload = within(alert).getByRole('button', { name: '최신 목록 다시 불러오기' })
 
@@ -1685,7 +1750,7 @@ test('테스트 대상 충돌에서 최신 목록 불러오기가 실패하면 �
   expect(url).toHaveValue('https://edited.example.invalid')
   expect(url).toHaveAttribute('readonly')
   expect(reload).not.toHaveAttribute('aria-disabled')
-  expect(main.getByRole('button', { name: '테스트 대상 저장' })).toHaveAttribute('aria-disabled', 'true')
+  expect(main.getByRole('button', { name: '목록 저장' })).toHaveAttribute('aria-disabled', 'true')
 
   phase = 'latest'
   await input.click(reload)
@@ -1693,7 +1758,7 @@ test('테스트 대상 충돌에서 최신 목록 불러오기가 실패하면 �
   expect(main.getByLabelText('SUT 주소')).toHaveValue('https://latest.example.invalid')
   expect(main.getByRole('heading', { name: '테스트 대상', level: 2 })).toHaveFocus()
   expect(main.getByLabelText('SUT 주소')).not.toHaveAttribute('readonly')
-  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(main.getByRole('button', { name: '목록 저장' }))
   await waitFor(() => expect(postCount).toBe(2))
   expect(savedBody).toEqual({
     expectedVersion: 2,
@@ -1739,7 +1804,7 @@ test('테스트 대상 충돌 뒤 배경에서 최신 목록을 읽어도 다시
   const url = main.getByLabelText('SUT 주소')
   await input.clear(url)
   await input.type(url, 'https://edited.example.invalid')
-  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(main.getByRole('button', { name: '목록 저장' }))
   const alert = await screen.findByRole('alert')
   expect(alert).toHaveTextContent('저장 충돌')
 
@@ -1751,9 +1816,9 @@ test('테스트 대상 충돌 뒤 배경에서 최신 목록을 읽어도 다시
   )
   expect(url).toHaveValue('https://edited.example.invalid')
   expect(url).toHaveAttribute('readonly')
-  expect(main.getByRole('button', { name: '테스트 대상 저장' })).toHaveAttribute('aria-disabled', 'true')
+  expect(main.getByRole('button', { name: '목록 저장' })).toHaveAttribute('aria-disabled', 'true')
   expect(within(alert).getByRole('button', { name: '최신 목록 다시 불러오기' })).toBeVisible()
-  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(main.getByRole('button', { name: '목록 저장' }))
   expect(postCount).toBe(1)
 
   await input.click(within(alert).getByRole('button', { name: '최신 목록 다시 불러오기' }))
@@ -1895,7 +1960,7 @@ test('거절 없이 상세 다시 읽기만 503이어도 편집 중 입력과 �
   expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
   expect(main.getByRole('heading', { name: item.name, level: 1 })).toBeVisible()
   expect(main.getByLabelText('SUT 주소')).toHaveValue('https://edited.example.invalid')
-  expect(main.getByRole('button', { name: '테스트 대상 저장' })).toBeVisible()
+  expect(main.getByRole('button', { name: '목록 저장' })).toBeVisible()
 })
 
 test('테스트 대상 저장 중 화면을 떠나도 성공하면 상세와 목록 캐시를 갱신한다', async () => {
@@ -1926,7 +1991,7 @@ test('테스트 대상 저장 중 화면을 떠나도 성공하면 상세와 목
   const url = main.getByLabelText('SUT 주소')
   await input.clear(url)
   await input.type(url, newTarget.url)
-  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(main.getByRole('button', { name: '목록 저장' }))
   await requested.pending
   await input.click(main.getByRole('link', { name: '프로젝트' }))
   await input.click(await screen.findByRole('button', { name: '떠나기' }))
@@ -1963,7 +2028,7 @@ test('테스트 대상 저장이 충돌한 뒤 화면을 떠나 있어도 상세
   const { input, queryClient } = show(`/admin/projects/${projectId}`)
   const main = await loadedMain()
   await main.findByRole('heading', { name: item.name, level: 1 })
-  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(main.getByRole('button', { name: '목록 저장' }))
   await requested.pending
   await input.click(main.getByRole('link', { name: '프로젝트' }))
   expect(await main.findByRole('rowheader', { name: item.name })).toBeVisible()
@@ -2007,7 +2072,7 @@ test('최신 목록 다시 불러오기 중 다른 입력으로 옮긴 초점은
   const { input } = show(`/admin/projects/${projectId}`)
   const main = await loadedMain()
   await main.findByRole('heading', { name: item.name, level: 1 })
-  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(main.getByRole('button', { name: '목록 저장' }))
   const alert = await screen.findByRole('alert')
   const reload = within(alert).getByRole('button', { name: '최신 목록 다시 불러오기' })
   phase = 'reloading'
@@ -2098,7 +2163,7 @@ test('프로젝트 상세에서 다른 프로젝트로 바로 바뀌면 테스�
   await input.click(await screen.findByRole('button', { name: '떠나기' }))
   await main.findByRole('heading', { name: itemB.name, level: 1 })
   expect(main.getByLabelText('SUT 주소')).toHaveValue(bTarget.url)
-  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(main.getByRole('button', { name: '목록 저장' }))
   await waitFor(() => expect(savedBody).toBeDefined())
   expect(savedId).toBe(secondProjectId)
   expect(savedBody).toEqual({ expectedVersion: 4, targets: [bTarget] })
@@ -2122,7 +2187,7 @@ test('프로젝트 상세에서 다른 프로젝트로 바로 바뀌면 이름 �
   const name = main.getByLabelText('프로젝트 이름')
   await input.clear(name)
   await input.type(name, '바뀐 품질')
-  await input.click(main.getByRole('button', { name: '이름 저장' }))
+  await input.click(main.getByRole('button', { name: '프로젝트 이름 저장' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('요청을 완료하지 못했습니다. 다시 시도하세요.')
   act(() => {
     void router.navigate({ to: '/admin/projects/$projectId', params: { projectId: secondProjectId } })
@@ -2170,7 +2235,7 @@ test('프로젝트 이름 저장 중 403으로 숨겨진 뒤 저장이 성공하
   const name = main.getByLabelText('프로젝트 이름')
   await input.clear(name)
   await input.type(name, '바뀐 품질')
-  await input.click(main.getByRole('button', { name: '이름 저장' }))
+  await input.click(main.getByRole('button', { name: '프로젝트 이름 저장' }))
   await renameStarted.pending
   phase = 'denied'
   void queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey })
@@ -2246,7 +2311,7 @@ test('테스트 대상 저장 중 403으로 숨겨진 뒤 저장이 성공하고
   const { input, queryClient } = show(`/admin/projects/${projectId}`)
   const main = await loadedMain()
   await main.findByRole('heading', { name: item.name, level: 1 })
-  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(main.getByRole('button', { name: '목록 저장' }))
   await saveStarted.pending
   phase = 'denied'
   void queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey })
@@ -2346,7 +2411,7 @@ test('테스트 대상 저장 응답보다 캐시의 버전이 새로우면 늦�
   const { input, queryClient } = show(`/admin/projects/${projectId}`)
   const main = await loadedMain()
   await main.findByRole('heading', { name: '주문 처리 QA', level: 1 })
-  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(main.getByRole('button', { name: '목록 저장' }))
   await saveStarted.pending
   phase = 'background'
   void queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey })
@@ -2413,7 +2478,7 @@ test('이름 저장 응답의 테스트 대상이 캐시보다 오래됐으면 �
   const name = main.getByLabelText('프로젝트 이름')
   await input.clear(name)
   await input.type(name, '바뀐 품질')
-  await input.click(main.getByRole('button', { name: '이름 저장' }))
+  await input.click(main.getByRole('button', { name: '프로젝트 이름 저장' }))
   await renameStarted.pending
   phase = 'newer'
   void queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey })
@@ -2489,7 +2554,7 @@ test('이름 저장 중 403 뒤 저장 성공과 같은 데이터 조회 성공�
   const name = main.getByLabelText('프로젝트 이름')
   await input.clear(name)
   await input.type(name, renamed.name)
-  await input.click(main.getByRole('button', { name: '이름 저장' }))
+  await input.click(main.getByRole('button', { name: '프로젝트 이름 저장' }))
   await renameStarted.pending
   phase = 'denied'
   void queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey })
@@ -2524,7 +2589,7 @@ test('프로젝트 이름 저장 중 화면을 떠나도 성공하면 상세 조
   const name = main.getByLabelText('프로젝트 이름')
   await input.clear(name)
   await input.type(name, renamed.name)
-  await input.click(main.getByRole('button', { name: '이름 저장' }))
+  await input.click(main.getByRole('button', { name: '프로젝트 이름 저장' }))
   await renameStarted.pending
   await input.click(main.getByRole('link', { name: '프로젝트' }))
   await input.click(await screen.findByRole('button', { name: '떠나기' }))
@@ -2578,7 +2643,7 @@ test('테스트 대상 저장 중 403 뒤 저장 성공과 같은 데이터 조�
   const { input, queryClient } = show(`/admin/projects/${projectId}`)
   const main = await loadedMain()
   await main.findByRole('heading', { name: item.name, level: 1 })
-  await input.click(main.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(main.getByRole('button', { name: '목록 저장' }))
   await saveStarted.pending
   phase = 'denied'
   void queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey })
@@ -2660,13 +2725,13 @@ test('이름을 저장하면 칸에 저장된 이름이 보이고, 다른 곳에
   }
 
   await input.type(await screen.findByLabelText('프로젝트 이름'), ' ')
-  await input.click(screen.getByRole('button', { name: '이름 저장' }))
+  await input.click(screen.getByRole('button', { name: '프로젝트 이름 저장' }))
   await waitFor(() => expect(name()).toHaveValue(original))
   await leave()
 
   await input.clear(await screen.findByLabelText('프로젝트 이름'))
   await input.type(name(), '바뀐 품질')
-  await input.click(screen.getByRole('button', { name: '이름 저장' }))
+  await input.click(screen.getByRole('button', { name: '프로젝트 이름 저장' }))
   await screen.findByRole('heading', { name: '바뀐 품질', level: 1 })
   saved = detail()
   await act(() => queryClient.invalidateQueries({ queryKey: projectDetail(admin.id, projectId).queryKey }))
@@ -2689,7 +2754,7 @@ test('이름 저장을 보낸 뒤 더 고친 내용은 저장이 끝나도 남�
   const name = await screen.findByLabelText('프로젝트 이름')
   await input.clear(name)
   await input.type(name, '바뀐 품질')
-  await input.click(screen.getByRole('button', { name: '이름 저장' }))
+  await input.click(screen.getByRole('button', { name: '프로젝트 이름 저장' }))
   await input.type(name, ' 추가')
   held.release()
   await screen.findByRole('heading', { name: '바뀐 품질', level: 1 })
@@ -2724,7 +2789,7 @@ test.each(sessions)('프로젝트 이름 저장이 거절되면 세션을 확인
   )
   const { input } = show('/admin/projects/' + projectId)
   await input.type(await screen.findByLabelText('프로젝트 이름'), ' 수정')
-  await input.click(screen.getByRole('button', { name: '이름 저장' }))
+  await input.click(screen.getByRole('button', { name: '프로젝트 이름 저장' }))
   await check('이 화면에 접근할 권한이 없습니다.', '요청을 완료하지 못했습니다. 다시 시도하세요.')
 })
 
@@ -2759,7 +2824,7 @@ test.each(sessions)('테스트 대상 저장이 거절되면 세션을 확인한
   )
   const { input } = show('/admin' + path)
   await input.type(await screen.findByLabelText('SUT 주소'), '/new')
-  await input.click(screen.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(screen.getByRole('button', { name: '목록 저장' }))
   await check('이 화면에 접근할 권한이 없습니다.', '요청을 완료하지 못했습니다. 다시 시도하세요.')
 })
 
@@ -2792,9 +2857,9 @@ test('프로젝트 이름과 테스트 대상 저장이 연달아 거절되면 �
       return HttpResponse.json(admin)
     }),
   )
-  await input.click(screen.getByRole('button', { name: '이름 저장' }))
+  await input.click(screen.getByRole('button', { name: '프로젝트 이름 저장' }))
   await waitFor(() => expect(reads).toBe(1))
-  await input.click(screen.getByRole('button', { name: '테스트 대상 저장' }))
+  await input.click(screen.getByRole('button', { name: '목록 저장' }))
   held.release()
   await waitFor(() => expect(screen.getAllByText('이 화면에 접근할 권한이 없습니다.')).toHaveLength(2))
   expect(reads).toBe(1)

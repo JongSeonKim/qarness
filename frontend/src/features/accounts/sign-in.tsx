@@ -4,7 +4,7 @@ import { AccountError, login } from '@/api/accounts'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EntryCard } from '@/ui/entry-card'
-import { formText } from '@/ui/form'
+import { formText, lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { PasswordField } from '@/ui/password-field'
 import { useRetryCountdown } from '@/ui/use-retry-countdown'
@@ -28,6 +28,7 @@ export function SignInForm({
   const [notice, setNotice] = useState<Notice | null>(null)
   const [sending, setSending] = useState(false)
   const pending = sending || locked
+  const submitting = useRef(false)
   const { remaining, start: startCountdown, reset: resetCountdown } = useRetryCountdown()
   const passwordInput = useRef<HTMLInputElement>(null)
   const noticeBox = useRef<HTMLDivElement>(null)
@@ -48,10 +49,12 @@ export function SignInForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (submitting.current || pending) return
     const form = event.currentTarget
     const data = new FormData(form)
     const submittedEmail = formText(data, 'email')
     const submittedPassword = formText(data, 'password')
+    submitting.current = true
     mark(true)
     setNotice(null)
     resetCountdown()
@@ -87,6 +90,7 @@ export function SignInForm({
       }
     } finally {
       mark(false)
+      submitting.current = false
     }
   }
 
@@ -139,7 +143,9 @@ export function SignInForm({
             required
             readOnly={pending}
           />
-          <Button disabled={pending}>로그인</Button>
+          <Button aria-disabled={pending || undefined} className={lockedButtonClass}>
+            로그인
+          </Button>
           {fixedEmail === undefined && (
             <p className="text-muted-foreground text-xs leading-4">암호를 잊었으면 관리자에게 문의하세요.</p>
           )}

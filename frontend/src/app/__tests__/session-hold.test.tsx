@@ -726,7 +726,7 @@ test('덮기 전에 보낸 조회가 로그인한 뒤에 성공해도 지금 권
   act(() => void queryClient.refetchQueries({ queryKey: ['tc-categories'] }))
   await signInAgain(input)
   // 로그인한 계정의 세션을 읽어 권한 확인을 시작한 뒤에 답한다.
-  await waitFor(() => expect(screen.getByRole('button', { name: '로그인' })).toBeDisabled())
+  await waitFor(() => expect(screen.getByRole('button', { name: '로그인' })).toHaveAttribute('aria-disabled', 'true'))
   await waitFor(() => expect(queryClient.isFetching({ queryKey: ['console-session'] })).toBe(0))
   await act(async () => {
     before.release()

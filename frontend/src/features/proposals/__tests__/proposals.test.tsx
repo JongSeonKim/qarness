@@ -2320,6 +2320,42 @@ test('권한을 잃어도 결정 요청이 끝나기 전에는 거절 창을 닫
   }
 })
 
+test('거절 요청을 기다리는 동안과 실패한 뒤에도 거절 버튼에 초점이 남는다', async () => {
+  const response = holdResponse()
+  const requested = holdResponse()
+  let requests = 0
+  server.use(
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(proposal)),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), async ({ request }) => {
+      requests += 1
+      expect(await request.json()).toEqual({ decision: 'reject', reason: '확인할 사유' })
+      requested.release()
+      await response.pending
+      return HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+    }),
+  )
+  const { input } = show(`/proposals/${proposalId}`)
+  await input.click(await screen.findByRole('button', { name: '거절' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  const reason = dialog.getByRole('textbox', { name: '거절 사유' })
+  await input.type(reason, '확인할 사유')
+  const submit = dialog.getByRole('button', { name: '거절' })
+  submit.focus()
+  await input.keyboard('{Enter}')
+  await requested.pending
+  try {
+    await waitFor(() => expect(submit).toHaveAttribute('aria-disabled', 'true'))
+    expect(submit).toHaveFocus()
+    await input.keyboard('{Enter}')
+  } finally {
+    response.release()
+  }
+  expect(await dialog.findByRole('alert')).toBeVisible()
+  expect(reason).toHaveValue('확인할 사유')
+  expect(submit).toHaveFocus()
+  expect(requests).toBe(1)
+})
+
 test('거절 창을 연 뒤 다시 읽는 동안 거절 버튼을 비활성화하고 쓰던 사유를 남긴다', async () => {
   const refetch = holdResponse()
   let requests = 0
@@ -2339,11 +2375,11 @@ test('거절 창을 연 뒤 다시 읽는 동안 거절 버튼을 비활성화�
   expect(submit).toBeEnabled()
   refetchOnFocus()
   await waitFor(() => expect(requests).toBe(2))
-  await waitFor(() => expect(submit).toBeDisabled())
+  await waitFor(() => expect(submit).toHaveAttribute('aria-disabled', 'true'))
   expect(reason).toHaveValue('다시 읽는 동안 남는 사유')
   try {
     refetch.release()
-    await waitFor(() => expect(submit).toBeEnabled())
+    await waitFor(() => expect(submit).not.toHaveAttribute('aria-disabled'))
     expect(reason).toHaveValue('다시 읽는 동안 남는 사유')
   } finally {
     refetch.release()
@@ -2367,7 +2403,7 @@ test('거절 창을 연 뒤 다시 읽기에 실패해도 거절 버튼을 비�
   failed = true
   refetchOnFocus()
   await waitFor(() => expect(queryClient.getQueryState(['proposal', user.id, proposalId])?.status).toBe('error'))
-  await waitFor(() => expect(dialog.getByRole('button', { name: '거절' })).toBeDisabled())
+  await waitFor(() => expect(dialog.getByRole('button', { name: '거절' })).toHaveAttribute('aria-disabled', 'true'))
   expect(dialog.getByRole('textbox', { name: '거절 사유' })).toHaveValue('실패해도 남는 사유')
 })
 
