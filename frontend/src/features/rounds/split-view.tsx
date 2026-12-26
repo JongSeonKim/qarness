@@ -30,7 +30,8 @@ export function SplitView({
 }: {
   user: string
   full: boolean
-  list: ReactNode
+  /** 분리선과 같은 렌더에서 목록의 분할 배치를 정한다. */
+  list: (split: boolean) => ReactNode
   /** 상세를 열지 않았으면 없다. */
   detail: ReactNode
   /** 상세가 목록을 덮는지가 바뀔 때 알린다. 덮인 목록의 안내는 상세가 보인다. */
@@ -55,6 +56,7 @@ export function SplitView({
   // 폭을 재기 전(0)에는 나누어 보기다.
   const narrow = open && areaWidth > 0 && areaWidth < coverBelow
   const covering = open && (full || narrow)
+  const split = open && !covering
   useLayoutEffect(() => {
     onCovering(covering)
     onNarrow(narrow)
@@ -77,9 +79,9 @@ export function SplitView({
     <div ref={area} className="relative min-h-90 min-w-0 flex-1">
       <div className="absolute inset-0 flex">
         <div className={`flex min-w-0 flex-1 flex-col ${covering ? 'invisible' : ''}`} inert={covering}>
-          {list}
+          {list(split)}
         </div>
-        {open && !covering && (
+        {split && (
           <div
             role="separator"
             aria-orientation="vertical"

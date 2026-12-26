@@ -173,7 +173,7 @@ export function RunGrid({
 
   return (
     <>
-      {/* TC 열이 남는 폭을 채우고, 시도가 많으면 TC 열을 240px로 두고 가로로 넘긴다. */}
+      {/* TC 열은 남는 폭을 채운다. 좁은 목록에서는 긴 이름을 줄바꿈해 시도 열의 자리를 확보한다. */}
       <table ref={table} role="grid" aria-label="회차 격자" className="w-full border-separate border-spacing-0 text-sm">
         <thead>
           <tr>
@@ -290,7 +290,7 @@ const GridRow = memo(function GridRow({
         data-run-case={latest ? tc.tcId : undefined}
         className={`sticky left-0 z-[1] border-r pr-3 pl-4 text-left data-run-case:cursor-pointer ${runCaseCell} ${rowTone}`}
       >
-        <div className="flex min-w-53 items-start gap-2">
+        <div className="flex min-w-53 items-start gap-2 @max-[448px]/round-grid:min-w-32 @max-[448px]/round-grid:[contain:inline-size]">
           {selectable && (
             <RangeCheckbox
               // 격자는 Tab으로 한 칸에 들어간다. 키보드는 칸에서 Space로 고른다.

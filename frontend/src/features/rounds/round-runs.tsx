@@ -339,10 +339,13 @@ export function RoundRuns({
   // 「이 TC 실행」이 막힌 사유를 안내가 이미 말하면 되풀이하지 않는다.
   const gateNoticed = !!gate && !!run.notice?.groups.some((group) => group.code === gate.code)
 
-  const list = (
+  const list = (split: boolean) => (
     <section
       aria-label="회차 TC"
-      className="bg-card flex min-h-0 min-w-0 flex-1 flex-col [@media(height<600px)]:overflow-auto"
+      className={cn(
+        'bg-card flex min-h-0 min-w-0 flex-1 flex-col [@media(height<600px)]:overflow-auto',
+        viewMode === 'grid' && !split && '@container/round-grid',
+      )}
     >
       <header className="@container flex flex-col gap-2 border-b px-4 py-2">
         {/* 선택 도구줄은 이 줄 안에 나타나 고르고 풀 때 아래 목록이 움직이지 않는다.
@@ -397,7 +400,7 @@ export function RoundRuns({
         className={cn(
           'min-h-0 flex-1 scroll-pt-10 overflow-y-auto [&_[data-slot=table-container]]:overflow-visible [@media(height<600px)]:flex-none [@media(height<600px)]:overflow-y-visible',
           viewMode === 'grid'
-            ? 'scroll-pr-4 scroll-pl-63 overflow-x-auto [@media(height<600px)]:overflow-x-visible'
+            ? 'scroll-pr-4 scroll-pl-63 overflow-x-auto @max-[448px]/round-grid:scroll-pl-42 [@media(height<600px)]:overflow-x-visible'
             : 'overflow-x-hidden [@media(height<600px)]:overflow-x-clip',
         )}
       >
