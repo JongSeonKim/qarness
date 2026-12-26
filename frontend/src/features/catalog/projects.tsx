@@ -36,6 +36,7 @@ import { EmptyNotice } from '@/ui/empty-notice'
 import { formText, lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { revealErrorInMain } from '@/ui/main-scroll'
+import { PageHeader } from '@/ui/page-header'
 import { RetryError } from '@/ui/retry-error'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
@@ -209,14 +210,14 @@ export function Projects({ userId }: { userId: string }) {
   const hasItems = !refusal && !loading && !query.isError && !!query.data && query.data.length > 0
   return (
     <section className="flex min-w-0 flex-1 flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
+      <PageHeader>
         <h1>프로젝트</h1>
         {hasItems && (
           <WriteLink button="default" to="/admin/projects/new">
             프로젝트 만들기
           </WriteLink>
         )}
-      </div>
+      </PageHeader>
       <div
         ref={container}
         tabIndex={-1}

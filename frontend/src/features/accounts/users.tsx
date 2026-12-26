@@ -19,6 +19,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, Dia
 import { EmptyValue } from '@/ui/empty-value'
 import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
+import { PageHeader } from '@/ui/page-header'
 import { RetryError } from '@/ui/retry-error'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 
@@ -289,7 +290,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
 
   return (
     <section ref={section} className="stack">
-      <div className="flex items-center justify-between gap-4">
+      <PageHeader>
         <h1 id="users-title" ref={heading} tabIndex={-1}>
           사용자
         </h1>
@@ -298,7 +299,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
             사용자 만들기
           </Button>
         )}
-      </div>
+      </PageHeader>
       {notice && !forbidden && <p role="status">{notice}</p>}
       {forbidden ? (
         <AccessDenied focusable />
@@ -353,7 +354,9 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                   </TableCell>
                   <TableCell>
                     {user.userId === userId ? (
-                      <EmptyValue />
+                      <div className="flex h-7 items-center">
+                        <EmptyValue />
+                      </div>
                     ) : (
                       <div className="flex gap-2">
                         {user.status === 'active' && (

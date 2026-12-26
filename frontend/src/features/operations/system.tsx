@@ -8,6 +8,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
 import { formatDateTime } from '@/ui/date-time'
+import { PageHeader } from '@/ui/page-header'
 
 type Check = DatabaseStatus | EvidenceStorageStatus
 type CheckTarget = 'storage' | 'database'
@@ -206,14 +207,14 @@ export function System({ userId }: { userId: string }) {
   })
   return (
     <section className="stack">
-      <div className="flex items-center justify-between gap-3">
+      <PageHeader>
         <h1>시스템 정보</h1>
         {!query.isError && (
           <Button variant="outline" type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>
             새로고침
           </Button>
         )}
-      </div>
+      </PageHeader>
       {query.isPending && <p role="status">시스템 정보를 불러오는 중</p>}
       {query.isError ? (
         <div className="stack items-start rounded-[10px] border border-zinc-200 bg-white p-4">

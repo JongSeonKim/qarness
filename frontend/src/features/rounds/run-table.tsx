@@ -10,18 +10,18 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 
 import { WaitLine } from './attempt-marks'
 import { RangeCheckbox } from './range-checkbox'
+import { runCaseCell, RunCaseLabel } from './run-case-label'
 import { runLink } from './run-route'
 import { latestAttempt } from './run-rules'
 import { SelectAll } from './select-all'
 import { useTip } from './use-tip'
 
-// 칸을 붙여 두면 표의 테두리가 따라오지 않아 구분선을 칸 안에 그린다.
+// 고정 열의 오른쪽 구분선을 칸 안에 그린다.
 const columnLine = "after:bg-border after:absolute after:inset-y-0 after:right-0 after:w-px after:content-['']"
-const headLine = "before:bg-border before:absolute before:inset-x-0 before:bottom-0 before:h-px before:content-['']"
 // TC 열은 가로로 넘겨도 남는다.
 const fixed = `sticky left-0 z-[1] bg-card group-hover:bg-muted group-data-[state=selected]:bg-muted ${columnLine}`
 // 세로로 넘겨도 열 이름이 남는다.
-const head = `sticky top-0 z-[2] bg-card whitespace-normal ${headLine}`
+const head = `sticky top-0 z-[2] bg-card border-b whitespace-normal`
 // 상세를 열어 목록이 좁으면(560px 미만) TC 이름을 말줄임한다. 다른 세 열은 머리에 정한 폭을 쓴다.
 const truncated = '@max-[560px]:block @max-[560px]:truncate'
 
@@ -52,12 +52,10 @@ export function RunTable({
   const navigate = useNavigate()
   const tip = useTip()
   const table = (
-    <Table aria-label="TC 목록" className="table-fixed">
+    <Table aria-label="TC 목록" className="table-fixed border-separate border-spacing-0">
       <TableHeader className="[&_tr]:border-b-0">
         <TableRow>
-          <TableHead
-            className={`bg-card sticky top-0 left-0 z-[3] w-2/5 @max-[560px]:w-auto ${columnLine} ${headLine}`}
-          >
+          <TableHead className={`bg-card sticky top-0 left-0 z-[3] w-2/5 border-b @max-[560px]:w-auto ${columnLine}`}>
             <div className="flex items-center gap-2">
               {select && <SelectAll cases={cases} selected={selected} select={select} />}
               TC
@@ -68,20 +66,16 @@ export function RunTable({
           <TableHead className={`${head} w-[12%] text-center @max-[560px]:w-16`}>시도 수</TableHead>
         </TableRow>
       </TableHeader>
-      <TableBody {...tip.handlers}>
+      <TableBody className="[&_td]:border-b" {...tip.handlers}>
         {cases.map((tc) => {
           const latest = latestAttempt(tc)
           const own = latest ? [tc.tcId, latest.runId] : [tc.tcId]
-          const name = (
-            <>
-              <span className="font-mono">{tc.tcKey}</span> <span className="text-foreground">{tc.name}</span>
-            </>
-          )
+          const name = <RunCaseLabel tcKey={tc.tcKey} name={tc.name} />
           return (
             <TableRow
               key={tc.tcId}
               data-state={(select && selected.includes(tc.tcId)) || opened === tc.tcId ? 'selected' : undefined}
-              className={`group hover:bg-muted ${latest ? 'cursor-pointer' : ''}`}
+              className={`group hover:bg-muted h-10 ${latest ? 'cursor-pointer' : ''}`}
               onClick={(event) => {
                 // 이름과 체크박스는 제 동작을 하고, 글자를 끌어 고른 것은 누른 것이 아니다.
                 if (!latest || (event.target as Element).closest('a, button, input, label')) return
@@ -89,7 +83,7 @@ export function RunTable({
                 void navigate(runLink(no, tc.tcKey, latest.attemptNo))
               }}
             >
-              <TableCell className={fixed}>
+              <TableCell className={`${fixed} ${runCaseCell}`}>
                 <div className="flex items-start gap-2 whitespace-normal">
                   {select && (
                     <RangeCheckbox
@@ -103,7 +97,7 @@ export function RunTable({
                     {latest ? (
                       <Link
                         {...runLink(no, tc.tcKey, latest.attemptNo)}
-                        className={`font-medium ${truncated}`}
+                        className={truncated}
                         data-tip={`${tc.tcKey} ${tc.name}`}
                         data-tip-truncated=""
                         aria-current={opened === tc.tcId ? 'true' : undefined}
