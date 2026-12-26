@@ -17,10 +17,9 @@ import {
 import type { detail, RoundDetailRow } from '@/api/rounds'
 import type { BatchResultItem } from '@/api/schema.gen'
 import { unknownValue } from '@/domain/environment'
-import { connectionNoticeId, useEnvironment } from '@/domain/environment-context'
+import { connectionNoticeId, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { inboxLink } from '@/domain/inbox-return'
 import { useLive } from '@/domain/live-context'
-import { offlineButton } from '@/domain/offline-button'
 import { noChange } from '@/domain/round-messages'
 import { Alert } from '@/ui/alert'
 import { Button } from '@/ui/button'
@@ -74,7 +73,8 @@ export function RoundRuns({
 }) {
   const client = useQueryClient()
   const live = useLive()
-  const { view, pending: loading, disconnected, reloadSession } = useEnvironment()
+  const { view, pending: loading, disconnected, reloadSession, blockWrite } = useEnvironment()
+  const { offlineButton, writeBlocked } = useServerConnection()
   const run = useRunState(user, row.roundId)
   const profile = useProfileSave(user, row.roundId, config)
   const saving = profile.state.status === 'saving'
@@ -273,7 +273,7 @@ export function RoundRuns({
     row.canWriteRounds && !run.pending && noneReady ? note('선택한 TC가 모두 대기 중이거나 실행 중입니다.') : gate
   const others = !!view && hasOtherProfile(view, choice)
   // 다른 사유 없이 서버 연결이 끊겨 막힌 실행 버튼이다.
-  const offlineOnly = disconnected && !run.pending
+  const offlineOnly = writeBlocked && !run.pending
 
   const fieldBlock = view && !saving ? profileBlock(view, choice) : null
   // 접수 안내가 같은 사유를 말하면 도구줄에서는 적지 않고 그 안내를 가리킨다.
@@ -363,7 +363,6 @@ export function RoundRuns({
               fallback={heading}
               status={covering ? '' : status}
               recheck={covering ? undefined : recheck}
-              offline={disconnected}
               offlineBlocked={offlineOnly && !reason}
               execute={() => setTargets({ ids: selected, invoker: 'toolbar' })}
               clear={() => {
@@ -438,7 +437,9 @@ export function RoundRuns({
             block={fieldBlock?.profile ? fieldBlock : null}
             spoken={spoken}
             others={others}
-            change={(value) => void profile.save(value)}
+            change={(value) => {
+              if (!blockWrite()) void profile.save(value)
+            }}
           />
         )}
       </header>
@@ -478,7 +479,7 @@ export function RoundRuns({
                   <>
                     {status && (
                       <div className="flex flex-wrap items-center gap-2">
-                        <PendingResult status={status} recheck={recheck} offline={disconnected} />
+                        <PendingResult status={status} recheck={recheck} />
                       </div>
                     )}
                     {notice}
@@ -540,14 +541,15 @@ export function RoundRuns({
 }
 
 /** 접수 결과를 모르는 동안의 낭독과 「결과 다시 확인」이다. */
-function PendingResult({ status, recheck, offline }: { status: string; recheck?: () => void; offline: boolean }) {
+function PendingResult({ status, recheck }: { status: string; recheck?: () => void }) {
+  const { offlineButton } = useServerConnection()
   return (
     <>
       <span role="status" className="text-muted-foreground text-xs">
         {status}
       </span>
       {recheck && (
-        <Button type="button" variant="ghost" onClick={recheck} {...(offline ? offlineButton('ghost') : undefined)}>
+        <Button type="button" variant="ghost" onClick={recheck} {...offlineButton('ghost')}>
           결과 다시 확인
         </Button>
       )}
@@ -565,7 +567,6 @@ function Toolbar({
   fallback,
   status,
   recheck,
-  offline,
   offlineBlocked,
   execute,
   clear,
@@ -580,13 +581,13 @@ function Toolbar({
   fallback: RefObject<HTMLElement | null>
   status: string
   recheck?: () => void
-  offline: boolean
   /** 서버 연결이 끊긴 것만으로 막혔다. `reason`이 비어도 다른 곳에서 말하는 사유가 있으면 아니다. */
   offlineBlocked: boolean
   execute: () => void
   clear: () => void
 }) {
   const id = useId()
+  const { offlineButton } = useServerConnection()
   // 연결만 끊긴 버튼은 누를 수 없어도 초점은 받는다.
   const off = disabled && !offlineBlocked
   const pending = !!status || !!recheck
@@ -645,7 +646,7 @@ function Toolbar({
           </p>
         )}
         <div className={pending ? 'flex min-w-0 flex-wrap items-center gap-2' : 'sr-only'}>
-          <PendingResult status={status} recheck={recheck} offline={offline} />
+          <PendingResult status={status} recheck={recheck} />
         </div>
       </div>
     </>

@@ -1,12 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { flushSync } from 'react-dom'
 
 import { isAccessBlockedQuery } from '@/api/access-blocked'
 import { AccountError, isServerUnavailable, isUnreachable } from '@/api/accounts'
 import { environmentQuery } from '@/api/daemon'
 import type { EnvironmentView, SavedProfile } from '@/api/schema.gen'
 
-import { EnvironmentContext } from './environment-context'
+import { connectionNoticeId, EnvironmentContext } from './environment-context'
 import { useLive } from './live-context'
 
 interface Written {
@@ -90,8 +91,17 @@ export function EnvironmentProvider({
         view: hidden ? undefined : view,
         error,
         pending: query.isPending && !rereading,
-        disconnected: stream.lost,
-        reconnecting: stream.reconnecting,
+        disconnected: stream.lost && !stream.quiet,
+        reconnecting: stream.reconnecting && !stream.quiet,
+        writeBlocked: stream.lost,
+        blockWrite(noticeId = connectionNoticeId) {
+          const current = live.state()
+          if (!current.lost) return false
+          // 비동기 확인 뒤에도 지금 연결을 검사하고, 초점을 옮기기 전에 안내를 그린다.
+          if (current.quiet) flushSync(live.showDisconnect)
+          document.getElementById(noticeId)?.focus()
+          return true
+        },
         asOf: query.dataUpdatedAt,
         lostAsOf: stream.lostAsOf,
         retry: live.retry,

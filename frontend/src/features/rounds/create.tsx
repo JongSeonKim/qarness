@@ -7,8 +7,9 @@ import { createRound, options, refusedResend, roundKey, uncertain } from '@/api/
 import type { RoundCreate, RoundCreated, RoundOptions } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { unknownValue } from '@/domain/environment'
-import { confirmSession, connectionNoticeId, useEnvironment } from '@/domain/environment-context'
+import { confirmSession, connectionNoticeId, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
+import { useLive } from '@/domain/live-context'
 import { noWrite } from '@/domain/round-messages'
 import { useUnsent } from '@/domain/unsent'
 import { Button } from '@/ui/button'
@@ -24,7 +25,7 @@ import { useMountedRef } from '@/ui/use-mounted-ref'
 import { CreateRunDialog } from './create-run-dialog'
 import { Picker } from './picker'
 import { ProfileOptions, Reason } from './run-parts'
-import { newRunRequest, rereadEnvironment, sendAndPresent, updateRunState } from './run-request'
+import { newRunRequest, presentRefusal, rereadEnvironment, sendAndPresent, updateRunState } from './run-request'
 import {
   builtinValue,
   chosenProfile,
@@ -104,7 +105,9 @@ function RoundForm({
   const [previous, setPrevious] = useState(data)
   const [removed, setRemoved] = useState<string[]>([])
   const [retryWrite, setRetryWrite] = useState<Create | null>(null)
-  const { view, pending: loadingEnvironment, disconnected, reloadSession } = useEnvironment()
+  const live = useLive()
+  const { view, pending: loadingEnvironment, reloadSession } = useEnvironment()
+  const { disconnected, blockWrite, offlineButton } = useServerConnection()
   const [profile, setProfile] = useState(builtinValue)
   const choice = profile === builtinValue ? null : profile
   const [confirming, setConfirming] = useState(false)
@@ -219,7 +222,7 @@ function RoundForm({
   const writable = () => !composing.current && !submitting.current && !failed && canWrite && tabUser() === user
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (!writable()) return
+    if (blockWrite() || !writable()) return
     const createOnly = (e.nativeEvent as SubmitEvent).submitter === createButton.current
     // 자동 재조회로 바뀐 양식과 무관하게 결과가 불확실한 요청은 그대로 재생한다.
     let request: Create | null = retryWrite && { ...retryWrite, run: createOnly ? undefined : retryWrite.run }
@@ -242,6 +245,8 @@ function RoundForm({
       tcKeys: Object.fromEntries(data.cases.map((tc) => [tc.tcId, tc.tcKey])),
       accountTargets: data.accountTargets,
     })
+    // 생성 응답을 기다리는 사이 끊겼으면 실행은 보내지 않고 상세에서 다시 고를 수 있게 한다.
+    if (live.state().lost) return presentRefusal(client, user, request)
     updateRunState(client, user, created.roundId, { selected: run.tcIds })
     void sendAndPresent(client, user, request, reloadSession)
   }
@@ -382,6 +387,7 @@ function RoundForm({
             className={lockedButtonClass}
             aria-disabled={pending || failed || !canWrite}
             aria-describedby={!canWrite ? 'write-info' : undefined}
+            {...(!pending && !failed && canWrite ? offlineButton(needsAccount ? 'default' : 'outline') : undefined)}
           >
             {pending ? '만드는 중' : '회차 만들기'}
           </Button>
@@ -403,7 +409,7 @@ function RoundForm({
                         : undefined
               }
               onClick={() => {
-                if (!runHeld && cases.length && writable() && newRound()) setConfirming(true)
+                if (!blockWrite() && !runHeld && cases.length && writable() && newRound()) setConfirming(true)
               }}
             >
               만들고 실행 ({cases.length})
@@ -435,7 +441,13 @@ function RoundForm({
               <p role="alert" id="create-unknown">
                 회차 생성 결과를 확인하지 못했습니다. 다시 시도하세요.
               </p>
-              <Button onClick={() => heading.current?.focus()} className="self-start" variant="outline" type="submit">
+              <Button
+                onClick={() => heading.current?.focus()}
+                className="self-start"
+                variant="outline"
+                type="submit"
+                {...offlineButton('outline', undefined, 'self-start')}
+              >
                 다시 시도
               </Button>
             </>

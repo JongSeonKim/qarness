@@ -7,8 +7,7 @@ import { modifyRound, options, refusedResend, type RoundDetailRow, roundKey, unc
 import type { AddCases, ReplaceAssignees } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { ConnectionNotice } from '@/domain/connection-notice'
-import { confirmSession, useEnvironment } from '@/domain/environment-context'
-import { offlineButton } from '@/domain/offline-button'
+import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { noChange } from '@/domain/round-messages'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
@@ -44,7 +43,7 @@ export function RoundAction(props: Props) {
   const trigger = useRef<HTMLButtonElement>(null)
   const id = useId()
   const lock = reason(props.frozen ? { ...row, phase: 'finalized' } : row)
-  const { disconnected } = useEnvironment()
+  const { offlineButton } = useServerConnection()
   const heading = useRef<HTMLElement | null>(null)
   const variant = kind === 'cases' ? 'outline' : 'ghost'
   const resultToasts = useRef(new Set<string | number>())
@@ -76,7 +75,7 @@ export function RoundAction(props: Props) {
           heading.current = e.currentTarget.closest('header')?.querySelector('h1,h2') ?? null
           setOpen(true)
         }}
-        {...(disconnected && !lock ? offlineButton(variant) : undefined)}
+        {...(!lock ? offlineButton(variant) : undefined)}
       >
         {kind === 'cases' ? 'TC 추가' : '담당자 변경'}
       </Button>
@@ -117,7 +116,7 @@ function Editor({
   const query = useQuery(config)
   const { blocked } = useAccessBlocked(config.queryKey, query)
   const client = useQueryClient()
-  const { disconnected, reloadSession } = useEnvironment()
+  const { disconnected, reloadSession, blockWrite } = useEnvironment()
   const [base, setBase] = useState(row)
   const [ids, setIds] = useState(() => (cases ? [] : row.assignees.map((a) => a.userId)))
   const [previousCases, setPreviousCases] = useState(query.data?.cases)
@@ -199,7 +198,7 @@ function Editor({
     setConflict(false)
   }
   async function submit() {
-    if (disconnected) return void document.getElementById(connectionId)?.focus()
+    if (blockWrite(connectionId)) return
     if (disabled || busy.current || tabUser() !== user) return
     const request = retry ?? {
       key: crypto.randomUUID(),

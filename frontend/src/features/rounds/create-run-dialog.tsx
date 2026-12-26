@@ -44,7 +44,7 @@ export function CreateRunDialog({
   restore: () => void
 }) {
   const client = useQueryClient()
-  const { view: liveView, disconnected } = useEnvironment()
+  const { view: liveView, disconnected, blockWrite } = useEnvironment()
   const [category] = useCategorySearch()
   const [onlyCategory, setOnlyCategory] = useState(false)
   const [snapshot, setSnapshot] = useState<Snapshot>()
@@ -94,16 +94,13 @@ export function CreateRunDialog({
   const disabled = failed || !snapshot?.seen || !!block || !included.length || disconnected
 
   async function submit() {
-    if (disconnected) {
-      document.getElementById('create-run-connection')?.focus()
-      return
-    }
+    if (blockWrite('create-run-connection')) return
     if (disabled || busy.current || !snapshot?.seen || tabUser() !== user) return
     busy.current = true
     setChecking(true)
     try {
       const latest = await read()
-      if (!activeRef.current || tabUser() !== user) return
+      if (!activeRef.current || tabUser() !== user || blockWrite('create-run-connection')) return
       if (!latest) {
         setFailed(true)
         return

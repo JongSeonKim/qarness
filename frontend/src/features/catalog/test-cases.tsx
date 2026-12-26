@@ -29,7 +29,6 @@ import type { CaseDetail, CaseInput, ProjectView } from '@/api/schema.gen'
 import { categoryKey, categoryLabel, DELETED_CATEGORY_MESSAGE, sortCategories } from '@/domain/category'
 import { DefinitionDiff } from '@/domain/definition-diff'
 import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
-import { offlineButton } from '@/domain/offline-button'
 import { useTcCategories } from '@/domain/tc-categories'
 import { WriteLink } from '@/domain/write-link'
 import {
@@ -62,7 +61,7 @@ function mayHaveCreated(error: unknown) {
 }
 
 function CreateReplayNotice({ detail, onContinue }: { detail: CaseDetail | null; onContinue: () => void }) {
-  const { writeBlocked } = useServerConnection()
+  const { offlineButton } = useServerConnection()
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true })
@@ -81,7 +80,7 @@ function CreateReplayNotice({ detail, onContinue }: { detail: CaseDetail | null;
           type="button"
           variant="outline"
           onClick={onContinue}
-          {...(detail && writeBlocked ? offlineButton('outline') : undefined)}
+          {...(detail ? offlineButton('outline') : undefined)}
         >
           {detail ? `${detail.key} 편집에서 이어 쓰기` : 'TC 목록 보기'}
         </Button>

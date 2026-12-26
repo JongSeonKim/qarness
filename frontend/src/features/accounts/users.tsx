@@ -9,8 +9,7 @@ import type { TemporaryPassword, User } from '@/api/schema.gen'
 import { userRoster } from '@/api/user-roster'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { ConnectionNotice } from '@/domain/connection-notice'
-import { confirmSession, useEnvironment } from '@/domain/environment-context'
-import { offlineButton } from '@/domain/offline-button'
+import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { roleLabel } from '@/domain/role-label'
 import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
@@ -114,7 +113,8 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   const { queryKey } = rosterOptions
   const roster = useQuery(rosterOptions)
   const { blocked, refusal } = useAccessBlocked(queryKey, roster)
-  const { disconnected, reloadSession } = useEnvironment()
+  const { disconnected, reloadSession, blockWrite } = useEnvironment()
+  const { offlineButton } = useServerConnection()
   const [intent, setIntent] = useState<Intent | null>(null)
   const projects = useQuery({ ...projectList(userId), enabled: intent?.type === 'create', retry: false })
   const [error, setError] = useState('')
@@ -245,10 +245,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!intent || intent.type === 'result' || pendingRef.current) return
-    if (disconnected) {
-      document.getElementById(dialogNoticeId)?.focus()
-      return
-    }
+    if (blockWrite(dialogNoticeId)) return
     const current = intent
     if (current.type === 'confirm' && current.rejection) setIntent({ ...current, rejection: null })
     pendingRef.current = true
@@ -298,11 +295,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
           사용자
         </h1>
         {rows && (
-          <Button
-            data-focus="create"
-            onClick={() => openFrom('create', { type: 'create' })}
-            {...(disconnected ? offlineButton() : undefined)}
-          >
+          <Button data-focus="create" onClick={() => openFrom('create', { type: 'create' })} {...offlineButton()}>
             사용자 만들기
           </Button>
         )}
@@ -380,7 +373,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                                 rejection: null,
                               })
                             }
-                            {...(disconnected ? offlineButton('outline') : undefined)}
+                            {...offlineButton('outline')}
                           >
                             암호 재설정
                           </Button>
@@ -399,7 +392,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                               rejection: null,
                             })
                           }
-                          {...(disconnected ? offlineButton('outline') : undefined)}
+                          {...offlineButton('outline')}
                         >
                           {user.status === 'active' ? '비활성화' : '재활성화'}
                         </Button>
@@ -503,7 +496,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                     pending={pending}
                     pendingRef={pendingRef}
                     label="만들기"
-                    offlineNoticeId={disconnected ? dialogNoticeId : undefined}
+                    offlineNoticeId={dialogNoticeId}
                   />
                 </form>
               </>
@@ -537,7 +530,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                     label={final ? undefined : confirmMeta[intent.action].submit}
                     destructive={intent.action !== 'reactivate'}
                     disabled={rejection === 'targetDisabled'}
-                    offlineNoticeId={disconnected ? dialogNoticeId : undefined}
+                    offlineNoticeId={dialogNoticeId}
                   />
                 </form>
               </>

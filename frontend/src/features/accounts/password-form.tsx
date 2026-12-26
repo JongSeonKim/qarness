@@ -1,7 +1,7 @@
-import { type ChangeEvent, type FormEvent, useRef, useState } from 'react'
+import { type ChangeEvent, type FormEvent, useContext, useRef, useState } from 'react'
 
 import { AccountError, changePassword, tabUser } from '@/api/accounts'
-import { confirmSession } from '@/domain/environment-context'
+import { confirmSession, connectionNoticeId, EnvironmentContext } from '@/domain/environment-context'
 import { accountCardClass, cardTitleClass } from '@/features/accounts/account-card'
 import { Alert, AlertDescription } from '@/ui/alert'
 import { Button } from '@/ui/button'
@@ -30,6 +30,8 @@ export function PasswordForm({
   reloadSession: () => Promise<string | null>
   restricted?: boolean
 }) {
+  // 최초 암호 변경 화면은 로그인한 콘솔 밖에서 열린다.
+  const connection = useContext(EnvironmentContext)
   const [currentError, setCurrentError] = useState('')
   const [newError, setNewError] = useState('')
   const [confirmError, setConfirmError] = useState('')
@@ -44,7 +46,7 @@ export function PasswordForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (pendingRef.current) return
+    if (pendingRef.current || connection?.blockWrite()) return
     const userId = tabUser()
     const form = event.currentTarget
     const data = new FormData(form)
@@ -233,7 +235,8 @@ export function PasswordForm({
           <Button
             ref={submitButton}
             type="submit"
-            aria-disabled={pending}
+            aria-disabled={pending || !!connection?.disconnected}
+            aria-describedby={connection?.disconnected ? connectionNoticeId : undefined}
             className={`self-start ${lockedButtonClass}`}
           >
             암호 변경

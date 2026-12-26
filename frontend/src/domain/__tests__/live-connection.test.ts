@@ -1,8 +1,8 @@
-import { QueryClient, type QueryKey, QueryObserver } from '@tanstack/react-query'
+import { onlineManager, QueryClient, type QueryKey, QueryObserver } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { createLiveConnection, type Followed, type LiveConnection } from '@/domain/live-connection'
-import { streams } from '@/test/event-source'
+import { returnToTab, streams } from '@/test/event-source'
 
 const user = 'me'
 const round = 'round-12'
@@ -17,6 +17,7 @@ afterEach(() => {
     live.stop()
     client.clear()
   })
+  onlineManager.setOnline(true)
   vi.useRealTimers()
 })
 
@@ -47,7 +48,10 @@ function screenQuery(client: QueryClient, queryKey: QueryKey, initial: Value = {
   const meta = liveEvery ? { liveEvery } : undefined
   const observer = new QueryObserver(client, { queryKey, queryFn: read, retry: false, meta })
   observer.subscribe(() => undefined)
-  return Object.assign(server, { data: () => client.getQueryData<Value>(queryKey) })
+  return Object.assign(server, {
+    data: () => client.getQueryData<Value>(queryKey),
+    result: () => observer.getCurrentResult(),
+  })
 }
 
 /** 읽기의 답을 붙들어 둔다. */
@@ -203,11 +207,141 @@ test('숨었던 탭으로 돌아오면 닫고 새로 열어 다시 읽는다', a
   visibility.mockReturnValue('visible')
   document.dispatchEvent(new Event('visibilitychange'))
   expect(source.closed).toBe(true)
-  expect(live.state().lost).toBe(true)
+  expect(live.state()).toMatchObject({ lost: true, quiet: true })
   await pass(10)
-  expect(live.state().lost).toBe(false)
+  expect(live.state()).toMatchObject({ lost: false, quiet: false })
   expect(detail.reads).toBe(1)
   visibility.mockRestore()
+})
+
+test('숨은 동안 연결과 재시도가 실패해도 돌아올 때부터 3초를 센다', async () => {
+  const { live } = await connect()
+  const visibility = vi.spyOn(document, 'visibilityState', 'get')
+  streams.autoOpen = false
+  visibility.mockReturnValue('hidden')
+  document.dispatchEvent(new Event('visibilitychange'))
+  streams.current()!.fail()
+  await pass(1_000)
+  streams.current()!.fail()
+  await pass(4_000)
+  // 복귀 첫 프레임에도 띠가 없어야 하므로 숨은 동안부터 표시하지 않는다.
+  expect(live.state()).toMatchObject({ lost: true, quiet: true })
+  visibility.mockReturnValue('visible')
+  document.dispatchEvent(new Event('visibilitychange'))
+  visibility.mockRestore()
+  await pass(2_999)
+  expect(live.state().quiet).toBe(true)
+  await pass(1)
+  expect(live.state()).toMatchObject({ lost: true, quiet: false })
+})
+
+test('숨은 동안 연결과 조회가 함께 실패해도 복귀 후 새 답이 올 때까지 읽어 둔 값을 보인다', async () => {
+  const { detail } = await connect()
+  const before = detail.data()
+  const visibility = vi.spyOn(document, 'visibilityState', 'get')
+  visibility.mockReturnValue('hidden')
+  document.dispatchEvent(new Event('visibilitychange'))
+  detail.failing = true
+  streams.autoOpen = false
+  streams.current()!.fail()
+  await pass(1_000)
+  streams.current()!.fail()
+  await pass()
+  expect(detail.reads).toBeGreaterThan(0)
+
+  detail.failing = false
+  detail.value = { ...before, projectSeq: 1 }
+  const release = holdReads(detail)
+  streams.autoOpen = true
+  visibility.mockReturnValue('visible')
+  document.dispatchEvent(new Event('visibilitychange'))
+  visibility.mockRestore()
+  expect(detail.result()).toMatchObject({ data: before, isError: false })
+  await pass(350)
+  expect(detail.result()).toMatchObject({ data: before, isError: false, isFetching: true })
+  release()
+  await pass()
+  expect(detail.data()?.projectSeq).toBe(1)
+})
+
+test('숨은 동안 연결이 다시 열리고 프로젝트 목록 조회만 실패해도 복귀 직후 직전 목록을 보인다', async () => {
+  const { client } = await connect()
+  const projects = screenQuery(client, ['projects', user])
+  await pass()
+  const before = projects.data()
+
+  const visibility = vi.spyOn(document, 'visibilityState', 'get')
+  visibility.mockReturnValue('hidden')
+  document.dispatchEvent(new Event('visibilitychange'))
+  projects.failing = true
+  streams.current()!.fail()
+  await pass(1_010)
+
+  projects.failing = false
+  visibility.mockReturnValue('visible')
+  document.dispatchEvent(new Event('visibilitychange'))
+  visibility.mockRestore()
+  expect(projects.reads).toBe(2)
+  expect(projects.result().data).toBe(before)
+  expect(projects.result().isError).toBe(false)
+})
+
+test('다시 숨었다 돌아와도 첫 복귀에서 3초가 되면 읽는 중인 연결을 알린다', async () => {
+  const { live, detail } = await connect()
+  const release = holdReads(detail)
+  returnToTab()
+  await pass(2_000)
+  returnToTab()
+  await pass(999)
+  expect(live.state()).toMatchObject({ lost: true, quiet: true, reconnecting: true })
+  await pass(1)
+  expect(live.state()).toMatchObject({ lost: true, quiet: false, reconnecting: true })
+  release()
+  await pass()
+  expect(live.state().lost).toBe(false)
+})
+
+test('빠른 복귀의 남은 시간이 다음 복귀의 안내를 앞당기지 않는다', async () => {
+  const { live } = await connect()
+  returnToTab()
+  await pass(2_000)
+  streams.autoOpen = false
+  returnToTab()
+  await pass(1_000)
+  expect(live.state().quiet).toBe(true)
+  streams.current()!.fail()
+  expect(live.state()).toMatchObject({ lost: true, quiet: false })
+  returnToTab()
+  expect(live.state()).toMatchObject({ lost: true, quiet: false })
+})
+
+test('다른 조회가 끝나기 전에도 복귀 중 읽기가 실패하면 바로 알린다', async () => {
+  const { live, detail, environment } = await connect()
+  const release = holdReads(environment)
+  detail.failing = true
+  returnToTab()
+  await pass(10)
+  expect(live.state()).toMatchObject({ lost: true, quiet: false })
+  release()
+  await pass()
+  expect(live.state().lost).toBe(true)
+})
+
+test('돌아온 순간 브라우저가 오프라인이면 offline 이벤트 전에도 바로 알린다', async () => {
+  const { live } = await connect()
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  returnToTab()
+  online.mockRestore()
+  expect(live.state()).toMatchObject({ lost: true, quiet: false })
+})
+
+test('복귀 중 브라우저가 오프라인이 되면 바로 알리고 다시 열지 않는다', async () => {
+  const { live } = await connect()
+  returnToTab()
+  onlineManager.setOnline(false)
+  expect(live.state()).toMatchObject({ lost: true, quiet: false })
+  await pass(3_000)
+  expect(streams.current()).toBeUndefined()
 })
 
 test('첫 조회 중에 신호를 받고 숨었다 돌아오면, 늦게 온 앞선 답 뒤에 다시 읽는다', async () => {

@@ -10,9 +10,8 @@ import { isAccessBlockedQuery } from '@/api/access-blocked'
 import { AccountError, isSessionExpired, tabUser } from '@/api/accounts'
 import { changeInbox, inboxKey, showMoreInbox } from '@/api/inbox'
 import type { InboxChange, InboxItem, ProjectView } from '@/api/schema.gen'
-import { confirmSession, useEnvironment } from '@/domain/environment-context'
+import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { loginLostMessage } from '@/domain/failure-messages'
-import { offlineButton } from '@/domain/offline-button'
 import { Button } from '@/ui/button'
 import { formatDateTime, formatRelative } from '@/ui/date-time'
 import { EmptyNotice } from '@/ui/empty-notice'
@@ -74,7 +73,7 @@ export function InboxScreen({
 }) {
   const client = useQueryClient()
   const navigate = useNavigate()
-  const { disconnected, reloadSession } = useEnvironment()
+  const { writeBlocked, reloadSession } = useEnvironment()
   const { query, blocked, refusal, list, counts } = useInbox(user, project.id, tab)
   const urlTab = tab === 'inbox' ? undefined : tab
   const items = list?.items ?? []
@@ -169,8 +168,8 @@ export function InboxScreen({
     )
   })
   useEffect(() => {
-    if (unreadId && !disconnected) markRead(unreadId)
-  }, [unreadId, disconnected])
+    if (unreadId && !writeBlocked) markRead(unreadId)
+  }, [unreadId, writeBlocked])
 
   const opened = useRef(itemId)
   const shownTab = useRef(tab)
@@ -537,14 +536,14 @@ function Detail({
   close: () => void
   move: (change: Mark) => void
 }) {
-  const { disconnected } = useEnvironment()
+  const { offlineButton } = useServerConnection()
   const open = item.tab !== 'done'
   const stalled = open && item.kind === 'wait_stalled'
   const closeLabel = `닫기 · ${tabLabels[tab]} 목록으로 돌아가기`
   const { roundNo, tcKey, attemptNo } = item.target
 
   const write = (label: string, change: Mark) => {
-    const lock = disconnected ? offlineButton('outline') : undefined
+    const lock = offlineButton('outline')
     return (
       <Button
         type="button"
@@ -633,8 +632,8 @@ function UndoButton({
   /** 다시 보인 안내라 누르던 초점을 이어 받는다. */
   focused: boolean
 }) {
-  const { disconnected } = useEnvironment()
-  const lock = disconnected ? offlineButton('ghost') : undefined
+  const { offlineButton } = useServerConnection()
+  const lock = offlineButton('ghost')
   const button = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (focused) button.current?.focus()

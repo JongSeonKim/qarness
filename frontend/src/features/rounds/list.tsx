@@ -7,10 +7,9 @@ import { AccountError } from '@/api/accounts'
 import { detail, roundList } from '@/api/rounds'
 import type { RoundView } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
-import { useEnvironment } from '@/domain/environment-context'
+import { useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { useListFocus } from '@/domain/list-focus'
 import { useFollowProject } from '@/domain/live-context'
-import { offlineButton } from '@/domain/offline-button'
 import { noWrite } from '@/domain/round-messages'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
@@ -139,7 +138,7 @@ export function RoundList({
   const { linkRefs, searchInputRef, rememberClicked } = useListFocus(query.data, query.isSuccess && !query.isFetching)
   const held = useHeldRow(user, project.id, q, filter, query.data?.rounds, query.dataUpdatedAt)
   const search = { project: project.key, q: q || undefined, filter }
-  const { disconnected } = useEnvironment()
+  const { disconnected, offlineButton } = useServerConnection()
   if (blocked) return <Refusal error={refusal} focusable />
   const rows = held.shown
   return (
@@ -147,7 +146,7 @@ export function RoundList({
       <div className="flex items-center justify-between gap-3">
         <h1>회차</h1>
         {query.data?.canWriteRounds ? (
-          <Button asChild {...(disconnected ? offlineButton() : undefined)}>
+          <Button asChild {...offlineButton()}>
             <Link to="/rounds/new" search={search}>
               새 회차
             </Link>

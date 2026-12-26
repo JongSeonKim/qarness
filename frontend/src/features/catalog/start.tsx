@@ -125,7 +125,7 @@ export function StartChecklist({
   const [done, setDone] = useState<boolean>()
   const rounds = useRounds(user.id, done ? [] : projects, caseProject?.id)
   const { view, pending } = useEnvironment()
-  const { writeBlocked, describedBy: noticeId } = useServerConnection()
+  const { describedBy: noticeId } = useServerConnection()
   const title = useRef<HTMLHeadingElement>(null)
   const hasCase = projects.some((project) => project.tcCount > 0)
   // 「실행 환경」 줄의 완료는 서버가 기록한 설정 완료만 본다.
@@ -278,10 +278,10 @@ export function StartChecklist({
           description={roundReason === 'start-round' ? roundNote : undefined}
           descriptionId="start-round"
           action={
-            <RowAction label="새 회차" describedBy={roundReason ?? (writeBlocked ? noticeId : undefined)}>
-              <Link to="/rounds/new" search={{ project: rounds.target?.key }}>
+            <RowAction label="새 회차" describedBy={roundReason ?? noticeId}>
+              <WriteLink to="/rounds/new" search={{ project: rounds.target?.key }}>
                 새 회차
-              </Link>
+              </WriteLink>
             </RowAction>
           }
         />

@@ -18,9 +18,8 @@ import { useAccessBlocked } from '@/domain/access-blocked'
 import { StatusMark, VerdictMark } from '@/domain/attempt-marks'
 import { attemptState, stateLabels } from '@/domain/attempt-state'
 import { effortName, helpLink, hostLabel } from '@/domain/environment'
-import { useEnvironment } from '@/domain/environment-context'
+import { useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { Highlight } from '@/domain/highlight'
-import { offlineButton } from '@/domain/offline-button'
 import { actualModel } from '@/domain/run-model'
 import { Alert, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
@@ -90,7 +89,7 @@ export function RunPanel({
 }) {
   const listed = tc.attempts.find((attempt) => attempt.attemptNo === attemptNo)!
   const client = useQueryClient()
-  const { disconnected } = useEnvironment()
+  const { offlineButton, writeBlocked } = useServerConnection()
   const config = runDetail(user, project, roundId, listed.runId)
   const query = useQuery(config)
   const { blocked, refusal } = useAccessBlocked(config.queryKey, query)
@@ -169,7 +168,7 @@ export function RunPanel({
   }
 
   const openHalt = (kind: HaltKind, button: HTMLButtonElement) => {
-    if (disconnected) return
+    if (writeBlocked) return
     opener.current = button
     setHalt({
       kind,
@@ -194,7 +193,7 @@ export function RunPanel({
         disabled={cleanupHeld}
         aria-describedby={!detail.cleanupAllowed ? cleanupWhyId : undefined}
         onClick={(event) => openHalt('cleanup', event.currentTarget)}
-        {...(disconnected && !cleanupHeld ? offlineButton('outline') : undefined)}
+        {...(!cleanupHeld ? offlineButton('outline') : undefined)}
       >
         기록만 중단으로 바꾸기
       </Button>
@@ -411,7 +410,7 @@ function HaltButton({
   onClick: MouseEventHandler<HTMLButtonElement>
   children: ReactNode
 }) {
-  const { disconnected } = useEnvironment()
+  const { offlineButton } = useServerConnection()
   return (
     <ExecuteSlot fallback={fallback}>
       <Button
@@ -420,7 +419,7 @@ function HaltButton({
         size="sm"
         disabled={unread}
         onClick={onClick}
-        {...(disconnected && !unread ? offlineButton('outline') : undefined)}
+        {...(!unread ? offlineButton('outline') : undefined)}
       >
         {children}
       </Button>

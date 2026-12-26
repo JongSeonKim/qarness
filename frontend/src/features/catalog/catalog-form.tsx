@@ -9,7 +9,6 @@ import { catalogDetailQueryKey, catalogError } from '@/api/catalog'
 import type { ProjectView } from '@/api/schema.gen'
 import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
-import { offlineButton } from '@/domain/offline-button'
 import { useUnsent } from '@/domain/unsent'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
@@ -152,7 +151,7 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
   onRetry: () => void
   onDiscard: () => void
 }) {
-  const { writeBlocked } = useServerConnection()
+  const { offlineButton } = useServerConnection()
   const box = useRef<HTMLDivElement>(null)
   const retryFocused = useRef(false)
   useEffect(() => {
@@ -253,7 +252,7 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
             onClick={(event) => {
               if (allowOverwriteClick(event.nativeEvent)) onOverwrite()
             }}
-            {...(writeBlocked && !overwriteDisabled
+            {...(!overwriteDisabled
               ? offlineButton('ghost', undefined, 'bg-[#e7000b]/10 text-[#e7000b] aria-disabled:hover:bg-[#e7000b]/10')
               : undefined)}
           >
@@ -363,7 +362,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   const client = useQueryClient()
   const navigate = useNavigate()
   const { reloadSession } = useEnvironment()
-  const { writeBlocked, blockWrite } = useServerConnection()
+  const { offlineButton, writeBlocked, blockWrite } = useServerConnection()
   const unsent = useUnsent(userId)
   const formRef = useRef<HTMLFormElement>(null)
   const compareButton = useRef<HTMLButtonElement>(null)
@@ -572,7 +571,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
                 onClick={(event) => {
                   if (blocked) event.preventDefault()
                 }}
-                {...(writeBlocked && !blocked && !withheld ? offlineButton() : undefined)}
+                {...(!blocked && !withheld ? offlineButton() : undefined)}
               >
                 {creating ? '만들기' : '저장'}
               </Button>

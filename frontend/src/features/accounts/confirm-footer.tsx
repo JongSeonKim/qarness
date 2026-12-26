@@ -1,6 +1,6 @@
 import type { RefObject } from 'react'
 
-import { offlineButton } from '@/domain/offline-button'
+import { useServerConnection } from '@/domain/environment-context'
 import { Button } from '@/ui/button'
 import { DialogClose, DialogFooter } from '@/ui/dialog'
 import { lockedButtonClass } from '@/ui/form'
@@ -19,8 +19,9 @@ export function ConfirmFooter({
   label?: string
   destructive?: boolean
   disabled?: boolean
-  offlineNoticeId?: string
+  offlineNoticeId: string
 }) {
+  const { offlineButton } = useServerConnection(offlineNoticeId)
   const variant = destructive ? 'destructive' : 'default'
   return (
     <DialogFooter>
@@ -44,7 +45,7 @@ export function ConfirmFooter({
           disabled={disabled}
           aria-disabled={pending}
           className={lockedButtonClass}
-          {...(offlineNoticeId && !pending && !disabled ? offlineButton(variant, offlineNoticeId) : undefined)}
+          {...(!pending && !disabled ? offlineButton(variant) : undefined)}
         >
           {label}
         </Button>
