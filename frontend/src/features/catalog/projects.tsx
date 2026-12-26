@@ -506,6 +506,7 @@ function Targets({
     },
   })
   const pending = action.isPending
+  const locked = pending || conflictLocked
   // 덮개가 사라질 때까지 알림을 이 화면에만 둔다. 계정이나 접근 권한이 바뀌어 화면이 내려가면 함께 버린다.
   useEffect(() => {
     if (!action.isSuccess || !savedNotice.current || covered || isCovered()) return
@@ -573,7 +574,7 @@ function Targets({
       className="stack"
       onSubmit={(event) => {
         event.preventDefault()
-        if (blockWrite() || submitting.current || pending || conflictLocked) return
+        if (blockWrite() || submitting.current || locked) return
         submitting.current = true
         focusOrigin.current = document.activeElement
         action.mutate({ version: baseVersion, targets })
@@ -626,7 +627,7 @@ function Targets({
               pattern="[a-z][a-z0-9_]*"
               required
               value={target.name}
-              readOnly={conflictLocked || pending}
+              readOnly={locked}
               onChange={(event) => edit(index, { name: event.target.value })}
             />
           </label>
@@ -636,7 +637,7 @@ function Targets({
               type="url"
               required
               value={target.url}
-              readOnly={conflictLocked || pending}
+              readOnly={locked}
               onChange={(event) => edit(index, { url: event.target.value })}
             />
           </label>
@@ -645,17 +646,17 @@ function Targets({
             <Select
               value={target.kind ?? 'none'}
               disabled={pending}
-              open={accountOpen === index && !conflictLocked && !pending}
-              onOpenChange={(open) => setAccountOpen(open && !conflictLocked && !pending ? index : null)}
+              open={accountOpen === index && !locked}
+              onOpenChange={(open) => setAccountOpen(open && !locked ? index : null)}
               onValueChange={(value) => {
-                if (conflictLocked || pending) return
+                if (locked) return
                 setAccountOpen(null)
                 edit(index, { kind: value as TargetInput['kind'], testAccountRef: null })
               }}
             >
               <SelectTrigger
                 aria-label="테스트 계정"
-                aria-disabled={conflictLocked || pending || undefined}
+                aria-disabled={locked || undefined}
                 className={`w-full ${lockedButtonClass}`}
               >
                 <SelectValue />
@@ -675,7 +676,7 @@ function Targets({
                 pattern="secret://[A-Z][A-Z0-9_]{1,127}"
                 placeholder="secret://QA_SUT_ACCOUNT"
                 value={target.testAccountRef ?? ''}
-                readOnly={conflictLocked || pending}
+                readOnly={locked}
                 onChange={(event) => edit(index, { testAccountRef: event.target.value })}
               />
             </label>
@@ -728,12 +729,12 @@ function Targets({
           대상 추가
         </Button>
         <Button
-          aria-disabled={pending || conflictLocked || undefined}
+          aria-disabled={locked || undefined}
           className={lockedButtonClass}
           onClick={(event) => {
-            if (pending || conflictLocked) event.preventDefault()
+            if (locked) event.preventDefault()
           }}
-          {...(writeBlocked && !pending && !conflictLocked ? offlineButton() : undefined)}
+          {...(writeBlocked && !locked ? offlineButton() : undefined)}
         >
           목록 저장
         </Button>
