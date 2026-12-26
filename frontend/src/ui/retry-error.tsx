@@ -10,7 +10,7 @@ export function RetryError({
   restoreFocusWithin,
 }: {
   message: string
-  busy: boolean
+  busy?: boolean
   onRetry: (event: MouseEvent<HTMLButtonElement>) => void
   restoreFocusWithin?: string
 }) {

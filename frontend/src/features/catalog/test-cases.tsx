@@ -40,7 +40,7 @@ import {
   EditLoadingNotice,
 } from '@/features/catalog/catalog-edit-page'
 import { BaseRevision, CatalogForm } from '@/features/catalog/catalog-form'
-import { isMissingCatalogItem, refusalNotice } from '@/features/catalog/catalog-refusal'
+import { isCatalogAccessDenied, isMissingCatalogItem } from '@/features/catalog/catalog-refusal'
 import { MarkdownField } from '@/features/catalog/markdown-field'
 import { StepEditor, type StepEditorHandle } from '@/features/catalog/step-editor'
 import { Alert } from '@/ui/alert'
@@ -229,7 +229,7 @@ function CaseForm({
     setCategoryIds((ids) => (ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id]))
   }
   const available = useQuery({ ...tools(userId, project.id), retry: false })
-  const toolsRefusal = refusalNotice(available.error)
+  const toolsRefusal = isCatalogAccessDenied(available.error)
   const toolsFailed = available.isError && available.data === undefined && !toolsRefusal
   const [retriedTools, setRetriedTools] = useState(false)
   const retryingTools = retriedTools && available.data === undefined && !available.isSuccess
@@ -419,7 +419,7 @@ function CaseForm({
 
   let accessNotice: ReactNode = null
   if (!detailWithheld && categoryList.blocked) {
-    if (refusalNotice(categoryList.error)) accessNotice = <CatalogRefusalNotice error={categoryList.error} />
+    if (isCatalogAccessDenied(categoryList.error)) accessNotice = <CatalogRefusalNotice error={categoryList.error} />
     else if (categoryList.isError && !categoryList.isFetching)
       accessNotice = <EditFailureNotice onRetry={retryAccess} />
     else accessNotice = <EditLoadingNotice />
