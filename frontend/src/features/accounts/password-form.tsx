@@ -146,7 +146,7 @@ export function PasswordForm({
   const Heading = restricted ? 'h1' : 'h2'
   const form = (
     <form className={restricted ? 'stack' : accountCardClass} onSubmit={submit}>
-      <Heading className={restricted ? undefined : cardTitleClass}>{restricted ? '암호 바꾸기' : '암호 변경'}</Heading>
+      <Heading className={restricted ? undefined : cardTitleClass}>암호 변경</Heading>
       {restricted && feedback && !success && (
         <Alert variant="danger">
           <AlertDescription>{feedback}</AlertDescription>
@@ -224,7 +224,7 @@ export function PasswordForm({
             aria-disabled={pending}
             className={`self-start ${lockedButtonClass}`}
           >
-            암호 바꾸기
+            암호 변경
           </Button>
           <p className="text-muted-foreground text-xs leading-4">현재 암호를 모르면 관리자에게 재설정을 요청하세요.</p>
           {feedback && <p role={success ? 'status' : 'alert'}>{feedback}</p>}

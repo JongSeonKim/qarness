@@ -34,7 +34,7 @@ import { useSession } from '@/app/session'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import { EnvironmentProvider } from '@/domain/environment-provider'
 import { LiveProvider } from '@/domain/live-provider'
-import { noProject } from '@/features/catalog/project-messages'
+import { noProject } from '@/domain/project-messages'
 import { PcArrivalNotice } from '@/features/daemon/pc-arrival'
 import { Button } from '@/ui/button'
 import {

@@ -91,7 +91,7 @@ const conflict: ApprovalConflict = {
   os: 'macos',
   arch: 'arm64',
   expiresAt: '2026-12-24T14:00:00.000Z',
-  currentDevice: previousDevice('QA-Desktop'),
+  currentDevice: previousDevice('iMac'),
 }
 
 function unavailable(reason: ApprovalUnavailable['reason']): ApprovalUnavailable {
@@ -128,7 +128,7 @@ test('로그인않은 요청은 로그인과 필수 암호 변경 뒤 같은 연
   const { input, router } = showRoute(`/daemon/connect?request=${requestId}&next=${next}`)
   expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
   await signIn(input)
-  expect(await screen.findByRole('heading', { name: '암호 바꾸기' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '암호 변경' })).toBeVisible()
   await input.type(screen.getByLabelText('새 암호', { exact: true }), 'NewPass2026')
   await input.type(screen.getByLabelText('새 암호 확인'), 'NewPass2026')
   await input.click(screen.getByRole('button', { name: '저장' }))
@@ -839,7 +839,7 @@ test('404 요청과 기한 경과와 다른 PC 등록은 상태별 안내와 동
   showRoute(`/daemon/connect?request=${requestId}`)
   expect(await screen.findByText('다른 PC가 이미 등록돼 있습니다')).toBeVisible()
   expect(
-    screen.getByText('QA-Desktop이 등록돼 있습니다. 이 PC로 바꾸려면 PC에서 「PC 바꾸기」로 다시 시작하세요.'),
+    screen.getByText('iMac이 등록돼 있습니다. 이 PC로 바꾸려면 PC에서 「PC 바꾸기」로 다시 시작하세요.'),
   ).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: '취소' }))
   await waitFor(() => expect(forms).toHaveLength(1))
@@ -1025,7 +1025,7 @@ test.each([
     phase: 'disconnected' as const,
     view: progress({ phase: 'disconnected', expiresAt: null, generation: 1 }),
     title: '이 PC의 연결은 끝났습니다',
-    body: '모의 · default을 다시 쓰려면 PC에서 새로 연결하세요.',
+    body: '모의 · default를 다시 쓰려면 PC에서 새로 연결하세요.',
     links: ['실행 환경 보기', '연결이 안 될 때'],
   },
   {

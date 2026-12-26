@@ -20,7 +20,7 @@ import { confirmNoticeId } from './sheet-route'
 import { refusalCode, useSettingsWrite } from './use-settings-write'
 
 const failedMessage = '연결을 해제하지 못했습니다. 다시 시도하세요.'
-const changedMessage = '그사이 PC 연결이 바뀌어 해제하지 않았습니다. 기기 기록을 다시 확인하세요.'
+const changedMessage = '그사이 PC 연결이 바뀌어 해제하지 않았습니다. PC 기록을 다시 확인하세요.'
 
 function Time({ value }: { value: string | null }) {
   return value ? <time dateTime={value}>{formatDateTime(value)}</time> : unknownValue
@@ -45,7 +45,7 @@ export function DeviceHistory({
   return (
     <SectionCard aria-labelledby="environment-devices">
       <h2 ref={heading} id="environment-devices" tabIndex={-1} className="text-base leading-6 font-semibold">
-        기기 기록
+        PC 기록
       </h2>
       {current && (
         <p className="text-sm leading-5 [overflow-wrap:anywhere]">
@@ -53,12 +53,10 @@ export function DeviceHistory({
         </p>
       )}
       <Disconnect view={view} device={current} fallback={heading} returned={returned} onReopen={onReopen} />
-      {previous.length === 0 ? (
-        <p className="text-muted-foreground text-sm leading-5">이전 기기가 없습니다.</p>
-      ) : (
+      {previous.length > 0 && (
         <>
           <div className="overflow-hidden rounded-[14px] border max-[641px]:hidden">
-            <Table aria-label="이전 기기">
+            <Table aria-label="이전 PC">
               <TableHeader>
                 <TableRow>
                   <TableHead>PC</TableHead>
@@ -83,7 +81,7 @@ export function DeviceHistory({
               </TableBody>
             </Table>
           </div>
-          <ul aria-label="이전 기기" className="hidden flex-col gap-4 max-[641px]:flex">
+          <ul aria-label="이전 PC" className="hidden flex-col gap-4 max-[641px]:flex">
             {previous.map((device) => (
               <li key={device.generation} className="flex min-w-0 flex-col gap-1">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">

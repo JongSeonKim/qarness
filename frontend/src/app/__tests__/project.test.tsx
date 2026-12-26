@@ -228,7 +228,7 @@ test('프로젝트 B를 고르면 TC·제안·Tool이 모두 B를 요청하고 A
   const nav = screen.getByRole('navigation', { name: '사이드바' })
   expect(within(nav).getByRole('link', { name: '제안' })).toHaveAttribute('href', '/proposals')
   await input.click(within(nav).getByRole('link', { name: '제안' }))
-  expect(await screen.findByRole('heading', { name: '대기 중인 Agent 제안이 없습니다.' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '대기 중인 제안이 없습니다.' })).toBeVisible()
   expect(requests).toEqual(['B test-cases', 'B proposals'])
 
   await input.click(within(nav).getByRole('link', { name: 'Tool' }))
@@ -247,8 +247,8 @@ test.each([
   {
     kind: '제안',
     path: `/proposals?project=${missingId}`,
-    title: 'Agent 제안',
-    empty: '대기 중인 Agent 제안이 없습니다.',
+    title: '제안',
+    empty: '대기 중인 제안이 없습니다.',
     material: (id: string) => `/projects/${id}/proposals`,
   },
 ])(

@@ -11,10 +11,9 @@ import { useAccessBlocked } from '@/domain/access-blocked'
 import { setupNote, setupWait, unknownValue, unsetTcProfile } from '@/domain/environment'
 import { useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { PreviousPcNotice } from '@/domain/previous-pc-notice'
+import { noProject } from '@/domain/project-messages'
 import { noWrite } from '@/domain/round-messages'
 import { Button } from '@/ui/button'
-
-import { noProject } from './project-messages'
 
 function ChecklistStatus({ complete }: { complete: boolean }) {
   return complete ? (
@@ -164,6 +163,11 @@ export function StartChecklist({ user, home }: { user: CurrentUser; home: ReactN
   const environmentLabel = none ? '실행 환경 연결하기' : (pcWait?.openLabel ?? '실행 환경 열기')
   const waiting = setup || rounds.created ? null : environmentWait(view)
   const roundNote = blocked ?? waiting ?? (rounds.target ? null : noWrite)
+  const projectReason = !first ? 'start-project' : undefined
+  const repeatsProjectReason = Boolean(environmentBlocked && projectReason)
+  const roundReason = roundNote
+    ? (projectReason ?? (roundNote === environmentNote ? 'start-device' : 'start-round'))
+    : undefined
   return (
     <section className="stack">
       {header}
@@ -173,6 +177,7 @@ export function StartChecklist({ user, home }: { user: CurrentUser; home: ReactN
           complete={Boolean(first)}
           current={current === 0}
           title="프로젝트"
+          descriptionId="start-project"
           description={first ? projects.map((project) => project.name).join(', ') : noProject(user.isAdmin)}
           action={
             !first && user.isAdmin ? (
@@ -215,9 +220,9 @@ export function StartChecklist({ user, home }: { user: CurrentUser; home: ReactN
           current={current === 2}
           title="실행 환경"
           description={
-            pcWait?.help ? (
+            repeatsProjectReason ? undefined : pcWait?.help ? (
               <>
-                {environmentNote}{' '}
+                <span id="start-device">{environmentNote}</span>{' '}
                 <Link to="/settings/help" hash="reconnect-device" className="underline">
                   켜는 방법 보기
                 </Link>
@@ -226,7 +231,7 @@ export function StartChecklist({ user, home }: { user: CurrentUser; home: ReactN
               (environmentNote ?? undefined)
             )
           }
-          descriptionId="start-device"
+          descriptionId={pcWait?.help ? undefined : 'start-device'}
           action={
             unset ? (
               <RowAction label="모델 고르기">
@@ -237,7 +242,7 @@ export function StartChecklist({ user, home }: { user: CurrentUser; home: ReactN
             ) : (
               <RowAction
                 label={environmentBlocked ? '실행 환경 연결하기' : environmentLabel}
-                describedBy={environmentBlocked ? 'start-device' : undefined}
+                describedBy={environmentBlocked ? (projectReason ?? 'start-device') : undefined}
               >
                 {connect ? (
                   <Link to="/settings/help" hash="s-install">
@@ -254,10 +259,10 @@ export function StartChecklist({ user, home }: { user: CurrentUser; home: ReactN
           complete={rounds.created}
           current={current === 3}
           title="첫 회차"
-          description={roundNote ?? undefined}
+          description={roundReason === 'start-round' ? roundNote : undefined}
           descriptionId="start-round"
           action={
-            <RowAction label="새 회차" describedBy={roundNote ? 'start-round' : writeBlocked ? noticeId : undefined}>
+            <RowAction label="새 회차" describedBy={roundReason ?? (writeBlocked ? noticeId : undefined)}>
               <Link to="/rounds/new" search={{ project: rounds.target?.key }}>
                 새 회차
               </Link>

@@ -15,6 +15,7 @@ export const Route = createFileRoute('/proposals/')({
     return query.data?.state === 'full' ? (
       <ProposalsPage
         userId={query.data.user.id}
+        isAdmin={query.data.user.isAdmin}
         search={search}
         change={(next) => void navigate({ search: next })}
         project={project}

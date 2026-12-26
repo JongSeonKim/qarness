@@ -1,9 +1,11 @@
+import { Link } from '@tanstack/react-router'
 import { type ReactNode } from 'react'
 
 import { isAccessDenied } from '@/api/accounts'
 import { useProject } from '@/app/project-context'
 import { useSession } from '@/app/session'
 import type { InboxOrigin } from '@/domain/inbox-return'
+import { noProject } from '@/domain/project-messages'
 import { Failure, Loading, Refusal, type Scope } from '@/features/rounds/screen'
 declare module '@tanstack/react-router' {
   interface HistoryState {
@@ -22,19 +24,21 @@ export function RoundScreen({
   split?: boolean
   children: (scope: Scope) => ReactNode
 }) {
-  const { project, projectsError, projectsLoading, refetchProjects, missingProject } = useProject()
+  const { project, projects, projectsError, projectsLoading, refetchProjects, missingProject } = useProject()
   const {
     query: { data },
   } = useSession()
   if (isAccessDenied(projectsError)) return <Refusal error={projectsError} />
   if (!project && projectsError) return <Failure area="projects" retry={refetchProjects} />
-  if (missingProject) return <Refusal />
+  if (missingProject && projects?.length !== 0) return <Refusal />
   if (projectsLoading || data?.state !== 'full') return <Loading area="projects" />
   if (!project)
     return (
       <section className="stack">
         <h1>{title}</h1>
-        <p>프로젝트를 선택하세요.</p>
+        <p>
+          {noProject(data.user.isAdmin)} {data.user.isAdmin && <Link to="/admin/projects/new">프로젝트 만들기</Link>}
+        </p>
       </section>
     )
   return (
