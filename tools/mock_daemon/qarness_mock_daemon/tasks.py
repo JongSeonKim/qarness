@@ -11,6 +11,7 @@ from uuid import uuid4
 from qarness_mock_daemon import constants
 from qarness_mock_daemon.connect import format_contract_time
 from qarness_mock_daemon.control_transport import (
+    _FINAL_REFUSALS,
     _PermanentError,
     _Registration,
     _RestartError,
@@ -319,8 +320,12 @@ class _Tasks:
     def _finish(self, task_id: str) -> None:
         task = self.assignments.task(task_id)
         outcome = execute(task['job_spec'], read_scene(self.paths))
-        if outcome.evidence_access is not None and not self._read_evidence(task_id):
-            return
+        if outcome.evidence_access is not None:
+            whole = self._read_evidence(task_id)
+            if whole is None:
+                return
+            if not whole:
+                outcome = Outcome('failed', constants.EVIDENCE_UNAVAILABLE_REASON, None, {})
         kept: dict[str, object] = {}
         if outcome.files and read_scene(self.paths) == 'file-missing':
             kept['missing_artifact'] = outcome.files[0].artifact_id
@@ -333,14 +338,16 @@ class _Tasks:
             **kept,
         )
 
-    def _read_evidence(self, task_id: str) -> bool:
+    def _read_evidence(self, task_id: str) -> bool | None:
+        # None means there is nothing to report now: the assignment is gone or the daemon is stopping.
         spec = self.assignments.task(task_id)['job_spec']
         for evidence_ref in spec['evidence_refs']:
-            if not self._read_artifact(task_id, spec['source_attempt'], evidence_ref):
-                return False
+            whole = self._read_artifact(task_id, spec['source_attempt'], evidence_ref)
+            if not whole:
+                return whole
         return True
 
-    def _read_artifact(self, task_id: str, source: dict[str, object], evidence_ref: str) -> bool:
+    def _read_artifact(self, task_id: str, source: dict[str, object], evidence_ref: str) -> bool | None:
         base = _named(task_id, self.assignments.task(task_id)) | {
             'source_attempt': source,
             'evidence_ref': evidence_ref,
@@ -359,20 +366,19 @@ class _Tasks:
                     if exc.code != 'unavailable':
                         raise
                     if not self._wait_retry(retry):
-                        return False
+                        return None
                     retry += 1
                 except _PermanentError as exc:
-                    if exc.code != 'stale_dispatch':
+                    if exc.code == 'stale_dispatch':
+                        self.assignments.drop(task_id)
+                        return None
+                    if exc.code == 'invalid_response' or exc.code in _FINAL_REFUSALS:
                         raise
-                    self.assignments.drop(task_id)
                     return False
             received += len(base64.b64decode(piece['data_base64']))
             if piece['last']:
-                break
+                return received == piece['size_bytes']
             index += 1
-        if received != piece['size_bytes']:
-            raise _PermanentError('invalid_response', 'the evidence size does not match size_bytes')
-        return True
 
     def _finish_stop(self, task_id: str) -> None:
         task = self.assignments.task(task_id)

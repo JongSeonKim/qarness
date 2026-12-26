@@ -124,7 +124,9 @@ qarness-mock-daemon --version
 - 검토 작업(`role=review`)은 `evidence_refs`의 증거를 `artifacts.read`로 끝까지 받아 크기를 `size_bytes`와
   맞춰 본 뒤 `mock-review`의 검토 결과를 보냅니다. `normal`은 모든 단계가 `matched`인 `confirmed`이고,
   등록된 증거가 없거나 `unavailable_evidence`나 `evidence_issues`가 있으면 `insufficient_evidence`입니다.
-  `artifacts.read`가 `unavailable`로 답하면 같은 조각을 아래와 같은 간격으로 다시 요청합니다.
+  `artifacts.read`가 `unavailable`로 답하면 같은 조각을 아래와 같은 간격으로 다시 요청합니다. 받은 크기가
+  `size_bytes`와 다르거나 `evidence_unavailable`처럼 다시 시도할 수 없는 오류를 받으면 그 검토를
+  `failed`(`evidence_unavailable`)로 끝냅니다. `stale_dispatch`면 결과를 보내지 않고 작업을 버립니다.
 - `artifacts.finish`가 `unavailable`로 답하면 같은 요청을 1·2·4·8·16·30초 간격으로 다시
   보내고, `failed`로 답한 파일은 다시 보내지 않습니다.
 

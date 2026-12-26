@@ -1000,14 +1000,21 @@ class RunTest(unittest.TestCase):
         self.assertEqual(len([p for p in requests if p['op'] == 'artifacts.finish']), 6)
         self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
 
-    def _run_review(self, answers: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        offered = list(_REVIEW['claim-review']['response']['body']['assignments'])
+    def _run_review(
+        self, answers: list[dict[str, Any]], *, task_ids: tuple[str, ...] = ('T2',)
+    ) -> list[dict[str, Any]]:
+        assignment = _REVIEW['claim-review']['response']['body']['assignments'][0]
+        offered = [assignment | {'task_id': task_id} for task_id in task_ids]
+        read: set[str] = set()
 
         def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
             answer = control_response(payload)
-            if payload['op'] == 'tasks.claim' and payload['body']['limit'] and offered:
+            # The next review is offered only after the one before it has read its evidence.
+            waiting = offered and len(read) == len(task_ids) - len(offered)
+            if payload['op'] == 'tasks.claim' and payload['body']['limit'] and waiting:
                 answer['body'] = {'assignments': [offered.pop(0)], 'missing': []}
             elif payload['op'] == 'artifacts.read':
+                read.add(payload['body']['task_id'])
                 del answer['error']
                 answer.update(answers.pop(0))
             return 200, answer
@@ -1017,9 +1024,17 @@ class RunTest(unittest.TestCase):
             self._write_profile(controller.origin)
             stop = threading.Event()
             thread, errors = self._run_in_thread(stop)
-            self._wait_done(controller, stop)
+            self.assertTrue(
+                controller.wait_for(
+                    lambda requests: any(
+                        p['op'] == 'tasks.result' and p['body']['task_id'] == task_ids[-1] for p in requests
+                    )
+                )
+            )
+            stop.set()
             thread.join(timeout=3.0)
             self.assertEqual(errors, [])
+            self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
             with controller._lock:
                 return list(controller.control_requests)
 
@@ -1049,6 +1064,23 @@ class RunTest(unittest.TestCase):
         self.assertEqual(len(reads), 2)
         self.assertEqual(reads[0], reads[1])
         self.assertEqual(len([p for p in requests if p['op'] == 'tasks.result']), 1)
+
+    def test_a_review_without_its_evidence_ends_alone_and_the_next_one_is_taken(self) -> None:
+        whole = _REVIEW['read']['response']['body']
+        failed = ('failed', 'confirmed', 'evidence_unavailable', {})
+        cases = {
+            'size differs': ({'ok': True, 'body': whole | {'size_bytes': whole['size_bytes'] + 1}}, failed),
+            'evidence_unavailable': ({'ok': False, 'error': _REVIEW['read-denied']['response']['error']}, failed),
+            'stale_dispatch': ({'ok': False, 'error': {'code': 'stale_dispatch', 'retryable': False}}, None),
+        }
+        for name, (answer, expected) in cases.items():
+            with self.subTest(name):
+                requests = self._run_review([answer, {'ok': True, 'body': whole}], task_ids=('T2', 'T3'))
+                results = {p['body']['task_id']: p['body'] for p in requests if p['op'] == 'tasks.result'}
+                self.assertEqual(results['T3']['state'], 'succeeded')
+                first = results.get('T2')
+                said = first and tuple(first[key] for key in ('state', 'termination', 'reason', 'output'))
+                self.assertEqual(said, expected)
 
     def test_finish_unavailable_retries_the_same_request_with_the_configured_delays(self) -> None:
         attempts: dict[str, int] = {}
