@@ -319,7 +319,8 @@ function CompareCard({ row, userId, categories }: { row: Proposal; userId: strin
 
 function DecisionCard({
   row,
-  canDecide,
+  decisionAllowed,
+  checking,
   permission,
   deciding,
   stale,
@@ -336,7 +337,8 @@ function DecisionCard({
   onReject,
 }: {
   row: Proposal
-  canDecide: boolean
+  decisionAllowed: boolean
+  checking: boolean
   permission: boolean
   deciding: boolean
   stale: boolean
@@ -359,8 +361,9 @@ function DecisionCard({
   const longReason =
     !!rejectionReason && (Array.from(rejectionReason).length > 160 || rejectionReason.split('\n').length > 3)
   const categoryDeleted = deletedCategories.length > 0
-  const decisionDisabled = !canDecide || deciding
-  const approvalDisabled = decisionDisabled || stale || blankUsage || categoryDeleted || categoryCheck !== null
+  const decisionDisabled = !decisionAllowed || deciding || (checking && !writeBlocked)
+  const categoriesUnconfirmed = categoryCheck !== null && (categoryCheck !== 'refreshing' || !writeBlocked)
+  const approvalDisabled = decisionDisabled || stale || blankUsage || categoryDeleted || categoriesUnconfirmed
   const describedBy = [
     stale ? staleNoticeId : null,
     blankUsage ? blankUsageNoticeId : null,
@@ -708,7 +711,8 @@ export function ProposalPage({
   const state = row?.state
   const conflictDecided = conflictPending && state === 'pending'
   const permission = !!row?.canDecide && state === 'pending'
-  const canDecide = permission && !conflictDecided && !proposal.isError && !proposal.isFetching && tabUser() === userId
+  const decisionAllowed = permission && !conflictDecided && !proposal.isError && tabUser() === userId
+  const canDecide = decisionAllowed && !proposal.isFetching
   const stale = row?.operation === 'update' && row.current?.revision !== row.baseRevision
   const blankUsage = row ? hasBlankToolUsage(row) : false
   const categoryList = useTcCategories(userId, row?.projectId ?? '', row?.entity === 'tc')
@@ -859,7 +863,8 @@ export function ProposalPage({
             <div className="flex min-w-0 flex-col gap-4">
               <DecisionCard
                 row={row}
-                canDecide={canDecide}
+                decisionAllowed={decisionAllowed}
+                checking={proposal.isFetching}
                 permission={permission}
                 deciding={decision.isPending}
                 stale={stale}

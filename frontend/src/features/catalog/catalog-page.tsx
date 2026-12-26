@@ -229,7 +229,10 @@ function CatalogItems({
         }
       >
         {refreshingCases && (
-          <p id={refreshCreateNoticeId} className="text-muted-foreground text-right text-sm leading-4">
+          <p
+            id={refreshCreateNoticeId}
+            className="text-muted-foreground sr-only text-right text-sm leading-4 sm:not-sr-only"
+          >
             목록을 다시 확인한 뒤 만들 수 있습니다.
           </p>
         )}

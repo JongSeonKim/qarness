@@ -187,6 +187,7 @@ test.each(actions)('$name 쓰기는 재동기화가 끝나야 입력한 값으�
   expect(writes).toEqual([])
 
   const reread = holdRequest()
+  const fieldFocus = action.path === toolEditor.path ? vi.spyOn(field, 'focus') : undefined
   server.use(
     http.get(endpoint('/me/daemon'), async () => {
       await reread.waitForRelease()
@@ -206,13 +207,71 @@ test.each(actions)('$name 쓰기는 재동기화가 끝나야 입력한 값으�
       await input.click(button)
     }
     expect(reconnecting).toHaveFocus()
+    if (returningToTab) {
+      // 다른 탭에 갔다 돌아오면 앞서 초점을 받은 요소 없이 안내가 다시 초점을 받는다.
+      act(() => {
+        reconnecting.blur()
+        reconnecting.focus()
+      })
+    }
     if (action.path === proposalPath) await input.click(field)
     expect(writes).toEqual([])
+    fieldFocus?.mockClear()
   } finally {
     reread.release()
   }
   await waitFor(() => expect(area.queryByText('서버에 다시 연결 중')).not.toBeInTheDocument())
   expect(action.shortcut || action.path === proposalPath ? field : button).toHaveFocus()
+  if (fieldFocus) {
+    expect(fieldFocus).toHaveBeenCalledWith({ preventScroll: true })
+    fieldFocus.mockRestore()
+  }
   await input.click(button)
   await waitFor(() => expect(writes).toEqual([expect.objectContaining(action.body)]))
 })
+
+test.each(['거절에 초점이 있을 때', '거절 창에서 Esc를 눌렀을 때'])(
+  '제안을 다시 읽는 동안 %s 거절에 초점을 유지하고 결정 요청은 보내지 않는다',
+  async (scenario) => {
+    sessionStorage.setItem('qarness-web:tab-user', user.id)
+    const { input } = renderRoute(proposalPath)
+    const reject = await screen.findByRole('button', { name: '거절' })
+    const approve = screen.getByRole('button', { name: '승인' })
+    if (scenario === '거절 창에서 Esc를 눌렀을 때') {
+      await input.click(reject)
+      await screen.findByRole('dialog')
+    } else {
+      reject.focus()
+    }
+    await waitFor(() => expect(streams.current()?.opened).toBe(true))
+
+    const reread = holdRequest()
+    const decide = vi.fn(() => new HttpResponse(null, { status: 500 }))
+    server.use(
+      http.get(endpoint(proposalPath), async () => {
+        await reread.waitForRelease()
+        return HttpResponse.json(proposal)
+      }),
+      http.post(endpoint(proposalPath + '/decision'), decide),
+    )
+    try {
+      returnToTab()
+      await reread.started
+      if (scenario === '거절 창에서 Esc를 눌렀을 때') {
+        await input.keyboard('{Escape}')
+        await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+      }
+      const notice = await screen.findByText('서버에 다시 연결 중')
+      expect(reject).toHaveFocus()
+      for (const button of [reject, approve]) {
+        expect(button).toHaveAccessibleDescription('서버에 다시 연결 중')
+        await input.click(button)
+        expect(notice).toHaveFocus()
+      }
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(decide).not.toHaveBeenCalled()
+    } finally {
+      reread.release()
+    }
+  },
+)

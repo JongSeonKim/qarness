@@ -68,11 +68,11 @@ export function ConnectionNotice({
     leftFocus.current = null
     if (document.activeElement !== document.body) return
     if (left.origin?.isConnected && (!left.dialog || left.dialog.contains(left.origin))) {
-      left.origin.focus()
+      left.origin.focus({ preventScroll: true })
       if (document.activeElement === left.origin) return
     }
     if (left.dialog?.isConnected) {
-      left.dialog.focus()
+      left.dialog.focus({ preventScroll: true })
       return
     }
     const target = document.querySelector<HTMLElement>('main h1') ?? document.querySelector<HTMLElement>('main')
@@ -82,7 +82,7 @@ export function ConnectionNotice({
       target.tabIndex = -1
       target.addEventListener('blur', () => target.removeAttribute('tabindex'), { once: true })
     }
-    target.focus()
+    target.focus({ preventScroll: true })
   }, [disconnected])
 
   if (!disconnected) return null
@@ -98,7 +98,7 @@ export function ConnectionNotice({
         tabIndex={-1}
         className="font-semibold"
         onFocus={({ relatedTarget }) => {
-          origin.current = relatedTarget instanceof HTMLElement ? relatedTarget : null
+          if (relatedTarget instanceof HTMLElement) origin.current = relatedTarget
         }}
       >
         {reconnecting ? (
