@@ -311,12 +311,17 @@ async def test_a_late_resend_does_not_undo_a_newer_choice(chooser: Chooser, proj
     """Each role is kept on its own, the last write wins, and a key answers only the request it was used for."""
     first, second = chooser.profiles['custom'], chooser.profiles['kept']
     answered = await chooser.choose('tc', first, key='first')
-    assert (await chooser.choose('review', first)).status_code == 200
+    review = await chooser.choose('review', first, key='review')
+    assert review.status_code == 200
     assert (await chooser.choose('tc', second)).status_code == 200
 
     resent = await chooser.choose('tc', first, key='first')
 
     assert (resent.status_code, resent.json()) == (200, answered.json())
+    resent_review = await chooser.choose('review', first, key='review')
+    looked_up = await chooser.client.get(f'{API}/me/requests/review', headers=chooser.headers)
+    assert (resent_review.status_code, resent_review.json()) == (200, review.json())
+    assert (looked_up.status_code, looked_up.json()) == (200, review.json())
     assert await chooser.rows() == {(chooser.user_id, 'tc', second), (chooser.user_id, 'review', first)}
     for role, profile in [('tc', second), ('review', first)]:
         assert_contract_error(await chooser.choose(role, profile, key='first'), 409, 'REQUEST_CHANGED')
