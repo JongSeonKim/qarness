@@ -38,6 +38,7 @@ class Outcome:
     observed_model: str | None
     output: dict[str, object]
     files: tuple[ArtifactFile, ...] = ()
+    evidence_access: tuple[dict[str, object], ...] | None = None
 
     @property
     def model_source(self) -> str:
@@ -186,6 +187,42 @@ def _result(job_spec: dict[str, Any], scene: str) -> tuple[dict[str, object], tu
     }, tuple(files)
 
 
+def _review(job_spec: dict[str, Any], scene: str) -> tuple[dict[str, object], tuple[dict[str, object], ...]]:
+    given = job_spec['input']
+    steps = given['steps']
+    checks = ['matched'] * len(steps)
+    result, summary = 'confirmed', '증거가 기대와 같다'
+    cause: dict[str, str] | None = None
+    short = not job_spec['evidence_refs'] or given['evidence_issues'] or any(s['unavailable_evidence'] for s in steps)
+    if scene == 'review-mismatch':
+        checks[0] = 'mismatched'
+        result, summary = 'verdict_mismatch', '1차 판정과 증거가 어긋난다'
+        cause = {'cause': 'tc_defect', 'rationale': f'{constants.MOCK_PREFIX} 단계의 기대 결과가 증거와 맞지 않는다'}
+    elif scene != 'review-unread' and short:
+        checks = ['insufficient'] * len(steps)
+        result, summary = 'insufficient_evidence', '증거가 모자라 판정을 확인할 수 없다'
+    output: dict[str, object] = {
+        'format': 'qarness.review-result/1',
+        'result': result,
+        'summary': f'{constants.MOCK_PREFIX} {summary}',
+        'steps': [
+            {'step_id': step['step_id'], 'check': check, 'note': step['observed']}
+            for step, check in zip(steps, checks, strict=True)
+        ],
+        'cause_suggestion': cause,
+    }
+    unread = scene == 'review-unread'
+    access = tuple(
+        {
+            'evidence_ref': ref,
+            'status': 'unconfirmed' if unread else 'read',
+            'source': None if unread else 'provider_event',
+        }
+        for ref in job_spec['evidence_refs']
+    )
+    return output, access
+
+
 def execute(job_spec: dict[str, Any], scene: str) -> Outcome:
     if scene == 'cli-error':
         return Outcome('failed', constants.CLI_ERROR_REASON, None, {})
@@ -194,13 +231,16 @@ def execute(job_spec: dict[str, Any], scene: str) -> Outcome:
         observed = None
     elif scene == 'model-mismatch':
         observed = constants.MISMATCHED_MODEL
+    if job_spec.get('role') == 'review':
+        output, access = _review(job_spec, scene)
+        return Outcome('succeeded', None, observed, output, evidence_access=access)
     output, files = _result(job_spec, scene)
     return Outcome('succeeded', None, observed, output, files)
 
 
 def stopped(job_spec: dict[str, Any], *, confirmed: bool) -> Outcome:
     observed = job_spec['requested_model']
-    if not confirmed:
+    if not confirmed or job_spec.get('role') == 'review':
         return Outcome('canceled', 'cancel', observed, {})
     ids = [step['step_id'] for step in job_spec['input']['steps']]
     paths = {item['artifact_id']: item['path'] for item in job_spec.get('artifacts', [])}

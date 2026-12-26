@@ -50,6 +50,8 @@ SCENES = (
     'slow',
     'stop-unconfirmed',
     'crash',
+    'review-mismatch',
+    'review-unread',
 )
 DEFAULT_SCENE = 'normal'
 NOT_READY_REASON = 'ledger_unavailable'
@@ -67,6 +69,7 @@ CRASH_RESTART_SECONDS = 10
 RESOLVED_CONFIRM_SECONDS = 60
 MOCK_PREFIX = '[모의]'
 CLI_ERROR_REASON = 'cli_error'
+EVIDENCE_UNAVAILABLE_REASON = 'evidence_unavailable'
 MISMATCHED_MODEL = 'mock-other'
 MOCK_FILE_NOTICE = '모의 결과 · 실제 실행 아님'
 UPLOAD_CHUNK_BYTES = 2048

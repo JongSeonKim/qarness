@@ -4,7 +4,7 @@
   "stories": [
     "E03"
   ],
-  "contract_version": "1.8.0",
+  "contract_version": "1.9.0",
   "samples": {
     "account_ref": "U1",
     "session_id": "S1"
@@ -48,6 +48,7 @@
                 "input": {
                   "format": "qarness.review/1",
                   "verdict": "PASS",
+                  "evidence_issues": [],
                   "steps": [
                     {
                       "step_id": "ST1",
@@ -57,7 +58,8 @@
                       "observed": "[모의] 입력칸 두 개가 보인다",
                       "evidence_refs": [
                         "EV1"
-                      ]
+                      ],
+                      "unavailable_evidence": []
                     }
                   ]
                 },
@@ -116,8 +118,8 @@
         "body": {
           "evidence_ref": "EV1",
           "index": 0,
-          "size_bytes": 8,
-          "data_base64": "bW9jay1wbmc=",
+          "size_bytes": 67,
+          "data_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNgAAAAAgABSK+kcQAAAABJRU5ErkJggg==",
           "last": true
         }
       }
@@ -177,7 +179,7 @@
           "task_id": "T2",
           "attempt_id": "A2",
           "dispatch_gen": 1,
-          "spec_fingerprint": "1e5cc71f846e5fb8c7b6fe676987d47d5c4949e565055cee8b363b3740ad132c"
+          "spec_fingerprint": "0d9afadc9ebeeea9e3238ade8c0c0e8c92f552ca2b33468a3bc1ab2ffefe9377"
         }
       },
       "response": {
@@ -226,6 +228,13 @@
             "format": "qarness.review-result/1",
             "result": "confirmed",
             "summary": "[모의] 증거가 기대와 같다",
+            "steps": [
+              {
+                "step_id": "ST1",
+                "check": "matched",
+                "note": "[모의] 입력칸 두 개가 보인다"
+              }
+            ],
             "cause_suggestion": null
           },
           "evidence_access": [
