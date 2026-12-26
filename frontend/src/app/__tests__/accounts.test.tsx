@@ -25,6 +25,7 @@ import { makeRouter } from '@/app/router'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { environmentHandler, workloadHandler } from '@/test/environment'
+import { streams } from '@/test/event-source'
 import { forbidWrite, sessions } from '@/test/forbidden-write'
 import { holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
@@ -87,6 +88,11 @@ function showRoute(path: string, client = new QueryClient({ defaultOptions: { qu
     </StrictMode>,
   )
   return input
+}
+
+async function chooseUserAction(input: ReturnType<typeof showRoute>, email: string, action: string) {
+  await input.click(await screen.findByRole('button', { name: `${email} 동작` }))
+  await input.click(await screen.findByRole('menuitem', { name: action }))
 }
 
 async function flushPromises() {
@@ -356,7 +362,7 @@ test('관리자 사용자 목록은 본인 표시와 재설정 동작, 만료 �
     http.get(endpoint('/users'), () => HttpResponse.json(listed)),
   )
 
-  showRoute('/admin/users')
+  const input = showRoute('/admin/users')
   const table = within(await screen.findByRole('table', { name: '사용자' }))
   expect(table.getAllByRole('columnheader').map((header) => header.textContent)).toEqual([
     '이메일',
@@ -384,23 +390,32 @@ test('관리자 사용자 목록은 본인 표시와 재설정 동작, 만료 �
   const time = within(activeRow!).getByText('2026. 12. 16. 13:12:00')
   expect(time.tagName).toBe('TIME')
   expect(time).toHaveAttribute('dateTime', expiresAt)
-  expect(within(activeRow!).getByRole('button', { name: 'active-member@example.org 암호 재설정' })).toBeVisible()
-  expect(within(activeRow!).getByRole('button', { name: 'active-member@example.org 비활성화' })).toBeVisible()
+  const actions = within(activeRow!).getByRole('button', { name: 'active-member@example.org 동작' })
+  actions.focus()
+  await input.keyboard('{ArrowDown}')
+  const menu = within(await screen.findByRole('menu'))
+  expect(menu.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['암호 재설정', '비활성화'])
+  await input.keyboard('{Enter}')
+  const confirm = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
+  await input.click(confirm.getByRole('button', { name: '취소' }))
+  await waitFor(() => expect(actions).toHaveFocus())
 
   const activeNoExpiryRow = table.getByRole('rowheader', { name: 'observer@example.org' }).closest('tr')
   expect(activeNoExpiryRow).not.toBeNull()
   const activeNoExpiryCells = within(activeNoExpiryRow!).getAllByRole('cell')
   expect(activeNoExpiryCells[1]).toHaveTextContent('활성')
   expect(activeNoExpiryCells[2]).toHaveAccessibleName('없음')
-  expect(within(activeNoExpiryRow!).getByRole('button', { name: 'observer@example.org 암호 재설정' })).toBeVisible()
+  expect(within(activeNoExpiryRow!).getByRole('button', { name: 'observer@example.org 동작' })).toBeVisible()
 
   const disabledRow = table.getByRole('rowheader', { name: 'disabled@example.org' }).closest('tr')
   expect(disabledRow).not.toBeNull()
   const disabledCells = within(disabledRow!).getAllByRole('cell')
   expect(disabledCells[1]).toHaveTextContent('비활성')
   expect(disabledCells[2]).toHaveAccessibleName('없음')
-  expect(within(disabledRow!).queryByRole('button', { name: /암호 재설정/ })).toBeNull()
-  expect(within(disabledRow!).getByRole('button', { name: 'disabled@example.org 재활성화' })).toBeVisible()
+  await input.click(within(disabledRow!).getByRole('button', { name: 'disabled@example.org 동작' }))
+  const disabledMenu = within(await screen.findByRole('menu'))
+  expect(disabledMenu.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['재활성화'])
+  await input.keyboard('{Escape}')
 
   const dashes = screen.getAllByText('—')
   expect(dashes.length).toBeGreaterThan(0)
@@ -559,9 +574,7 @@ test('재설정 경합 뒤 재조회가 거절되면 권한 안내만 보인다'
   )
 
   const input = showRoute('/admin/users')
-  const targetRow = (await screen.findByRole('rowheader', { name: 'reset-target@example.org' })).closest('tr')
-  expect(targetRow).not.toBeNull()
-  await input.click(within(targetRow!).getByRole('button', { name: 'reset-target@example.org 암호 재설정' }))
+  await chooseUserAction(input, 'reset-target@example.org', '암호 재설정')
   const dialog = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
   await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
   const alert = await screen.findByRole('alert')
@@ -696,7 +709,7 @@ test('사용자 만들기가 10초 뒤 응답을 잃으면 입력을 남기고 �
   expect(await dialog.findByRole('alert')).toBeVisible()
   expect(field).toHaveValue(email)
   await input.keyboard('{Escape}')
-  expect(await screen.findByRole('button', { name: `${email} 암호 재설정` })).toBeVisible()
+  expect(await screen.findByRole('button', { name: `${email} 동작` })).toBeVisible()
 })
 
 test('사용자 쓰기 응답 전에 세션이 끝나면 뒤늦은 실패가 로그인 입력을 지우지 않는다', async () => {
@@ -842,9 +855,7 @@ test('암호 재설정이 겹치면 최신 역할을 보여 주고 다시 누를
   )
 
   const input = showRoute('/admin/users')
-  const row = (await screen.findByRole('rowheader', { name: 'reset-target@example.org' })).closest('tr')
-  expect(row).not.toBeNull()
-  await input.click(within(row!).getByRole('button', { name: 'reset-target@example.org 암호 재설정' }))
+  await chooseUserAction(input, 'reset-target@example.org', '암호 재설정')
   const dialog = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
   const submit = dialog.getByRole('button', { name: '암호 재설정' })
   await input.click(submit)
@@ -910,7 +921,7 @@ test('암호 재설정 경합 뒤에는 409 이후에 시작한 목록 조회 �
   await waitFor(() => expect(listCalls).toBe(2))
   const row = screen.getByRole('rowheader', { name: 'reset-target@example.org' }).closest('tr')
   expect(row).not.toBeNull()
-  await input.click(within(row!).getByRole('button', { name: 'reset-target@example.org 암호 재설정' }))
+  await chooseUserAction(input, 'reset-target@example.org', '암호 재설정')
   const dialog = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
   await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
 
@@ -955,9 +966,7 @@ test('암호 재설정 경합 뒤 대상이 비활성이면 창에 남아 더 �
   )
 
   const input = showRoute('/admin/users')
-  const row = (await screen.findByRole('rowheader', { name: 'reset-target@example.org' })).closest('tr')
-  expect(row).not.toBeNull()
-  await input.click(within(row!).getByRole('button', { name: 'reset-target@example.org 암호 재설정' }))
+  await chooseUserAction(input, 'reset-target@example.org', '암호 재설정')
   const dialog = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
   await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
 
@@ -969,7 +978,7 @@ test('암호 재설정 경합 뒤 대상이 비활성이면 창에 남아 더 �
   const updatedRow = screen.getByRole('rowheader', { name: 'reset-target@example.org' }).closest('tr')
   expect(updatedRow).not.toBeNull()
   expect(within(updatedRow!).getByText('비활성')).toBeVisible()
-  expect(within(updatedRow!).getByRole('button', { name: 'reset-target@example.org 재활성화' })).toBeVisible()
+  expect(within(updatedRow!).getByRole('button', { name: 'reset-target@example.org 동작' })).toBeVisible()
 })
 
 test('암호 재설정 경합 뒤 목록을 읽지 못하면 창을 닫고 안내를 보인다', async () => {
@@ -1000,9 +1009,7 @@ test('암호 재설정 경합 뒤 목록을 읽지 못하면 창을 닫고 안�
   )
 
   const input = showRoute('/admin/users')
-  const row = (await screen.findByRole('rowheader', { name: 'reset-target@example.org' })).closest('tr')
-  expect(row).not.toBeNull()
-  await input.click(within(row!).getByRole('button', { name: 'reset-target@example.org 암호 재설정' }))
+  await chooseUserAction(input, 'reset-target@example.org', '암호 재설정')
   const dialog = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
   await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
 
@@ -1049,9 +1056,7 @@ test('암호 재설정 경합 뒤 목록 재조회에서 세션이 끝나면 세
     )
 
     const input = showRoute('/admin/users')
-    const row = (await screen.findByRole('rowheader', { name: 'reset-target@example.org' })).closest('tr')
-    expect(row).not.toBeNull()
-    await input.click(within(row!).getByRole('button', { name: 'reset-target@example.org 암호 재설정' }))
+    await chooseUserAction(input, 'reset-target@example.org', '암호 재설정')
     const dialog = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
     await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
 
@@ -1090,9 +1095,7 @@ test('계정이 없어져 창을 닫아야 하면 목록을 다시 읽은 뒤 �
   )
 
   const input = showRoute('/admin/users')
-  const row = (await screen.findByRole('rowheader', { name: 'reset-target@example.org' })).closest('tr')
-  expect(row).not.toBeNull()
-  await input.click(within(row!).getByRole('button', { name: 'reset-target@example.org 암호 재설정' }))
+  await chooseUserAction(input, 'reset-target@example.org', '암호 재설정')
   const dialog = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
   await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
 
@@ -1176,9 +1179,7 @@ test('암호 재설정 결과를 닫으면 알림을 띄우지 않는다', async
   )
 
   const input = showRoute('/admin/users')
-  const row = (await screen.findByRole('rowheader', { name: 'reset-target@example.org' })).closest('tr')
-  expect(row).not.toBeNull()
-  await input.click(within(row!).getByRole('button', { name: 'reset-target@example.org 암호 재설정' }))
+  await chooseUserAction(input, 'reset-target@example.org', '암호 재설정')
   const dialog = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
   await input.click(dialog.getByRole('button', { name: '암호 재설정' }))
   const result = within(await screen.findByRole('dialog', { name: '암호를 재설정했습니다' }))
@@ -1254,9 +1255,7 @@ test('마지막 복사 결과만 남고 닫은 창의 늦은 복사는 다음 �
   await input.click(firstDialog.getByRole('button', { name: '닫기' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
-  const row = (await screen.findByRole('rowheader', { name: 'reset-target@example.org' })).closest('tr')
-  expect(row).not.toBeNull()
-  await input.click(within(row!).getByRole('button', { name: 'reset-target@example.org 암호 재설정' }))
+  await chooseUserAction(input, 'reset-target@example.org', '암호 재설정')
   const confirm = within(await screen.findByRole('dialog', { name: '암호를 재설정할까요?' }))
   await input.click(confirm.getByRole('button', { name: '암호 재설정' }))
   const secondDialog = within(await screen.findByRole('dialog', { name: '암호를 재설정했습니다' }))
@@ -1307,9 +1306,7 @@ test('비활성 행의 재활성화는 요청 주소와 버전을 보내고 결�
   )
 
   const input = showRoute('/admin/users')
-  const row = (await screen.findByRole('rowheader', { name: 'disabled@example.org' })).closest('tr')
-  expect(row).not.toBeNull()
-  await input.click(within(row!).getByRole('button', { name: 'disabled@example.org 재활성화' }))
+  await chooseUserAction(input, 'disabled@example.org', '재활성화')
   const dialog = within(await screen.findByRole('dialog', { name: '사용자를 재활성화할까요?' }))
   expect(dialog.getByText('disabled@example.org').closest('p')).toHaveTextContent('disabled@example.org · 사용자')
   await input.click(dialog.getByRole('button', { name: '재활성화' }))
@@ -1318,10 +1315,7 @@ test('비활성 행의 재활성화는 요청 주소와 버전을 보내고 결�
   await waitFor(() => {
     const updatedRow = screen.getByRole('rowheader', { name: 'disabled@example.org', hidden: true }).closest('tr')
     expect(updatedRow).not.toBeNull()
-    expect(
-      within(updatedRow!).getByRole('button', { name: 'disabled@example.org 암호 재설정', hidden: true }),
-    ).toBeVisible()
-    expect(within(updatedRow!).queryByRole('button', { name: / 재활성화$/, hidden: true })).toBeNull()
+    expect(within(updatedRow!).getByText('암호 변경 필요')).toBeVisible()
   })
   expect(bodies).toEqual([{ expectedVersion: 1 }])
 
@@ -1329,8 +1323,10 @@ test('비활성 행의 재활성화는 요청 주소와 버전을 보내고 결�
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   const convertedRow = screen.getByRole('rowheader', { name: 'disabled@example.org' }).closest('tr')
   expect(convertedRow).not.toBeNull()
-  const disableButton = within(convertedRow!).getByRole('button', { name: 'disabled@example.org 비활성화' })
-  await waitFor(() => expect(disableButton).toHaveFocus())
+  const actions = within(convertedRow!).getByRole('button', { name: 'disabled@example.org 동작' })
+  await waitFor(() => expect(actions).toHaveFocus())
+  await input.keyboard('{ArrowDown}')
+  expect(await screen.findByRole('menuitem', { name: '비활성화' })).toBeVisible()
 })
 
 test('재활성화 경합 뒤 대상이 이미 활성이면 창을 닫고 알린 뒤 같은 자리 버튼에 초점을 둔다', async () => {
@@ -1363,9 +1359,7 @@ test('재활성화 경합 뒤 대상이 이미 활성이면 창을 닫고 알린
   )
 
   const input = showRoute('/admin/users')
-  const row = (await screen.findByRole('rowheader', { name: 'disabled@example.org' })).closest('tr')
-  expect(row).not.toBeNull()
-  await input.click(within(row!).getByRole('button', { name: 'disabled@example.org 재활성화' }))
+  await chooseUserAction(input, 'disabled@example.org', '재활성화')
   const dialog = within(await screen.findByRole('dialog', { name: '사용자를 재활성화할까요?' }))
   await input.click(dialog.getByRole('button', { name: '재활성화' }))
 
@@ -1375,7 +1369,7 @@ test('재활성화 경합 뒤 대상이 이미 활성이면 창을 닫고 알린
   expect(updatedRow).not.toBeNull()
   expect(within(updatedRow!).getByText('암호 변경 필요')).toBeVisible()
   await waitFor(() =>
-    expect(within(updatedRow!).getByRole('button', { name: 'disabled@example.org 비활성화' })).toHaveFocus(),
+    expect(within(updatedRow!).getByRole('button', { name: 'disabled@example.org 동작' })).toHaveFocus(),
   )
 })
 
@@ -1411,14 +1405,46 @@ async function openDisable(respond: (attempt: number) => { target: User; code?: 
     }),
   )
   const input = showRoute('/admin/users')
-  await input.click(await screen.findByRole('button', { name: 'leaving@example.org 비활성화' }))
+  await chooseUserAction(input, 'leaving@example.org', '비활성화')
   const element = await screen.findByRole('alertdialog', { name: '사용자를 비활성화할까요?' })
   return { input, bodies, element, dialog: within(element) }
 }
 
+test('동작 메뉴를 연 뒤 연결이 끊기면 항목과 버튼 모두 확인 창을 열지 않고 연결 안내에 초점을 둔다', async () => {
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), () => HttpResponse.json([...roster, disableTarget])),
+  )
+
+  const input = showRoute('/admin/users')
+  const trigger = await screen.findByRole('button', { name: 'leaving@example.org 동작' })
+  await input.click(trigger)
+  const item = await screen.findByRole('menuitem', { name: '비활성화' })
+  const stream = streams.current()!
+  await waitFor(() => expect(stream.opened).toBe(true))
+  streams.autoOpen = false
+  act(() => stream.fail())
+
+  const notice = await screen.findByText(/서버 연결 끊김/)
+  expect(item).toHaveAttribute('aria-disabled', 'true')
+  expect(item).toHaveAccessibleDescription(/서버 연결 끊김/)
+  await input.click(item)
+  await waitFor(() => expect(notice).toHaveFocus())
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(screen.queryByRole('menu')).toBeNull()
+
+  expect(trigger).toHaveAttribute('aria-disabled', 'true')
+  expect(trigger).toHaveAccessibleDescription(/서버 연결 끊김/)
+  trigger.focus()
+  await input.keyboard('{Enter}')
+  expect(notice).toHaveFocus()
+  expect(screen.queryByRole('menu')).toBeNull()
+})
+
 const disabledTarget: User = { ...disableTarget, status: 'disabled', version: 5 }
 
-test('비활성화 확인 창은 취소에 초점을 두고, 성공하면 닫은 뒤 같은 행의 재활성화에 초점을 둔다', async () => {
+test('비활성화 확인 창은 취소에 초점을 두고, 성공하면 닫은 뒤 같은 행의 메뉴 버튼에 초점을 둔다', async () => {
   const { input, bodies, element, dialog } = await openDisable(() => ({ target: disabledTarget }))
   await waitFor(() => expect(dialog.getByRole('button', { name: '취소' })).toHaveFocus())
   expect(element).toHaveAccessibleDescription(/leaving@example\.org · 사용자.*로그아웃.*확정 전 회차/)
@@ -1429,8 +1455,9 @@ test('비활성화 확인 창은 취소에 초점을 두고, 성공하면 닫은
 
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
   expect(bodies).toEqual([{ expectedVersion: 4 }])
-  await waitFor(() => expect(screen.getByRole('button', { name: 'leaving@example.org 재활성화' })).toHaveFocus())
-  expect(screen.queryByRole('button', { name: 'leaving@example.org 암호 재설정' })).toBeNull()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'leaving@example.org 동작' })).toHaveFocus())
+  await input.keyboard('{ArrowDown}')
+  expect(await screen.findByRole('menuitem', { name: '재활성화' })).toBeVisible()
   expect(await screen.findByText('사용자를 비활성화했습니다.')).toBeVisible()
 })
 
@@ -1455,14 +1482,12 @@ test.each([
     code: 'ROUND_ASSIGNEE_REQUIRED',
     after: disableTarget,
     title: '비활성화하지 못했습니다',
-    returnsTo: 'leaving@example.org 비활성화',
   },
   {
     when: '대상이 이미 비활성이면',
     code: 'STALE_REVISION',
     after: disabledTarget,
     title: '이미 비활성화된 사용자입니다',
-    returnsTo: 'leaving@example.org 재활성화',
   },
 ])('비활성화를 $when 닫기만 남기고, 닫으면 누른 행의 같은 자리 버튼에 초점을 둔다', async (scenario) => {
   const { input, dialog } = await openDisable(() => ({ target: scenario.after, code: scenario.code }))
@@ -1473,7 +1498,7 @@ test.each([
   await input.click(dialog.getByRole('button', { name: '닫기' }))
 
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
-  await waitFor(() => expect(screen.getByRole('button', { name: scenario.returnsTo })).toHaveFocus())
+  await waitFor(() => expect(screen.getByRole('button', { name: `${disableTarget.email} 동작` })).toHaveFocus())
 })
 
 test('요청 중에는 두 번 눌러도 한 번만 보내고 Esc로 창을 닫지 않는다', async () => {

@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Ellipsis } from 'lucide-react'
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
@@ -16,12 +17,14 @@ import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { formatDateTime } from '@/ui/date-time'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/ui/dropdown-menu'
 import { EmptyValue } from '@/ui/empty-value'
 import { formText } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { PageHeader } from '@/ui/page-header'
 import { RetryError } from '@/ui/retry-error'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/tooltip'
 
 import { ConfirmFooter } from './confirm-footer'
 import { SecretResult } from './secret-result'
@@ -105,6 +108,79 @@ function errorCode(error: unknown) {
   return error instanceof AccountError ? error.code : 'UNAVAILABLE'
 }
 
+function UserActions({
+  user,
+  onSelect,
+}: {
+  user: User
+  onSelect: (trigger: HTMLButtonElement, action: ConfirmAction) => void
+}) {
+  const { blockWrite, describedBy, disconnected, offlineButton } = useServerConnection()
+  const [open, setOpen] = useState(false)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const restoreOnClose = useRef(true)
+  const actions: ConfirmAction[] = user.status === 'active' ? ['reset', 'disable'] : ['reactivate']
+
+  return (
+    <DropdownMenu
+      modal={false}
+      open={open}
+      onOpenChange={(next) => {
+        if (next) {
+          if (blockWrite()) return
+          restoreOnClose.current = true
+        }
+        setOpen(next)
+      }}
+    >
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <Button
+              ref={trigger}
+              variant="ghost"
+              size="icon-sm"
+              aria-label={`${user.email} 동작`}
+              {...offlineButton('ghost')}
+            >
+              <Ellipsis aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent side="bottom" sideOffset={4} className="data-closed:animate-none!">
+          동작
+        </TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent
+        align="end"
+        // 확인 창을 바로 닫아도 다음에 열리는 메뉴가 새로 초점을 받는다.
+        className="data-closed:animate-none!"
+        onCloseAutoFocus={(event) => {
+          if (!restoreOnClose.current) event.preventDefault()
+        }}
+      >
+        {actions.map((action) => (
+          <DropdownMenuItem
+            key={action}
+            aria-disabled={disconnected || undefined}
+            aria-describedby={describedBy}
+            className="aria-disabled:opacity-50"
+            onSelect={() => {
+              // 확인 창이나 연결 안내로 옮긴 초점을 메뉴가 다시 가져가지 않게 한다.
+              restoreOnClose.current = false
+              if (!blockWrite() && trigger.current) onSelect(trigger.current, action)
+            }}
+          >
+            {confirmMeta[action].submit}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+const actionColumn = 'bg-card sticky right-0 last:px-2'
+
 const rosterReadFailure = '사용자 목록을 불러오지 못했습니다.'
 
 export function Users({ userId, refreshSession }: { userId: string; refreshSession: () => Promise<void> }) {
@@ -123,9 +199,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   const [pending, setPending] = useState(false)
   const pendingRef = useRef(false)
   const resultClosingRef = useRef(false)
-  const section = useRef<HTMLElement>(null)
-  // 목록을 다시 그려도 같은 자리를 찾도록 누른 버튼을 `data-focus` 값으로 기억한다.
-  const returnFocus = useRef('')
+  const returnFocus = useRef<HTMLButtonElement | null>(null)
   const title = useRef<HTMLHeadingElement>(null)
   const rejectionMessage = useRef<HTMLParagraphElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
@@ -155,14 +229,13 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
     setEmailError('')
   }
 
-  function openFrom(focus: string, next: Intent) {
+  function openFrom(focus: HTMLButtonElement, next: Intent) {
     returnFocus.current = focus
     open(next)
   }
 
   function restoreFocus(event: Event) {
-    const target =
-      section.current?.querySelector<HTMLElement>(`[data-focus="${returnFocus.current}"]`) ?? heading.current
+    const target = returnFocus.current?.isConnected ? returnFocus.current : heading.current
     if (!target) return
     event.preventDefault()
     target.focus()
@@ -228,9 +301,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
       if (action === 'disable') {
         await disableUser(user.userId, version)
         if (tabUser() !== userId) return
-        // 행의 버튼이 바뀐 뒤에 닫아야 그 버튼으로 초점이 간다.
         if ((await reloadRoster()) === 'session' || tabUser() !== userId) return
-        returnFocus.current = `status:${user.userId}`
         open(null)
         toast('사용자를 비활성화했습니다.')
         return
@@ -289,13 +360,13 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   const rows = blocked ? undefined : roster.data
 
   return (
-    <section ref={section} className="stack">
+    <section className="stack">
       <PageHeader>
         <h1 id="users-title" ref={heading} tabIndex={-1}>
           사용자
         </h1>
         {rows && (
-          <Button data-focus="create" onClick={() => openFrom('create', { type: 'create' })} {...offlineButton()}>
+          <Button onClick={(event) => openFrom(event.currentTarget, { type: 'create' })} {...offlineButton()}>
             사용자 만들기
           </Button>
         )}
@@ -317,13 +388,13 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
       ) : null}
       {rows && (
         <div className="border-border bg-card overflow-hidden rounded-[14px] border">
-          <Table aria-labelledby="users-title" className="min-w-[966px] table-fixed">
+          <Table aria-labelledby="users-title" className="min-w-[742px] table-fixed">
             <colgroup>
               <col className="w-[240px]" />
               <col className="w-[108px]" />
               <col className="w-[140px]" />
-              <col className="w-[210px]" />
-              <col className="w-[268px]" />
+              <col />
+              <col className="w-11" />
             </colgroup>
             <TableHeader>
               <TableRow>
@@ -331,7 +402,9 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                 <TableHead scope="col">역할</TableHead>
                 <TableHead scope="col">상태</TableHead>
                 <TableHead scope="col">임시 암호 만료</TableHead>
-                <TableHead scope="col">동작</TableHead>
+                <TableHead scope="col" className={actionColumn}>
+                  <span className="sr-only">동작</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -352,51 +425,18 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                       <EmptyValue />
                     )}
                   </TableCell>
-                  <TableCell>
+                  <TableCell className={actionColumn}>
                     {user.userId === userId ? (
-                      <div className="flex h-7 items-center">
+                      <div className="flex h-7 items-center justify-center">
                         <EmptyValue />
                       </div>
                     ) : (
-                      <div className="flex gap-2">
-                        {user.status === 'active' && (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            aria-label={`${user.email} 암호 재설정`}
-                            data-focus={`reset:${user.userId}`}
-                            onClick={() =>
-                              openFrom(`reset:${user.userId}`, {
-                                type: 'confirm',
-                                action: 'reset',
-                                user,
-                                rejection: null,
-                              })
-                            }
-                            {...offlineButton('outline')}
-                          >
-                            암호 재설정
-                          </Button>
-                        )}
-                        {/* 상태가 바뀌어도 같은 버튼으로 남아 초점이 유지된다. */}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          aria-label={`${user.email} ${user.status === 'active' ? '비활성화' : '재활성화'}`}
-                          data-focus={`status:${user.userId}`}
-                          onClick={() =>
-                            openFrom(`status:${user.userId}`, {
-                              type: 'confirm',
-                              action: user.status === 'active' ? 'disable' : 'reactivate',
-                              user,
-                              rejection: null,
-                            })
-                          }
-                          {...offlineButton('outline')}
-                        >
-                          {user.status === 'active' ? '비활성화' : '재활성화'}
-                        </Button>
-                      </div>
+                      <UserActions
+                        user={user}
+                        onSelect={(trigger, action) =>
+                          openFrom(trigger, { type: 'confirm', action, user, rejection: null })
+                        }
+                      />
                     )}
                   </TableCell>
                 </TableRow>
