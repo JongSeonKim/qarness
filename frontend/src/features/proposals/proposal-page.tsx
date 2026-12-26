@@ -359,6 +359,8 @@ function DecisionCard({
   const longReason =
     !!rejectionReason && (Array.from(rejectionReason).length > 160 || rejectionReason.split('\n').length > 3)
   const categoryDeleted = deletedCategories.length > 0
+  const decisionDisabled = !canDecide || deciding
+  const approvalDisabled = decisionDisabled || stale || blankUsage || categoryDeleted || categoryCheck !== null
   const describedBy = [
     stale ? staleNoticeId : null,
     blankUsage ? blankUsageNoticeId : null,
@@ -413,21 +415,18 @@ function DecisionCard({
               variant="outline"
               type="button"
               id="proposal-reject-trigger"
-              disabled={(!writeBlocked && !canDecide) || deciding}
+              disabled={decisionDisabled}
               onClick={onReject}
-              {...(writeBlocked && !deciding ? offlineButton('outline') : undefined)}
+              {...(writeBlocked && !decisionDisabled ? offlineButton('outline') : undefined)}
             >
               거절
             </Button>
             <Button
               type="button"
-              disabled={
-                deciding ||
-                (!writeBlocked && (!canDecide || stale || blankUsage || categoryDeleted || categoryCheck !== null))
-              }
+              disabled={approvalDisabled}
               aria-describedby={describedBy === '' ? undefined : describedBy}
               onClick={onApprove}
-              {...(writeBlocked && !deciding ? offlineButton() : undefined)}
+              {...(writeBlocked && !approvalDisabled ? offlineButton() : undefined)}
             >
               승인
             </Button>

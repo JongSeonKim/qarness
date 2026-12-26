@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
 import { InboxIcon, X } from 'lucide-react'
 import {
   type CompositionEvent,
@@ -22,8 +21,8 @@ import { CategoryFilter } from '@/domain/category-filter'
 import { useServerConnection } from '@/domain/environment-context'
 import { useListFocus } from '@/domain/list-focus'
 import { useFollowProject } from '@/domain/live-context'
-import { offlineButton, offlineLink } from '@/domain/offline-button'
 import { useTcCategories } from '@/domain/tc-categories'
+import { WriteLink } from '@/domain/write-link'
 import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/ui/empty'
 import { EmptyNotice } from '@/ui/empty-notice'
@@ -80,7 +79,7 @@ function CatalogItems({
   const pendingFocusRef = useRef<FilterFocus | null>(null)
   const cases = useQuery({ ...testCases(user.id, project.id), enabled: kind === 'tc', retry: false })
   const definitions = useQuery({ ...tools(user.id, project.id), enabled: kind === 'tool', retry: false })
-  const { describedBy, reconnecting } = useServerConnection()
+  const { reconnecting } = useServerConnection()
   const refreshCreateNoticeId = useId()
   const refreshingCases = kind === 'tc' && reconnecting
   const active = kind === 'tc' ? cases : definitions
@@ -220,24 +219,29 @@ function CatalogItems({
     container.current?.focus()
   }
 
-  function createLink(className?: string) {
+  function createLink(inHeading = false) {
     return (
-      <div className={className}>
-        <Button asChild className={describedBy ? offlineButton().className : undefined}>
-          <Link
-            to={kind === 'tc' ? '/tcs/new' : '/tools/new'}
-            search={{ project: project.key }}
-            {...offlineLink(describedBy)}
-            aria-describedby={refreshingCases ? `${describedBy} ${refreshCreateNoticeId}` : describedBy}
-          >
-            {createLabel}
-          </Link>
-        </Button>
+      <div
+        className={
+          inHeading
+            ? 'ml-auto flex min-w-0 items-center gap-3'
+            : 'grid w-full grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-3'
+        }
+      >
         {refreshingCases && (
-          <p id={refreshCreateNoticeId} className="text-muted-foreground mt-1 text-sm">
+          <p id={refreshCreateNoticeId} className="text-muted-foreground text-right text-sm leading-4">
             목록을 다시 확인한 뒤 만들 수 있습니다.
           </p>
         )}
+        <WriteLink
+          button="default"
+          className={inHeading ? undefined : 'col-start-2 row-start-1'}
+          to={kind === 'tc' ? '/tcs/new' : '/tools/new'}
+          search={{ project: project.key }}
+          aria-describedby={refreshingCases ? refreshCreateNoticeId : undefined}
+        >
+          {createLabel}
+        </WriteLink>
       </div>
     )
   }
@@ -434,7 +438,7 @@ function CatalogItems({
             </>
           )}
         </div>
-        {hasItems && createLink('ml-auto')}
+        {hasItems && createLink(true)}
       </div>
       <CatalogProjectNotices
         user={user}

@@ -1,5 +1,5 @@
 import { cn } from 'cn'
-import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
 
 import { connectionNoticeId, useEnvironment } from '@/domain/environment-context'
 import { Alert } from '@/ui/alert'
@@ -36,8 +36,8 @@ export function ConnectionNotice({
   className?: string
 }) {
   const { disconnected, reconnecting, lostAsOf, retry } = useEnvironment()
-  /** 초점이 「다시 시도」에 있던 채 띠가 지워졌다. 창 안의 띠면 그 창을 담는다. */
-  const leftFocus = useRef<{ dialog: HTMLElement | null } | null>(null)
+  const origin = useRef<HTMLElement | null>(null)
+  const leftFocus = useRef<{ dialog: HTMLElement | null; origin: HTMLElement | null } | null>(null)
   // 창을 연 뒤에 끼워지는 본문 띠에는 `aria-hidden`이 붙지 않아 읽히지 않게 따로 막는다.
   const inWindow = id !== connectionNoticeId
   const behind = useSyncExternalStore(watch, () => !inWindow && inWindows > 0)
@@ -48,41 +48,59 @@ export function ConnectionNotice({
     return () => count(-1)
   }, [inWindow])
 
-  // 버튼이 지워지는 순간 초점이 거기 있었는지만 본다. 다른 곳을 누른 뒤에는 옮기지 않는다.
-  const button = useCallback((node: HTMLButtonElement | null) => {
-    if (!node) return
-    const dialog = node.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]')
-    return () => {
-      leftFocus.current = document.activeElement === node ? { dialog } : null
-    }
-  }, [])
+  const notice = useCallback(
+    (node: HTMLDivElement | null) => {
+      if (!node) return
+      const dialog = node.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]')
+      return () => {
+        const active = document.activeElement
+        leftFocus.current = node.contains(active) ? { dialog, origin: active?.id === id ? origin.current : null } : null
+        origin.current = null
+      }
+    },
+    [id],
+  )
 
-  // 띠가 사라질 때 「다시 시도」에 있던 초점은 본문으로 옮긴다. 창 안의 띠였으면 창에 둔다.
-  useEffect(() => {
+  // 안내로 옮기기 전 초점을 돌려준다. 돌아갈 곳이 없으면 「다시 시도」와 같은 자리로 보낸다.
+  useLayoutEffect(() => {
     const left = leftFocus.current
     if (disconnected || !left) return
     leftFocus.current = null
+    if (document.activeElement !== document.body) return
+    if (left.origin?.isConnected && (!left.dialog || left.dialog.contains(left.origin))) {
+      left.origin.focus()
+      if (document.activeElement === left.origin) return
+    }
     if (left.dialog?.isConnected) {
-      if (!left.dialog.contains(document.activeElement)) left.dialog.focus()
+      left.dialog.focus()
       return
     }
-    if (document.activeElement !== document.body) return
     const target = document.querySelector<HTMLElement>('main h1') ?? document.querySelector<HTMLElement>('main')
     if (!target) return
     // 다시 읽는 화면의 초점 처리에 끼어들지 않게 초점을 잃으면 되돌린다.
-    target.tabIndex = -1
-    target.addEventListener('blur', () => target.removeAttribute('tabindex'), { once: true })
+    if (!target.hasAttribute('tabindex')) {
+      target.tabIndex = -1
+      target.addEventListener('blur', () => target.removeAttribute('tabindex'), { once: true })
+    }
     target.focus()
   }, [disconnected])
 
   if (!disconnected) return null
   return (
     <Alert
+      ref={notice}
       variant="warning"
       role={silent || behind ? undefined : 'status'}
       className={cn('mx-4 mt-3 flex w-auto shrink-0 flex-wrap items-center justify-between gap-x-4', className)}
     >
-      <p id={id} tabIndex={-1} className="font-semibold">
+      <p
+        id={id}
+        tabIndex={-1}
+        className="font-semibold"
+        onFocus={({ relatedTarget }) => {
+          origin.current = relatedTarget instanceof HTMLElement ? relatedTarget : null
+        }}
+      >
         {reconnecting ? (
           '서버에 다시 연결 중'
         ) : (
@@ -98,7 +116,6 @@ export function ConnectionNotice({
         )}
       </p>
       <button
-        ref={button}
         type="button"
         aria-disabled={reconnecting}
         className={`cursor-pointer underline underline-offset-4 ${lockedButtonClass}`}

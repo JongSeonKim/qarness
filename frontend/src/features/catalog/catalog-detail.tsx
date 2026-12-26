@@ -10,8 +10,7 @@ import { proposalList } from '@/api/proposals'
 import type { CaseDetail, CatalogItem, ProjectView, StepView, ToolDetail, ToolListItem } from '@/api/schema.gen'
 import { CategoryBadges } from '@/domain/category-tags'
 import { DefinitionDiff } from '@/domain/definition-diff'
-import { useServerConnection } from '@/domain/environment-context'
-import { offlineButton, offlineLink } from '@/domain/offline-button'
+import { WriteLink } from '@/domain/write-link'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
@@ -226,7 +225,6 @@ function DetailFrame({
 }
 
 function DetailHeader({ kind, project, itemId }: { kind: CatalogKind; project: ProjectView; itemId: string }) {
-  const { describedBy } = useServerConnection()
   return (
     <div className="flex h-8 min-w-0 items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-3">
@@ -242,27 +240,23 @@ function DetailHeader({ kind, project, itemId }: { kind: CatalogKind; project: P
         )}
       </div>
       {kind === 'tc' ? (
-        <Button asChild className={describedBy ? offlineButton().className : undefined}>
-          <Link
-            {...offlineLink(describedBy)}
-            to="/tcs/$caseId/edit"
-            params={{ caseId: itemId }}
-            search={(prev) => ({ ...revisionSearch(prev), project: project.key })}
-          >
-            편집
-          </Link>
-        </Button>
+        <WriteLink
+          button="default"
+          to="/tcs/$caseId/edit"
+          params={{ caseId: itemId }}
+          search={(prev) => ({ ...revisionSearch(prev), project: project.key })}
+        >
+          편집
+        </WriteLink>
       ) : (
-        <Button asChild className={describedBy ? offlineButton().className : undefined}>
-          <Link
-            {...offlineLink(describedBy)}
-            to="/tools/$toolId/edit"
-            params={{ toolId: itemId }}
-            search={(prev) => ({ ...toolListSearch(prev), project: project.key })}
-          >
-            편집
-          </Link>
-        </Button>
+        <WriteLink
+          button="default"
+          to="/tools/$toolId/edit"
+          params={{ toolId: itemId }}
+          search={(prev) => ({ ...toolListSearch(prev), project: project.key })}
+        >
+          편집
+        </WriteLink>
       )}
     </div>
   )

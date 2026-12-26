@@ -5,9 +5,8 @@ import type { MouseEvent } from 'react'
 import { AccountError } from '@/api/accounts'
 import { catalogError } from '@/api/catalog'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
-import { useServerConnection } from '@/domain/environment-context'
-import { offlineLink } from '@/domain/offline-button'
 import { noProject } from '@/domain/project-messages'
+import { WriteLink } from '@/domain/write-link'
 import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
 
@@ -143,7 +142,6 @@ export function CatalogProjectNotices({
   projectsError: unknown
   missingProject: boolean
 }) {
-  const { describedBy } = useServerConnection()
   return (
     <>
       {!!projectsError && (
@@ -154,11 +152,7 @@ export function CatalogProjectNotices({
       {projects?.length === 0 ? (
         <p>
           <span data-screen-message="">{noProject(user.isAdmin)}</span>{' '}
-          {user.isAdmin && (
-            <Link to="/admin/projects/new" {...offlineLink(describedBy)}>
-              프로젝트 만들기
-            </Link>
-          )}
+          {user.isAdmin && <WriteLink to="/admin/projects/new">프로젝트 만들기</WriteLink>}
         </p>
       ) : missingProject ? (
         <EmptyNotice

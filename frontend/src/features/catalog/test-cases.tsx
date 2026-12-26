@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate } from '@tanstack/react-router'
+import { useNavigate } from '@tanstack/react-router'
 import {
   type MouseEvent,
   type ReactNode,
@@ -29,8 +29,9 @@ import type { CaseDetail, CaseInput, ProjectView } from '@/api/schema.gen'
 import { categoryKey, categoryLabel, DELETED_CATEGORY_MESSAGE, sortCategories } from '@/domain/category'
 import { DefinitionDiff } from '@/domain/definition-diff'
 import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
-import { offlineButton, offlineLink } from '@/domain/offline-button'
+import { offlineButton } from '@/domain/offline-button'
 import { useTcCategories } from '@/domain/tc-categories'
+import { WriteLink } from '@/domain/write-link'
 import {
   CatalogEditLookup,
   CatalogProjectPage,
@@ -115,7 +116,6 @@ function CategoryField({
   error: string | null
   picker: RefObject<{ showError: () => void } | null>
 }) {
-  const { describedBy } = useServerConnection()
   const current = new Map((categories ?? []).map((item) => [item.id, item.name]))
   const chosen = sortCategories(selectedIds.map((id) => ({ id, name: current.get(id) ?? knownNames.get(id) ?? id })))
   const lead = categories?.length ? '원하는 분류가 없으면 ' : '아직 분류가 없습니다. '
@@ -142,18 +142,17 @@ function CategoryField({
         (isAdmin ? (
           <>
             {lead}
-            <Link
+            <WriteLink
               to="/admin/projects/$projectId"
               params={{ projectId: project.id }}
               hash="s-tc-categories"
-              {...offlineLink(describedBy)}
               target="_blank"
               // 새 탭이 로그인한 탭의 정보를 이어받아야 거기서 분류를 추가할 수 있다.
               rel="opener"
               className="text-link underline underline-offset-4"
             >
               프로젝트 설정(새 탭)
-            </Link>
+            </WriteLink>
             에서 추가하세요.
           </>
         ) : (

@@ -26,7 +26,8 @@ import { useAccessBlocked } from '@/domain/access-blocked'
 import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
 import { useLive } from '@/domain/live-context'
-import { offlineButton, offlineLink } from '@/domain/offline-button'
+import { offlineButton } from '@/domain/offline-button'
+import { WriteLink } from '@/domain/write-link'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
@@ -113,7 +114,6 @@ function TargetAddresses({ project }: { project: ManagedProject }) {
 }
 
 export function Projects({ userId }: { userId: string }) {
-  const { describedBy } = useServerConnection()
   const query = useQuery({ ...managedProjects(userId), retry: false })
   const container = useRef<HTMLDivElement>(null)
   const refusal = refusalNotice(query.error)
@@ -174,11 +174,9 @@ export function Projects({ userId }: { userId: string }) {
         title="아직 프로젝트가 없습니다."
         description="프로젝트를 만든 뒤 테스트할 대상을 등록하세요."
         action={
-          <Button asChild className={describedBy ? offlineButton().className : undefined}>
-            <Link to="/admin/projects/new" {...offlineLink(describedBy)}>
-              프로젝트 만들기
-            </Link>
-          </Button>
+          <WriteLink button="default" to="/admin/projects/new">
+            프로젝트 만들기
+          </WriteLink>
         }
       />
     )
@@ -233,11 +231,9 @@ export function Projects({ userId }: { userId: string }) {
       <div className="flex items-center justify-between gap-4">
         <h1>프로젝트</h1>
         {hasItems && (
-          <Button asChild className={describedBy ? offlineButton().className : undefined}>
-            <Link to="/admin/projects/new" {...offlineLink(describedBy)}>
-              프로젝트 만들기
-            </Link>
-          </Button>
+          <WriteLink button="default" to="/admin/projects/new">
+            프로젝트 만들기
+          </WriteLink>
         )}
       </div>
       <div

@@ -1,13 +1,11 @@
-import { Link } from '@tanstack/react-router'
 import { type ReactNode } from 'react'
 
 import { isAccessDenied } from '@/api/accounts'
 import { useProject } from '@/app/project-context'
 import { useSession } from '@/app/session'
-import { useServerConnection } from '@/domain/environment-context'
 import type { InboxOrigin } from '@/domain/inbox-return'
-import { offlineLink } from '@/domain/offline-button'
 import { noProject } from '@/domain/project-messages'
+import { WriteLink } from '@/domain/write-link'
 import { Failure, Loading, Refusal, type Scope } from '@/features/rounds/screen'
 declare module '@tanstack/react-router' {
   interface HistoryState {
@@ -26,7 +24,6 @@ export function RoundScreen({
   split?: boolean
   children: (scope: Scope) => ReactNode
 }) {
-  const { describedBy } = useServerConnection()
   const { project, projects, projectsError, projectsLoading, refetchProjects, missingProject } = useProject()
   const {
     query: { data },
@@ -41,11 +38,7 @@ export function RoundScreen({
         <h1>{title}</h1>
         <p>
           {noProject(data.user.isAdmin)}{' '}
-          {data.user.isAdmin && (
-            <Link to="/admin/projects/new" {...offlineLink(describedBy)}>
-              프로젝트 만들기
-            </Link>
-          )}
+          {data.user.isAdmin && <WriteLink to="/admin/projects/new">프로젝트 만들기</WriteLink>}
         </p>
       </section>
     )

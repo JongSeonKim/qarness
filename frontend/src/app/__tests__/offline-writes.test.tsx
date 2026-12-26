@@ -19,7 +19,7 @@ import {
   user,
 } from '@/test/catalog-page'
 import { environmentHandler, noEnvironment, workloadHandler } from '@/test/environment'
-import { streams } from '@/test/event-source'
+import { returnToTab, streams } from '@/test/event-source'
 import { holdRequest } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 import { renderRoute } from '@/test/render-route'
@@ -161,7 +161,9 @@ test.each(actions)('$name 쓰기는 재동기화가 끝나야 입력한 값으�
   const button = area.getByRole('button', { name: action.button })
   await waitFor(() => expect(streams.current()?.opened).toBe(true))
   streams.autoOpen = false
-  act(() => streams.current()?.fail())
+  const returningToTab = action.path === caseEditor.path
+  if (returningToTab) returnToTab()
+  else act(() => streams.current()?.fail())
 
   const notice = await area.findByText(/^서버 연결 끊김/)
   expect(button).toHaveAttribute('aria-disabled', 'true')
@@ -192,18 +194,25 @@ test.each(actions)('$name 쓰기는 재동기화가 끝나야 입력한 값으�
     }),
   )
   try {
-    await input.click(area.getByRole('button', { name: '다시 시도' }))
+    if (!returningToTab) await input.click(area.getByRole('button', { name: '다시 시도' }))
     await waitFor(() => expect(streams.current()).toBeDefined())
     act(() => streams.current()?.open())
     const reconnecting = await area.findByText('서버에 다시 연결 중')
     await reread.started
-    await input.click(button)
+    if (action.shortcut) {
+      await input.click(field)
+      await input.keyboard('{Control>}{Enter}{/Control}')
+    } else {
+      await input.click(button)
+    }
     expect(reconnecting).toHaveFocus()
+    if (action.path === proposalPath) await input.click(field)
     expect(writes).toEqual([])
   } finally {
     reread.release()
   }
   await waitFor(() => expect(area.queryByText('서버에 다시 연결 중')).not.toBeInTheDocument())
+  expect(action.shortcut || action.path === proposalPath ? field : button).toHaveFocus()
   await input.click(button)
   await waitFor(() => expect(writes).toEqual([expect.objectContaining(action.body)]))
 })

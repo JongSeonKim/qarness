@@ -1,6 +1,5 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { cn } from 'cn'
 import { Check, Circle } from 'lucide-react'
 import { type ReactElement, type ReactNode, useRef, useState } from 'react'
 
@@ -11,10 +10,10 @@ import type { CurrentUser, EnvironmentView, ProjectView } from '@/api/schema.gen
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { setupNote, setupWait, unknownValue, unsetTcProfile } from '@/domain/environment'
 import { useEnvironment, useServerConnection } from '@/domain/environment-context'
-import { offlineButton, offlineLink } from '@/domain/offline-button'
 import { PreviousPcNotice } from '@/domain/previous-pc-notice'
 import { noProject } from '@/domain/project-messages'
 import { noWrite } from '@/domain/round-messages'
+import { WriteLink } from '@/domain/write-link'
 import { Button } from '@/ui/button'
 
 function ChecklistStatus({ complete }: { complete: boolean }) {
@@ -61,23 +60,13 @@ function ChecklistRow({
 }
 
 /** 쓰기 화면으로 가는 바로가기다. 막혔으면 이유를 가리키는 비활성 버튼으로 남는다. */
-function RowAction({
-  label,
-  describedBy,
-  offline,
-  children,
-}: {
-  label: string
-  describedBy?: string
-  offline?: boolean
-  children: ReactElement
-}) {
+function RowAction({ label, describedBy, children }: { label: string; describedBy?: string; children: ReactElement }) {
   return describedBy ? (
     <Button variant="outline" disabled aria-describedby={describedBy} className="ml-auto">
       {label}
     </Button>
   ) : (
-    <Button asChild variant="outline" className={cn('ml-auto', offline && offlineButton('outline').className)}>
+    <Button asChild variant="outline" className="ml-auto">
       {children}
     </Button>
   )
@@ -205,11 +194,9 @@ export function StartChecklist({
           description={first ? projects.map((project) => project.name).join(', ') : noProject(user.isAdmin)}
           action={
             !first && user.isAdmin ? (
-              <RowAction label="프로젝트 만들기" offline={writeBlocked}>
-                <Link to="/admin/projects/new" {...offlineLink(noticeId)}>
-                  프로젝트 만들기
-                </Link>
-              </RowAction>
+              <WriteLink button="outline" className="ml-auto" to="/admin/projects/new">
+                프로젝트 만들기
+              </WriteLink>
             ) : undefined
           }
         />
@@ -233,15 +220,14 @@ export function StartChecklist({
           }
           action={
             caseProject && !hasCase ? (
-              <RowAction label="TC 만들기" offline={writeBlocked}>
-                <Link
-                  to={rounds.canCreateCase ? '/tcs/new' : '/tcs'}
-                  {...offlineLink(noticeId)}
-                  search={{ project: caseProject.key }}
-                >
-                  TC 만들기
-                </Link>
-              </RowAction>
+              <WriteLink
+                button="outline"
+                className="ml-auto"
+                to={rounds.canCreateCase ? '/tcs/new' : '/tcs'}
+                search={{ project: caseProject.key }}
+              >
+                TC 만들기
+              </WriteLink>
             ) : undefined
           }
         />

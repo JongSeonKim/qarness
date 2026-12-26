@@ -1,4 +1,4 @@
-import type { KeyboardEvent, MouseEvent } from 'react'
+import type { MouseEvent } from 'react'
 
 import { connectionNoticeId, focusConnectionNotice } from './environment-context'
 
@@ -20,22 +20,6 @@ export function offlineButton(variant: keyof typeof still = 'default', noticeId 
     className: `cursor-default aria-disabled:opacity-50 aria-disabled:active:translate-y-0 ${still[variant]} ${className}`,
     onClick: (event: MouseEvent) => {
       // 버튼 모양의 링크도 옮겨 가지 않는다.
-      event.preventDefault()
-      focusConnectionNotice(noticeId)
-    },
-  }
-}
-
-/** href를 빼서 새 탭으로도 열 수 없게 하고, Tab과 Enter로 안내에 닿게 한다. */
-export function offlineLink(noticeId: string | undefined) {
-  if (!noticeId) return undefined
-  return {
-    disabled: true,
-    tabIndex: 0,
-    'aria-describedby': noticeId,
-    onClick: () => focusConnectionNotice(noticeId),
-    onKeyDown: (event: KeyboardEvent) => {
-      if (event.key !== 'Enter') return
       event.preventDefault()
       focusConnectionNotice(noticeId)
     },

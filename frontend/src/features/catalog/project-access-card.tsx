@@ -1,19 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
 import { useId } from 'react'
 
 import { isUnreachable } from '@/api/accounts'
 import { accessList } from '@/api/catalog'
 import { userRoster } from '@/api/user-roster'
 import { useAccessBlocked } from '@/domain/access-blocked'
-import { useServerConnection } from '@/domain/environment-context'
-import { offlineLink } from '@/domain/offline-button'
+import { WriteLink } from '@/domain/write-link'
 import { RetryError } from '@/ui/retry-error'
 import { SectionCard } from '@/ui/section-card'
 
 export function ProjectAccessCard({ userId, projectId }: { userId: string; projectId: string }) {
   const titleId = useId()
-  const { describedBy } = useServerConnection()
   const accessOptions = accessList(userId)
   const rosterOptions = userRoster(userId)
   const access = useQuery({ ...accessOptions, retry: false })
@@ -63,13 +60,9 @@ export function ProjectAccessCard({ userId, projectId }: { userId: string; proje
               </li>
             ))}
           </ul>
-          <Link
-            to="/admin/permissions"
-            {...offlineLink(describedBy)}
-            className="text-link self-start py-[3px] text-sm leading-5 underline"
-          >
+          <WriteLink to="/admin/permissions" className="text-link self-start py-[3px] text-sm leading-5 underline">
             권한에서 변경
-          </Link>
+          </WriteLink>
         </>
       ) : (
         !failed && <p role="status">접근 가능한 사용자를 불러오는 중</p>
