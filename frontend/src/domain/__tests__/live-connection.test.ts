@@ -264,6 +264,28 @@ test('숨은 동안 연결과 조회가 함께 실패해도 복귀 후 새 답�
   expect(detail.data()?.projectSeq).toBe(1)
 })
 
+test('숨은 동안 연결이 다시 열리고 프로젝트 목록 조회만 실패해도 복귀 직후 직전 목록을 보인다', async () => {
+  const { client } = await connect()
+  const projects = screenQuery(client, ['projects', user])
+  await pass()
+  const before = projects.data()
+
+  const visibility = vi.spyOn(document, 'visibilityState', 'get')
+  visibility.mockReturnValue('hidden')
+  document.dispatchEvent(new Event('visibilitychange'))
+  projects.failing = true
+  streams.current()!.fail()
+  await pass(1_010)
+
+  projects.failing = false
+  visibility.mockReturnValue('visible')
+  document.dispatchEvent(new Event('visibilitychange'))
+  visibility.mockRestore()
+  expect(projects.reads).toBe(2)
+  expect(projects.result().data).toBe(before)
+  expect(projects.result().isError).toBe(false)
+})
+
 test('다시 숨었다 돌아와도 첫 복귀에서 3초가 되면 읽는 중인 연결을 알린다', async () => {
   const { live, detail } = await connect()
   const release = holdReads(detail)

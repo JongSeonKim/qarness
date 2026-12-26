@@ -351,7 +351,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
       if (isUnreachable(error) || error instanceof SessionErrorDuringEdit) showDisconnect()
       return
     }
-    if (paused || !isLive(query) || !isUnreachable(error) || query.state.data === undefined) return
+    if (paused || !isUnreachable(error) || query.state.data === undefined) return
     if (isAccessBlockedQuery(client, query.queryKey)) return
     // 숨은 동안의 실패도 연결을 끊되, 다시 읽을 때까지 직전 값과 그 시각을 유지한다.
     if (phase !== 'lost') drop()
