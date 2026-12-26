@@ -249,6 +249,7 @@ test('프로젝트가 없는 일반 사용자는 동작 없이 안내만 본다'
 })
 
 test('프로젝트가 있고 TC가 없으면 TC 행에서 다음 할 일을 안내한다', async () => {
+  server.use(http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])))
   const list = await showChecklist(person, [{ ...project, tcCount: 0 }])
   const rows = checklistRows(list)
   expectRow(rows[0], '프로젝트', '완료')
@@ -259,11 +260,12 @@ test('프로젝트가 있고 TC가 없으면 TC 행에서 다음 할 일을 안�
   const authorGuide = within(rows[1]).getByText(/작성 Agent로 TC를 제안받으려면/)
   expect(authorGuide).toHaveTextContent('작성 Agent로 TC를 제안받으려면 계정 설정의 작성 키가 필요합니다.')
   expect(within(authorGuide).getByRole('link', { name: '계정 설정' })).toHaveAttribute('href', '/account')
-  expect(within(rows[1]).getByRole('link', { name: 'TC 만들기' })).toHaveAttribute('href', '/tcs?project=QA')
   expectRow(rows[2], '실행 환경', '미완료')
   expectRow(rows[3], '첫 회차', '미완료')
   expect(within(rows[2]).getByText('먼저 TC를 하나 이상 준비하세요.', { exact: true })).toBeVisible()
   expectBlockedButtons(rows, '먼저 TC를 하나 이상 준비하세요.')
+  await userEvent.setup().click(within(rows[1]).getByRole('link', { name: 'TC 만들기' }))
+  expect(await screen.findByRole('heading', { name: '새 TC' })).toBeVisible()
 })
 
 test('프로젝트와 TC가 있으면 TC 행은 완료로 표시하고 동작을 두지 않는다', async () => {
@@ -297,15 +299,26 @@ test('두 번째 프로젝트에만 TC가 있으면 TC 행을 완료로 표시�
   expectNoAction(rows[1])
 })
 
-test('TC가 없는 프로젝트가 둘이면 첫 프로젝트 key로 TC를 만든다', async () => {
-  const list = await showChecklist(person, [
-    { ...project, tcCount: 0 },
-    { ...secondProject, tcCount: 0 },
-  ])
-  const rows = checklistRows(list)
-  expectRow(rows[1], 'TC', '미완료')
-  expect(within(rows[1]).getByRole('link', { name: 'TC 만들기' })).toHaveAttribute('href', '/tcs?project=QA')
-})
+test.each([
+  { permission: '쓰기 가능', canWriteRounds: true, href: '/tcs/new?project=QA' },
+  { permission: '읽기 전용', canWriteRounds: false, href: '/tcs?project=QA' },
+])(
+  'TC가 없는 프로젝트가 둘이면 $permission 사용자의 TC 만들기는 첫 프로젝트를 연다',
+  async ({ canWriteRounds, href }) => {
+    server.use(
+      http.get(endpoint('/projects/:projectId/execution-view'), () =>
+        HttpResponse.json<ExecutionView>({ ...streamPosition, screen: 'S4', rounds: [], canWriteRounds }),
+      ),
+    )
+    const list = await showChecklist(member, [
+      { ...project, tcCount: 0 },
+      { ...secondProject, tcCount: 0 },
+    ])
+    const rows = checklistRows(list)
+    expectRow(rows[1], 'TC', '미완료')
+    expect(within(rows[1]).getByRole('link', { name: 'TC 만들기' })).toHaveAttribute('href', href)
+  },
+)
 
 test('프로젝트가 둘이어도 홈은 프로젝트 목록 외에 TC 목록을 요청하지 않는다', async () => {
   const requested = vi.fn()

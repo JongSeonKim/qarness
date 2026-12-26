@@ -85,6 +85,8 @@ function useRounds(userId: string, projects: ProjectView[]) {
     created: queries.some((query) => (query.data?.rounds.length ?? 0) > 0),
     fetching: queries.some((query) => query.isFetching),
     read: queries.every((query) => query.data && !query.isFetching),
+    // 첫 프로젝트에서 TC와 회차를 만드는 데 같은 쓰기 권한이 필요하다.
+    canCreateFirstCase: queries[0]?.isSuccess && queries[0].data.canWriteRounds,
     target: writable?.project,
   }
 }
@@ -208,7 +210,7 @@ export function StartChecklist({ user, home }: { user: CurrentUser; home: ReactN
           action={
             first && !hasCase ? (
               <RowAction label="TC 만들기" describedBy={noticeId}>
-                <Link to="/tcs" search={{ project: first.key }}>
+                <Link to={rounds.canCreateFirstCase ? '/tcs/new' : '/tcs'} search={{ project: first.key }}>
                   TC 만들기
                 </Link>
               </RowAction>
