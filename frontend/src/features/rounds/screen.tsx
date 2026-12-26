@@ -71,6 +71,7 @@ export function Refusal({ error, focusable }: { error?: unknown; focusable?: boo
       title={missing ? '프로젝트 또는 회차를 찾을 수 없습니다.' : '접근 권한이 없습니다.'}
       description="접근이 필요하면 관리자에게 문의하세요."
       role="alert"
+      bordered={!missing}
       focusable={focusable}
     />
   )

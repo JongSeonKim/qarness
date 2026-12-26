@@ -589,15 +589,40 @@ test('상세에서 대상 저장 응답을 기다리는 동안 대상 입력과 
   await waitFor(() => expect(save).toBeEnabled())
 })
 
-test('상세의 NOT_FOUND는 되돌아가기와 제목 아래 안내만 보여 준다', async () => {
-  server.use(http.get(endpoint(`/projects/${projectId}`), () => contractError('NOT_FOUND', 404)))
-  show(`/admin/projects/${projectId}`)
+test.each([
+  { id: projectId, code: 'NOT_FOUND', status: 404 },
+  { id: 'zzz', code: 'INVALID_PAYLOAD', status: 422 },
+])('프로젝트 상세 조회가 $status이면 되돌아가기와 제목 아래 안내를 보인다', async ({ id, code, status }) => {
+  server.use(http.get(endpoint(`/projects/${id}`), () => contractError(code, status)))
+  show(`/admin/projects/${id}`)
   const main = await loadedMain()
   expect(await main.findByRole('heading', { name: '프로젝트 상세', level: 1 })).toBeVisible()
   expect(main.getByRole('link', { name: '프로젝트' })).toHaveAttribute('href', '/admin/projects')
   expect(await main.findByText('프로젝트를 찾을 수 없습니다.')).toBeVisible()
   expect(main.queryByRole('button')).not.toBeInTheDocument()
   expect(main.queryByRole('heading', { name: '테스트 대상', level: 2 })).not.toBeInTheDocument()
+})
+
+test.each([
+  { path: '/admin/projects', title: '프로젝트' },
+  { path: '/admin/projects/new', title: '새 프로젝트' },
+  { path: `/admin/projects/${projectId}`, title: '프로젝트' },
+])('일반 사용자가 $path를 열면 프로젝트 조회 없이 제목과 권한 안내를 보인다', async ({ path, title }) => {
+  const readProject = vi.fn(() => HttpResponse.json(detail()))
+  const readManaged = vi.fn(() => HttpResponse.json([managed()]))
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json({ ...admin, role: 'user', isAdmin: false })),
+    http.get(endpoint('/admin/projects'), readManaged),
+    http.get(endpoint(`/projects/${projectId}`), readProject),
+  )
+  show(path)
+  const main = await loadedMain()
+  expect(await main.findByRole('heading', { name: title, level: 1 })).toBeVisible()
+  const alert = main.getByRole('alert')
+  expect(alert).toHaveTextContent('접근 권한이 없습니다.')
+  expect(alert).toHaveTextContent('접근이 필요하면 관리자에게 문의하세요.')
+  expect(readProject).not.toHaveBeenCalled()
+  expect(readManaged).not.toHaveBeenCalled()
 })
 
 test('상세의 일반 실패에서도 되돌아가기와 제목을 보여 준다', async () => {

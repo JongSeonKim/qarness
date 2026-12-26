@@ -1,7 +1,7 @@
 import { queryOptions } from '@tanstack/react-query'
 
 import { withAccessBlocked } from './access-blocked'
-import { consoleRequest, isAccessDenied } from './accounts'
+import { AccountError, consoleRequest, isAccessDenied } from './accounts'
 import type { ApproveProposal, DecisionResult, Proposal, ProposalList, RejectProposal } from './schema.gen'
 
 export type Decision = ApproveProposal | RejectProposal
@@ -36,7 +36,8 @@ export const proposalDetail = (user: string, id: string) =>
     queryFn: withAccessBlocked(({ signal }) =>
       consoleRequest<Proposal>(`/proposals/${encodeURIComponent(id)}`, 'GET', undefined, signal),
     ),
-    retry: (failureCount, error) => !isAccessDenied(error) && failureCount < 3,
+    retry: (failureCount, error) =>
+      !isAccessDenied(error) && !(error instanceof AccountError && error.status === 422) && failureCount < 3,
   })
 
 export const decideProposal = (id: string, body: Decision, key: string) =>

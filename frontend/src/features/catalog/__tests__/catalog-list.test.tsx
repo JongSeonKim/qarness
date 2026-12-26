@@ -86,6 +86,8 @@ test.each(lists)('$path 빈 목록은 만들기 링크가 하나뿐이고 결과
   const main = within(screen.getByRole('main'))
   expect(main.getAllByRole('link', { name: list.create })).toHaveLength(1)
   expect(main.queryByText(/^\d+개$/)).not.toBeInTheDocument()
+  expect(main.queryByRole('textbox')).not.toBeInTheDocument()
+  expect(document.body).toHaveFocus()
   expect(screen.queryByRole('table')).not.toBeInTheDocument()
   await input.click(main.getByRole('link', { name: list.create }))
   expect(await screen.findByRole('heading', { name: list.newTitle, level: 1 })).toBeVisible()

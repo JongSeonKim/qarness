@@ -45,6 +45,7 @@ export function CatalogEditLookup<T>({
   queryKey,
   item,
   keepInput = false,
+  renderMissing,
   renderForm,
 }: {
   query: CatalogEditQuery
@@ -52,6 +53,7 @@ export function CatalogEditLookup<T>({
   item: T | undefined
   /** 접근이 거절되면 폼을 없애지 않고 감춰, 다시 확인된 뒤 입력하던 값을 되살린다. */
   keepInput?: boolean
+  renderMissing?: (error: unknown) => ReactNode
   renderForm: (item: T, withheld: boolean) => ReactNode
 }) {
   const client = useQueryClient()
@@ -71,9 +73,9 @@ export function CatalogEditLookup<T>({
     container.current?.focus()
   }
 
-  let notice: ReactNode = null
-  if (refusal) notice = <CatalogRefusalNotice error={query.error} />
-  else if (blocked)
+  let notice = renderMissing?.(query.error) ?? null
+  if (!notice && refusal) notice = <CatalogRefusalNotice error={query.error} />
+  if (!notice && blocked)
     notice = query.isError && !query.isFetching ? <EditFailureNotice onRetry={retry} /> : <EditLoadingNotice />
 
   let content: ReactNode

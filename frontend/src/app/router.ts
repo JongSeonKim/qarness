@@ -7,6 +7,7 @@ export function makeRouter(history?: RouterHistory) {
   return createRouter({
     routeTree,
     history,
+    notFoundMode: 'root',
     scrollRestoration: true,
     scrollToTopSelectors: [mainScrollSelector],
   })

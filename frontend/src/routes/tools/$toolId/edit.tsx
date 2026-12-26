@@ -2,11 +2,11 @@ import { createFileRoute } from '@tanstack/react-router'
 
 import { useProject } from '@/app/project-context'
 import { useSession } from '@/app/session'
-import { catalogProjectSearch } from '@/features/catalog/project-search'
+import { toolListSearch } from '@/features/catalog/revision-search'
 import { ToolEditPage } from '@/features/catalog/tools'
 
 export const Route = createFileRoute('/tools/$toolId/edit')({
-  validateSearch: catalogProjectSearch,
+  validateSearch: toolListSearch,
   component: function Screen() {
     const {
       query: { data },

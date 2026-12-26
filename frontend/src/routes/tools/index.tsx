@@ -3,10 +3,10 @@ import { createFileRoute } from '@tanstack/react-router'
 import { useProject } from '@/app/project-context'
 import { useSession } from '@/app/session'
 import { CatalogPage } from '@/features/catalog/catalog-page'
-import { revisionSearch } from '@/features/catalog/revision-search'
+import { toolListSearch } from '@/features/catalog/revision-search'
 
 export const Route = createFileRoute('/tools/')({
-  validateSearch: revisionSearch,
+  validateSearch: toolListSearch,
   component: function Screen() {
     const {
       query: { data },

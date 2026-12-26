@@ -7,6 +7,7 @@ import { effortLabels, providerLabels, type ProviderName } from '@/domain/enviro
 import { modelOptions } from '@/domain/model-options'
 import { Button } from '@/ui/button'
 import { formatDateTime } from '@/ui/date-time'
+import { EmptyNotice } from '@/ui/empty-notice'
 import { lockedButtonClass } from '@/ui/form'
 import { SectionCard } from '@/ui/section-card'
 
@@ -204,7 +205,11 @@ export function ProviderSheet({
         {id ? (
           <Detail view={view} provider={id} offlineId={offlineId} toggle={renderSwitch(id)} />
         ) : (
-          <p>지원하는 프로바이더는 Claude Code와 Codex CLI입니다.</p>
+          <EmptyNotice
+            icon={PlugIcon}
+            description="지원하는 프로바이더는 Claude Code와 Codex CLI입니다."
+            bordered={false}
+          />
         )}
       </SheetBody>
       <SheetFooter>

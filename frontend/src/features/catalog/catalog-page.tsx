@@ -147,7 +147,8 @@ function CatalogItems({
     if (deletedCondition) change({ ...search, category: keptCategory })
   }, [change, deletedCondition, keptCategory, search])
 
-  const { linkRefs, searchInputRef, rememberClicked } = useListFocus(active.data, settled && !invalidToolId)
+  const emptyList = active.isSuccess && active.data.length === 0
+  const { linkRefs, searchInputRef, rememberClicked } = useListFocus(active.data, settled && !invalidToolId, emptyList)
   useEffect(() => {
     const target = pendingFocusRef.current
     if (!target) return
@@ -375,7 +376,13 @@ function CatalogItems({
             onOpen={rememberClicked}
           />
         ) : (
-          <ToolListTable items={filteredTools} project={project} linkRefs={linkRefs} onOpen={rememberClicked} />
+          <ToolListTable
+            items={filteredTools}
+            search={search}
+            project={project}
+            linkRefs={linkRefs}
+            onOpen={rememberClicked}
+          />
         )}
       </>
     )

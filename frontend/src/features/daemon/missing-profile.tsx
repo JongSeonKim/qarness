@@ -1,6 +1,7 @@
 import { SlidersHorizontalIcon } from 'lucide-react'
 
 import { Button } from '@/ui/button'
+import { EmptyNotice } from '@/ui/empty-notice'
 
 import { SheetBody, SheetFooter, SheetHead } from './settings-sheet'
 
@@ -12,7 +13,7 @@ export function missingProfileSheet(onClose: () => void) {
     <>
       <SheetHead icon={SlidersHorizontalIcon} title="프로필을 찾을 수 없습니다" onClose={onClose} />
       <SheetBody>
-        <p>{missingProfileText}</p>
+        <EmptyNotice icon={SlidersHorizontalIcon} description={missingProfileText} bordered={false} />
       </SheetBody>
       <SheetFooter>
         <Button variant="outline" type="button" onClick={onClose}>

@@ -1,8 +1,10 @@
 import { useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import { Inbox } from 'lucide-react'
 import type { KeyboardEvent as ReactKeyboardEvent, MouseEvent, ReactNode, Ref } from 'react'
 import { useEffect, useRef, useState } from 'react'
 
+import { AccountError } from '@/api/accounts'
 import { catalogDetailQuery, catalogError, testCases, tools } from '@/api/catalog'
 import { proposalList } from '@/api/proposals'
 import type { CaseDetail, CatalogItem, ProjectView, StepView, ToolDetail, ToolListItem } from '@/api/schema.gen'
@@ -12,20 +14,21 @@ import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
 import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
+import { EmptyNotice } from '@/ui/empty-notice'
 import { SectionCard } from '@/ui/section-card'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { CaseHistoryCard } from './case-history'
 import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from './catalog-edit-page'
-import type { CatalogKind } from './catalog-notice'
-import { isCatalogAccessDenied } from './catalog-refusal'
+import { type CatalogKind, CatalogListLink, CatalogMissingDetailNotice } from './catalog-notice'
+import { isCatalogAccessDenied, isMissingCatalogItem } from './catalog-refusal'
 import {
   clearRevisionTransition,
   type RevisionTransitionRef,
   useDetailNavigation,
   useRevisionTransition,
 } from './revision-navigation'
-import { revisionSearch } from './revision-search'
+import { revisionSearch, toolListSearch } from './revision-search'
 
 interface DetailPageProps extends CatalogProjectProps {
   revision: number | undefined
@@ -96,6 +99,11 @@ function CaseDetailQuery({
       queryKey={options.queryKey}
       query={selected}
       item={selected.data}
+      renderMissing={(error) =>
+        isMissingCatalogItem(error, revision) ? (
+          <CatalogMissingDetailNotice kind="tc" project={project.key} itemId={caseId} />
+        ) : null
+      }
       renderForm={(current) => (
         <CaseDetail
           key={`${current.id}:${current.revision}`}
@@ -175,6 +183,11 @@ function ToolDetailQuery({
       queryKey={options.queryKey}
       query={selected}
       item={selected.data}
+      renderMissing={(error) =>
+        isMissingCatalogItem(error, revision) ? (
+          <CatalogMissingDetailNotice kind="tool" project={project.key} itemId={toolId} />
+        ) : null
+      }
       renderForm={(current) => (
         <ToolDetail
           key={`${current.id}:${current.revision}`}
@@ -214,31 +227,15 @@ function DetailHeader({ kind, project, itemId }: { kind: CatalogKind; project: P
   return (
     <div className="flex h-8 min-w-0 items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-3">
-        {kind === 'tc' ? (
-          <Button variant="link" asChild>
-            <Link
-              to="/tcs"
-              search={(prev) => ({ ...revisionSearch(prev), project: project.key })}
-              state={{ catalogFocus: itemId }}
-            >
-              TC 목록
-            </Link>
-          </Button>
-        ) : (
-          <>
-            <Button variant="link" asChild>
-              <Link to="/tools" search={{ project: project.key }}>
-                Tool 목록
-              </Link>
-            </Button>
-            <Link
-              to="/proposals"
-              search={{ project: project.id, targetId: itemId }}
-              className="text-link text-sm leading-5 underline underline-offset-4"
-            >
-              이 항목 제안
-            </Link>
-          </>
+        <CatalogListLink kind={kind} project={project.key} itemId={itemId} />
+        {kind === 'tool' && (
+          <Link
+            to="/proposals"
+            search={{ project: project.id, targetId: itemId }}
+            className="text-link text-sm leading-5 underline underline-offset-4"
+          >
+            이 항목 제안
+          </Link>
         )}
       </div>
       {kind === 'tc' ? (
@@ -253,7 +250,11 @@ function DetailHeader({ kind, project, itemId }: { kind: CatalogKind; project: P
         </Button>
       ) : (
         <Button asChild>
-          <Link to="/tools/$toolId/edit" params={{ toolId: itemId }} search={{ project: project.key }}>
+          <Link
+            to="/tools/$toolId/edit"
+            params={{ toolId: itemId }}
+            search={(prev) => ({ ...toolListSearch(prev), project: project.key })}
+          >
             편집
           </Link>
         </Button>
@@ -424,6 +425,8 @@ function VersionCompareCard(props: VersionCompareProps) {
   let content: ReactNode
   if (props.from === props.to) {
     content = <p className="text-sm leading-5">서로 다른 저장 버전을 고르세요</p>
+  } else if (error instanceof AccountError && error.code === 'NOT_FOUND') {
+    content = <EmptyNotice icon={Inbox} title={catalogError(error)} role="alert" bordered={false} />
   } else if (error !== null) {
     content = isCatalogAccessDenied(error) ? (
       <p role="alert" className="text-sm leading-5">

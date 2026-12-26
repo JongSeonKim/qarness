@@ -588,26 +588,36 @@ test('캐시 목록에 참조가 없어도 재조회가 끝나기 전에는 주�
   expect(screen.getByRole('combobox', { name: '참조 Tool' })).toHaveTextContent('전체')
 })
 
-test('조건을 건 Tool 목록에서 상세 화면에 갔다가 뒤로 가면 조건과 누른 링크의 초점이 돌아온다', async () => {
-  const selected = toolCases[1]!
-  server.use(
-    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json(toolCases)),
-    http.get(endpoint(`/projects/${project.id}/tools/${selected.id}`), () => HttpResponse.json(toolDetail(selected))),
-  )
-  const { input, router } = show(`/tools?project=${project.key}&q=쿠폰`)
-  const link = await screen.findByRole('link', { name: selected.name })
-  expect(screen.getByRole('status')).toHaveTextContent('Tool 3개 중 1개')
+test.each(['뒤로 가기', '목록 버튼', '편집 취소'])(
+  '조건을 건 Tool 목록에서 상세를 연 뒤 %s로 돌아오면 조건과 행 초점을 복원한다',
+  async (returnVia) => {
+    const selected = toolCases[1]!
+    server.use(
+      http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json(toolCases)),
+      http.get(endpoint(`/projects/${project.id}/tools/${selected.id}`), () => HttpResponse.json(toolDetail(selected))),
+    )
+    const { input, router } = show(`/tools?project=${project.key}&q=쿠폰`)
+    const link = await screen.findByRole('link', { name: selected.name })
+    expect(screen.getByRole('status')).toHaveTextContent('Tool 3개 중 1개')
 
-  await input.click(link)
-  expect(await screen.findByRole('heading', { name: selected.name, level: 1 })).toBeVisible()
-  act(() => router.history.back())
+    await input.click(link)
+    expect(await screen.findByRole('heading', { name: selected.name, level: 1 })).toBeVisible()
+    if (returnVia === '뒤로 가기') {
+      act(() => router.history.back())
+    } else if (returnVia === '편집 취소') {
+      await input.click(screen.getByRole('link', { name: '편집' }))
+      await input.click(await screen.findByRole('button', { name: '취소' }))
+    } else {
+      await input.click(screen.getByRole('link', { name: 'Tool 목록' }))
+    }
 
-  const restored = await screen.findByRole('link', { name: selected.name })
-  expect(screen.getByLabelText('이름 또는 용도 검색')).toHaveValue('쿠폰')
-  expect(screen.getByRole('status')).toHaveTextContent('Tool 3개 중 1개')
-  await waitFor(() => expect(restored).toHaveFocus())
-  expect(searchParams(router).get('q')).toBe('쿠폰')
-})
+    const restored = await screen.findByRole('link', { name: selected.name })
+    expect(screen.getByLabelText('이름 또는 용도 검색')).toHaveValue('쿠폰')
+    expect(screen.getByRole('status')).toHaveTextContent('Tool 3개 중 1개')
+    await waitFor(() => expect(restored).toHaveFocus())
+    expect(searchParams(router).get('q')).toBe('쿠폰')
+  },
+)
 
 test('NFD 한글과 대소문자를 가리지 않고 특수 문자는 글자 그대로 찾는다', async () => {
   const specialCase = caseItem({

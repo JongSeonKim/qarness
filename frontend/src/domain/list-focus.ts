@@ -1,7 +1,8 @@
 import { type RouterHistory, useRouter } from '@tanstack/react-router'
-import { useEffect, useLayoutEffect, useRef } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react'
 
 import { mainElementSelector } from '@/ui/main-scroll'
+import { returnFocus } from '@/ui/return-focus'
 
 declare module '@tanstack/react-router' {
   interface HistoryState {
@@ -95,19 +96,25 @@ interface RestoredScroll {
   scrollLeft: number
 }
 
-export function useListFocus(data: unknown, settled: boolean) {
+export function useListFocus(data: unknown, settled: boolean, focusEmptyTitle = false) {
   const router = useRouter()
   const { restoreIdRef, rememberClicked } = useCatalogHistoryFocus()
   const linkRefs = useRef(new Map<string, HTMLAnchorElement>())
   const searchInputRef = useRef<HTMLInputElement>(null)
   const restoreScrollRef = useRef<RestoredScroll | null>(null)
+
+  const focusWithoutRow = useEffectEvent(() => {
+    if (focusEmptyTitle) returnFocus(null)
+    else searchInputRef.current?.focus()
+  })
+
   useEffect(() => {
     const id = restoreIdRef.current
     if (!id || data === undefined) return
     restoreIdRef.current = null
     const link = linkRefs.current.get(id)
     if (!link) {
-      searchInputRef.current?.focus()
+      focusWithoutRow()
       return
     }
     link.focus()
@@ -148,7 +155,7 @@ export function useListFocus(data: unknown, settled: boolean) {
     restoreScrollRef.current = null
     const { link } = restored
     if (!link.isConnected) {
-      if (document.activeElement === document.body) searchInputRef.current?.focus()
+      if (document.activeElement === document.body) focusWithoutRow()
       return
     }
     if (document.activeElement !== link) return

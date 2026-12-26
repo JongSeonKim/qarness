@@ -162,6 +162,69 @@ function refocus() {
 
 const searchParams = (router: ReturnType<typeof makeRouter>) => new URLSearchParams(router.state.location.searchStr)
 
+test.each([
+  { result: 'same', focusTarget: '원래 행' },
+  { result: 'another', focusTarget: '검색칸' },
+  { result: 'empty', focusTarget: '화면 제목' },
+])('없는 TC에서 목록으로 돌아올 때 검색 조건과 초점을 복원한다 ($focusTarget)', async ({ result }) => {
+  const listed = { ...caseItem, name: '비밀 주문 취소' }
+  const list = endpoint(`/projects/${project.id}/test-cases`)
+  server.use(
+    http.get(list, () => HttpResponse.json([listed])),
+    http.get(`${list}/${caseId}`, () =>
+      HttpResponse.json<ContractError>({ code: 'NOT_FOUND', reason: 'Not found', retryable: false }, { status: 404 }),
+    ),
+  )
+  const { input, router } = show(`/tcs?project=${project.key}&q=비밀`)
+  const row = await screen.findByRole('link', { name: new RegExp(listed.name) })
+  await input.click(row)
+  expect(await screen.findByRole('heading', { name: 'TC를 찾을 수 없습니다' })).toBeVisible()
+  const another = { ...listed, id: '44444444-4444-4444-8444-444444444444', name: '비밀 주문 조회' }
+  if (result !== 'same') server.use(http.get(list, () => HttpResponse.json(result === 'empty' ? [] : [another])))
+  await input.click(screen.getByRole('link', { name: '목록으로' }))
+
+  expect(searchParams(router).get('q')).toBe('비밀')
+  if (result === 'empty') {
+    expect(await screen.findByRole('heading', { name: '이 프로젝트에 TC가 없습니다.' })).toBeVisible()
+    expect(screen.queryByRole('textbox', { name: '이름 · 키 검색' })).not.toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'TC 목록', level: 1 })).toHaveFocus())
+  } else {
+    const search = await screen.findByRole('textbox', { name: '이름 · 키 검색' })
+    expect(search).toHaveValue('비밀')
+    const target = result === 'same' ? await screen.findByRole('link', { name: listed.name }) : search
+    if (result === 'another') await screen.findByRole('link', { name: another.name })
+    await waitFor(() => expect(target).toHaveFocus())
+  }
+})
+
+test.each(['검색칸', '화면 제목'])(
+  '없는 Tool에서 목록으로 돌아오면 검색 조건을 복원하고 %s에 초점을 둔다',
+  async (focusTarget) => {
+    const list = endpoint(`/projects/${project.id}/tools`)
+    server.use(
+      http.get(`${list}/${toolId}`, () =>
+        HttpResponse.json<ContractError>({ code: 'NOT_FOUND', reason: 'Not found', retryable: false }, { status: 404 }),
+      ),
+    )
+    const { input, router } = show(`/tools?project=${project.key}&q=주문`)
+    await input.click(await screen.findByRole('link', { name: toolItem.name }))
+    expect(await screen.findByRole('heading', { name: 'Tool을 찾을 수 없습니다' })).toBeVisible()
+    server.use(http.get(list, () => HttpResponse.json(focusTarget === '검색칸' ? [secondTool] : [])))
+    await input.click(screen.getByRole('link', { name: '목록으로' }))
+
+    expect(searchParams(router).get('q')).toBe('주문')
+    if (focusTarget === '검색칸') {
+      expect(await screen.findByRole('heading', { name: '검색 결과가 없습니다' })).toBeVisible()
+      const search = screen.getByRole('textbox', { name: '이름 또는 용도 검색' })
+      expect(search).toHaveValue('주문')
+      await waitFor(() => expect(search).toHaveFocus())
+    } else {
+      expect(await screen.findByRole('heading', { name: '등록된 Tool이 없습니다' })).toBeVisible()
+      await waitFor(() => expect(screen.getByRole('heading', { name: 'Tool 목록', level: 1 })).toHaveFocus())
+    }
+  },
+)
+
 test('이전 rev는 그 버전 정의와 현재 버전 아님 배지를 보이고 현재 rev나 오래된 목록 값에는 배지가 없다', async () => {
   server.use(
     http.get(endpoint(`/projects/${project.id}/test-cases/${caseId}`), ({ request }) => {

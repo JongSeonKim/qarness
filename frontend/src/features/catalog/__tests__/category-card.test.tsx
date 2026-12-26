@@ -487,7 +487,7 @@ test('분류 쓰기가 거절되고 관리자 권한이 없어졌으면 관리 �
   const { card, input } = await openCard(() => [order])
   await input.click(card.getByRole('button', { name: '주문 삭제' }))
   await input.click(within(screen.getByRole('dialog')).getByRole('button', { name: '삭제' }))
-  expect(await screen.findByText('관리자 권한이 필요합니다.')).toBeVisible()
+  expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
   expect(screen.queryByRole('region', { name: 'TC 분류' })).not.toBeInTheDocument()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 })

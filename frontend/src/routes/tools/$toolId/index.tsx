@@ -4,9 +4,10 @@ import { useProject } from '@/app/project-context'
 import { useSession } from '@/app/session'
 import { ToolDetailPage } from '@/features/catalog/catalog-detail'
 import { catalogDetailSearch } from '@/features/catalog/detail-search'
+import { toolListSearch } from '@/features/catalog/revision-search'
 
 export const Route = createFileRoute('/tools/$toolId/')({
-  validateSearch: catalogDetailSearch,
+  validateSearch: (search: Record<string, unknown>) => ({ ...toolListSearch(search), ...catalogDetailSearch(search) }),
   component: function Screen() {
     const {
       query: { data },

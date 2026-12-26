@@ -509,37 +509,29 @@ test('편집 첫 읽기는 불러오는 중만 보이고 실패하면 다시 시
   expect(screen.getByLabelText('이름')).toHaveValue(tool.name)
 })
 
-test('Tool 편집은 불러오는 중을 보이고 없는 항목은 안내를 보인다', async () => {
-  const held = holdRequest()
-  server.use(
-    http.get(endpoint(toolEditor.detailPath), async () => {
-      await held.waitForRelease()
-      return HttpResponse.json(toolDetailOutput)
-    }),
-  )
-  const first = show(`/tools/${tool.id}/edit?project=${project.key}`)
-  await waitForProjects(first.queryClient, user.id)
-  await held.started
-  expect(await screen.findByRole('status')).toHaveTextContent('불러오는 중')
-  expect(screen.queryByText('프로젝트 또는 항목을 찾을 수 없습니다.')).not.toBeInTheDocument()
-  held.release()
-  expect(await screen.findByRole('heading', { name: `${tool.name} 편집`, level: 1 })).toBeVisible()
-  first.view.unmount()
-  cleanup()
-
-  const missingId = 'ffffffff-ffff-4fff-8fff-ffffffffffff'
-  server.use(
-    http.get(endpoint(`/projects/${project.id}/tools/${missingId}`), () =>
-      HttpResponse.json<ContractError>({ code: 'NOT_FOUND', reason: 'Not found', retryable: false }, { status: 404 }),
-    ),
-  )
-  const second = show(`/tools/${missingId}/edit?project=${project.key}`)
-  await waitForProjects(second.queryClient, user.id)
-  const alert = await screen.findByRole('alert')
-  expect(alert).toHaveTextContent('프로젝트 또는 항목을 찾을 수 없습니다.')
-  expect(alert).toHaveTextContent('접근이 필요하면 관리자에게 문의하세요.')
-  expect(screen.queryByLabelText('이름')).not.toBeInTheDocument()
-})
+test.each([
+  { route: 'tcs', endpointName: 'test-cases', label: 'TC', id: item.id, code: 'NOT_FOUND', status: 404 },
+  { route: 'tcs', endpointName: 'test-cases', label: 'TC', id: 'zzz', code: 'INVALID_PAYLOAD', status: 422 },
+  { route: 'tools', endpointName: 'tools', label: 'Tool', id: tool.id, code: 'NOT_FOUND', status: 404 },
+  { route: 'tools', endpointName: 'tools', label: 'Tool', id: 'zzz', code: 'INVALID_PAYLOAD', status: 422 },
+])(
+  '$label 편집 첫 조회가 $status이면 목록 링크와 없는 항목 안내를 보인다',
+  async ({ route, endpointName, id, code, status }) => {
+    server.use(
+      http.get(endpoint(`/projects/${project.id}/${endpointName}/${id}`), () =>
+        HttpResponse.json<ContractError>({ code, reason: code, retryable: false }, { status }),
+      ),
+    )
+    const { queryClient } = show(`/${route}/${id}/edit?project=${project.key}`)
+    await waitForProjects(queryClient, user.id)
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      route === 'tcs' ? 'TC를 찾을 수 없습니다' : 'Tool을 찾을 수 없습니다',
+    )
+    expect(screen.getByRole('link', { name: '목록으로' })).toHaveAttribute('href', `/${route}?project=${project.key}`)
+    expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('이름')).not.toBeInTheDocument()
+  },
+)
 
 test('재조회가 503 뒤 새 리비전으로 성공해도 입력과 기준 리비전을 유지하고 그 기준으로 저장한다', async () => {
   let detailRequests = 0
@@ -852,8 +844,28 @@ test('목록을 다시 읽어 가리킨 분류의 자리가 바뀌면 따라가�
 
 function answer(status: number, body: object) {
   if (status === 200) return HttpResponse.json(body)
-  return HttpResponse.json({ code: status === 403 ? 'FORBIDDEN' : 'UNAVAILABLE', retryable: false }, { status })
+  const code = status === 403 ? 'FORBIDDEN' : status === 404 ? 'NOT_FOUND' : 'UNAVAILABLE'
+  return HttpResponse.json({ code, retryable: false }, { status })
 }
+
+test.each([403, 404])('Tool 편집 중 상세 조회가 %s이면 폼을 감추고 다시 읽으면 입력을 되살린다', async (refusal) => {
+  let status = 200
+  server.use(http.get(endpoint(toolEditor.detailPath), () => answer(status, toolDetailOutput)))
+  const { input } = await openEditor(toolEditor)
+  const name = screen.getByLabelText('이름')
+  await input.clear(name)
+  await input.type(name, '입력하던 이름')
+
+  status = refusal
+  visibilityRefetch()
+  const notice = refusal === 404 ? '프로젝트 또는 항목을 찾을 수 없습니다.' : '접근 권한이 없습니다.'
+  expect(await screen.findByText(notice)).toBeVisible()
+  expect(screen.queryByRole('button', { name: '저장' })).not.toBeInTheDocument()
+
+  status = 200
+  visibilityRefetch()
+  expect(await screen.findByRole('textbox', { name: '이름' })).toHaveValue('입력하던 이름')
+})
 
 /** 감춘 폼의 입력과 태그는 보이지도, 조작되지도 않는다. */
 function expectFormWithheld() {
@@ -865,12 +877,13 @@ function expectFormWithheld() {
 }
 
 test.each([
-  { form: '만들기', refused: '분류와 Tool', path: `/tcs/new?project=${project.key}` },
-  { form: '편집', refused: '분류', path: caseEditor.path },
-  { form: '편집', refused: '상세, 분류, Tool', path: caseEditor.path },
+  { form: '만들기', refused: '분류와 Tool', path: `/tcs/new?project=${project.key}`, refusal: 403 },
+  { form: '편집', refused: '분류', path: caseEditor.path, refusal: 403 },
+  { form: '편집', refused: '상세, 분류, Tool', path: caseEditor.path, refusal: 403 },
+  { form: '편집', refused: '상세', path: caseEditor.path, refusal: 404 },
 ])(
-  'TC $form 중 $refused 조회가 거절되면 다시 확인될 때까지 폼을 감추고 돌아오면 입력을 되살린다',
-  async ({ refused, path }) => {
+  'TC $form 중 $refused 조회가 $refusal이면 다시 확인될 때까지 폼을 감추고 돌아오면 입력을 되살린다',
+  async ({ refused, path, refusal }) => {
     let status = 200
     let requests = 0
     const reply = (name: string, body: object) => {
@@ -895,9 +908,10 @@ test.each([
     await input.click(screen.getByRole('button', { name: '단독 실행 도움말' }))
     expect(screen.getByRole('dialog')).toBeVisible()
 
-    status = 403
+    status = refusal
     visibilityRefetch()
-    expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
+    const notice = refusal === 404 ? '프로젝트 또는 항목을 찾을 수 없습니다.' : '접근 권한이 없습니다.'
+    expect(await screen.findByText(notice)).toBeVisible()
     await waitFor(expectFormWithheld)
 
     status = 503

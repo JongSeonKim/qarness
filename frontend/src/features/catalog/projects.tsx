@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { ChevronLeft, Clock, InboxIcon, type LucideIcon, Search, TriangleAlert } from 'lucide-react'
+import { ChevronLeft, Clock, InboxIcon, type LucideIcon, TriangleAlert } from 'lucide-react'
 import { type FormEvent, type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import {
@@ -719,14 +719,7 @@ function Targets({
 }
 
 function ProjectNotFound() {
-  return (
-    <div className="flex flex-col items-center gap-2 px-6 py-12 text-center">
-      <Search aria-hidden="true" className="size-4" />
-      <p role="alert" className="text-foreground text-base leading-6 font-semibold">
-        프로젝트를 찾을 수 없습니다.
-      </p>
-    </div>
-  )
+  return <EmptyNotice icon={InboxIcon} title="프로젝트를 찾을 수 없습니다." role="alert" bordered={false} />
 }
 
 export function ProjectEditor({
@@ -774,8 +767,10 @@ export function ProjectEditor({
   const nameDirty = !!item && nameDraft !== null && nameDraft !== item.name
   const loading = query.isPending || (blocked && query.isSuccess)
   const title = item?.name ?? '프로젝트 상세'
-  const notFound = failed && query.error instanceof AccountError && query.error.code === 'NOT_FOUND'
-  const generalError = failed && !fatal
+  const notFound =
+    query.error instanceof AccountError &&
+    (query.error.code === 'NOT_FOUND' || (query.error.status === 422 && query.data === undefined))
+  const generalError = failed && !fatal && !notFound
   function retry(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
     void query.refetch({ cancelRefetch: false })

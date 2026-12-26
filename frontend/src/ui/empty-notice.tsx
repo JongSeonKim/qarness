@@ -14,7 +14,7 @@ export function EmptyNotice({
   action,
 }: {
   icon: LucideIcon
-  title: string
+  title?: string
   description?: string
   role?: 'alert' | 'status'
   titleClassName?: string
@@ -24,7 +24,7 @@ export function EmptyNotice({
 }) {
   const heading = (
     <>
-      <EmptyTitle className={titleClassName}>{title}</EmptyTitle>
+      {title && <EmptyTitle className={titleClassName}>{title}</EmptyTitle>}
       {description && <EmptyDescription>{description}</EmptyDescription>}
     </>
   )
