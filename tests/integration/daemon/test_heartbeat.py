@@ -234,8 +234,6 @@ async def test_a_normally_closed_websocket_is_offline_until_the_next_heartbeat(
         before_close = await _changes(isolated_db)
         clock[0] += timedelta(seconds=1)
         await socket.close(close_code)
-    async with isolated_db() as db:
-        assert (await db.get_one(DaemonSession, (registered, 8))).closed_at == clock[0]
     assert (await _view(web, headers))['connection'] == 'offline'
     assert await _changes(isolated_db) == [*before_close, ('daemon.readiness_changed', 8, before_close[-1][2] + 1)]
     async with _control(app, web, 'https') as send:

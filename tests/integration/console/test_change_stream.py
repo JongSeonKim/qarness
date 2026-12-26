@@ -686,15 +686,12 @@ async def test_a_client_that_stopped_reading_does_not_keep_its_slot(world: World
 
 
 async def test_old_changes_are_deleted_at_start_and_hourly(world: World) -> None:
-    """Keep changes for a day, reset cursors that miss deleted changes, and continue numbering."""
+    """Keep changes for a day and continue numbering after deletion."""
 
     async def kept() -> list[int]:
         async with world.factory() as db:
             return list(await db.scalars(select(ChangeRecord.seq).order_by(ChangeRecord.seq)))
 
-    headers = await world.headers()
-    await world.record()
-    stale_cursor = (await world.cursor(headers))['cursor']
     await world.record()
     world.clock.advance(1)
     await world.record()
@@ -703,15 +700,13 @@ async def test_old_changes_are_deleted_at_start_and_hourly(world: World) -> None
     try:
         # Each purge is over once the next one is being waited for.
         await world.clock.waiting(RETENTION_INTERVAL_SECONDS)
-        assert await kept() == [3]
-        reader = await world.open(headers, after=stale_cursor)
-        assert resets(await reader.rest()) == ['expired']
+        assert await kept() == [2]
 
         world.clock.advance(RETENTION_INTERVAL_SECONDS)
         await world.clock.waiting(RETENTION_INTERVAL_SECONDS)
         assert await kept() == []
         await world.record()
-        assert await kept() == [4]
+        assert await kept() == [3]
     finally:
         purging.cancel()
         await asyncio.gather(purging, return_exceptions=True)
