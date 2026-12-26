@@ -19,6 +19,7 @@ import {
   liftCover,
   logout,
   me,
+  SessionErrorDuringEdit,
   settleHold,
   tabUser,
 } from '@/api/accounts'
@@ -64,9 +65,6 @@ const confirmTimeout = 10_000
 
 /** 다시 로그인한 뒤의 권한 확인은 이 시간 안에 끝나지 않으면 읽지 못한 것으로 본다. */
 const accessTimeout = 15_000
-
-/** 저장이나 이동으로 입력 보호가 풀려도 이 응답을 받았을 때의 판단을 유지한다. */
-export class SessionErrorDuringEdit extends AccountError {}
 
 async function readSession({ signal, client }: { signal: AbortSignal; client: QueryClient }): Promise<SessionData> {
   const previous = client.getQueryData<SessionData>(sessionKey)
@@ -227,15 +225,15 @@ export function useSession(enabled = true) {
       )
     clearTimeout(timer)
     if (timedOut) return false
-    const failed = client
-      .getQueryCache()
-      .findAll({ type: 'active', predicate: isScreenAccess })
-      .some(
-        (query) =>
-          query.state.fetchStatus === 'paused' ||
-          unread(query) ||
-          (query.state.status === 'error' && !isAccessDenied(query.state.error)),
-      )
+    const active = client.getQueryCache().findAll({ type: 'active', predicate: isScreenAccess })
+    const projectEditor = active.some((query) => query.queryKey[0] === 'project-detail')
+    const failed = active.some((query) => {
+      if (query.state.fetchStatus === 'paused' || unread(query)) return true
+      if (query.state.status !== 'error' || isAccessDenied(query.state.error)) return false
+      // 프로젝트 상세의 카드도 거절 여부까지 확인하되, 조회 실패는 해당 카드에서 알린다.
+      const [kind] = query.queryKey
+      return !projectEditor || (kind !== 'tc-categories' && kind !== 'user-access' && kind !== 'users')
+    })
     if (failed) return false
     // 확인하는 사이 다시 만료됐으면 새 로그인을 기다린다. 이미 걷은 덮개의 표시만 남았으면 마저 지운다.
     if (isCovered() && !liftCover(cover)) return true
