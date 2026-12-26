@@ -2,6 +2,7 @@ import { queryOptions } from '@tanstack/react-query'
 
 import { withAccessBlocked } from './access-blocked'
 import { AccountError, consoleRequest, consoleWrite, writeTimeout } from './accounts'
+import { needsReread } from './recent-read'
 import type {
   CaseChange,
   CaseDetail,
@@ -29,9 +30,10 @@ import type {
 
 const path = (id: string) => `/projects/${encodeURIComponent(id)}`
 export const projectList = (userId: string) =>
-  queryOptions({
+  queryOptions<ProjectView[]>({
     queryKey: ['projects', userId],
     queryFn: withAccessBlocked(({ signal }) => consoleRequest<ProjectView[]>('/projects', 'GET', undefined, signal)),
+    refetchOnMount: ({ state }) => needsReread(state),
   })
 export const managedProjects = (userId: string) =>
   queryOptions({

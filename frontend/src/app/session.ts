@@ -23,6 +23,7 @@ import {
   settleHold,
   tabUser,
 } from '@/api/accounts'
+import { needsReread } from '@/api/recent-read'
 import type { CurrentUser } from '@/api/schema.gen'
 import { forgetWorkload } from '@/api/workload'
 import { confirmSession } from '@/domain/environment-context'
@@ -115,7 +116,16 @@ const sessionQuery = queryOptions<SessionData>({
     return readWithTimeout(context)
   },
   retry: false,
+  // 화면마다 세션을 구독하므로 방금 읽은 세션은 화면을 열 때 다시 읽지 않는다. 덮은 화면은 늘 다시 확인한다.
+  refetchOnMount: ({ state }) => state.data?.state !== 'full' || !!state.data.ended || needsReread(state),
 })
+
+/** 조회가 권한으로 거절됐다. 화면을 옮기며 다시 읽지 않은 세션의 역할을 확인한다. */
+export function recheckSession(client: QueryClient) {
+  // 쓰기 앞뒤의 확인이 돌고 있으면 그 답이 세션을 바꾼다. 새로 읽으면 그 확인이 취소된다.
+  if (client.isFetching({ queryKey: confirmationKey })) return
+  void client.refetchQueries({ queryKey: sessionKey, exact: true }, { cancelRefetch: false })
+}
 
 function readWithTimeout({ signal, client }: { signal: AbortSignal; client: QueryClient }) {
   return readSession({ signal: AbortSignal.any([signal, AbortSignal.timeout(confirmTimeout)]), client })

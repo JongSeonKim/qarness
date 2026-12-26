@@ -422,7 +422,8 @@ export function Permissions({
   const memberOptions = accessList(userId)
   const projectOptions = projectList(userId)
   const members = useQuery({ ...memberOptions, retry: false, enabled: isAdmin })
-  const projects = useQuery({ ...projectOptions, retry: false, enabled: isAdmin })
+  // 접근을 정하는 목록이라 화면을 열 때마다 새로 읽는다.
+  const projects = useQuery({ ...projectOptions, retry: false, enabled: isAdmin, refetchOnMount: true })
   const membersAccess = useAccessBlocked(memberOptions.queryKey, members)
   const projectsAccess = useAccessBlocked(projectOptions.queryKey, projects)
   const [editingId, setEditingId] = useState<string | null>(null)

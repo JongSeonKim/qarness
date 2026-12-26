@@ -25,6 +25,7 @@ const pass = (milliseconds = 0) => vi.advanceTimersByTimeAsync(milliseconds)
 
 interface Value {
   projectSeq?: number
+  selfSeq?: number
   roundId?: string
   cases?: { attempts: { runId: string }[] }[]
 }
@@ -399,6 +400,85 @@ test('함께 읽던 조회가 이어받는 위치보다 앞선 값이면 열면�
   live.follow({ project: 'qa', cursor: 'from-3', seq: 3, settled: true })
   await pass(10)
   expect([run.reads, current.reads]).toEqual([1, 0])
+})
+
+/** `selfSeq`까지 읽은 받은 일과 내 작업을 띄우고, 개인 순번 5까지 읽은 화면의 위치에서 연결을 연다. */
+async function openWithPersonal(selfSeq: number, followed: Partial<Followed> = { self: 5 }) {
+  const { client, live, leave, environment } = await connect(null)
+  leave()
+  const inbox = screenQuery(client, ['inbox', user, 'qa', 'summary'], { projectSeq: 3, selfSeq })
+  const workload = screenQuery(client, ['workload', user, 'summary'], { selfSeq })
+  await pass()
+  const all = [inbox, workload, environment]
+  all.forEach((query) => (query.reads = 0))
+  const open = async () => {
+    live.follow({ project: 'qa', cursor: 'from-3', seq: 3, settled: true, ...followed })
+    await pass(10)
+  }
+  return { client, live, inbox, workload, environment, open, reads: () => all.map((query) => query.reads) }
+}
+
+test('이어받는 개인 순번까지 읽은 받은 일과 내 작업은 연결을 열 때 두고, 순번이 없는 조회는 다시 읽는다', async () => {
+  const { open, reads, inbox } = await openWithPersonal(5)
+  await open()
+  expect(reads()).toEqual([0, 0, 1])
+
+  // 이어받은 뒤의 신호는 빠짐없이 반영한다.
+  inbox.value = { projectSeq: 3, selfSeq: 6 }
+  send('inbox.changed', user, 6, null)
+  await pass(100)
+  expect(reads()).toEqual([1, 0, 1])
+})
+
+test.each([
+  ['개인 순번이 이어받는 위치보다 앞서면', 4, { self: 5 }],
+  ['화면이 개인 순번을 주지 않으면', 5, {}],
+  ['이어받을 위치 없이 지금부터 받으면', 5, { cursor: undefined, seq: undefined }],
+] as const)('%s 받은 일과 내 작업도 연결을 열 때 다시 읽는다', async (_, selfSeq, followed) => {
+  const { open, reads } = await openWithPersonal(selfSeq, followed)
+  await open()
+  expect(reads()).toEqual([1, 1, 1])
+})
+
+test('읽는 중인 받은 일은 그 답이 이어받는 위치보다 앞설 때만 한 번 더 읽는다', async () => {
+  for (const [answered, expected] of [
+    [5, 1],
+    [4, 2],
+  ] as const) {
+    const { client, inbox, open } = await openWithPersonal(4)
+    const release = holdReads(inbox)
+    inbox.value = { projectSeq: 3, selfSeq: answered }
+    void client.refetchQueries({ queryKey: ['inbox', user] })
+    await pass()
+    await open()
+    expect(inbox.reads).toBe(1)
+
+    inbox.value = { projectSeq: 3, selfSeq: 5 }
+    release()
+    await pass(10)
+    expect(inbox.reads).toBe(expected)
+    expect(inbox.data()?.selfSeq).toBe(5)
+  }
+})
+
+test('이어받는 위치를 따라잡는 받은 일의 읽기가 서버에 닿지 않으면 끊긴 것으로 본다', async () => {
+  const { live, inbox, open } = await openWithPersonal(4)
+  inbox.failing = true
+  await open()
+  expect(live.state().lost).toBe(true)
+})
+
+test('보이지 않는 내 작업은 이어받는 위치까지 읽지 않았을 때만 다시 읽을 것으로 표시한다', async () => {
+  for (const [selfSeq, invalidated] of [
+    [5, false],
+    [4, true],
+  ] as const) {
+    const { client, open } = await openWithPersonal(5)
+    const hiddenKey = ['workload', user, 'jobs']
+    client.setQueryData(hiddenKey, { selfSeq })
+    await open()
+    expect(client.getQueryState(hiddenKey)?.isInvalidated).toBe(invalidated)
+  }
 })
 
 test('강조는 신호로 읽은 값에만 하고, 본인이 바꾼 대상과 5초 안의 같은 칸은 하지 않는다', async () => {

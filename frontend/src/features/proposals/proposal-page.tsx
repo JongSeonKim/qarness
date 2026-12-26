@@ -5,7 +5,7 @@ import { Inbox, User, X } from 'lucide-react'
 import { Fragment, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
 import { AccountError, tabUser } from '@/api/accounts'
-import { tools } from '@/api/catalog'
+import { projectList, tools } from '@/api/catalog'
 import { decideProposal, type Decision, proposalDetail } from '@/api/proposals'
 import type { AppliedRevision, Proposal } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
@@ -659,6 +659,10 @@ export function ProposalPage({
           // 승인하면 분류별 사용 수와 회차 선택지도 바뀐다.
           client.invalidateQueries({ queryKey: ['tc-categories', userId, projectId] }),
           client.invalidateQueries({ queryKey: ['round-options', userId, projectId] }),
+          // 프로젝트 목록에는 TC 수가 있어 새 TC를 승인하면 바뀐다.
+          ...(proposal.data.entity === 'tc' && data.state === 'approved'
+            ? [client.invalidateQueries({ queryKey: projectList(userId).queryKey, exact: true })]
+            : []),
         ]).catch(() => undefined)
       }
     },
