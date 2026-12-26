@@ -74,7 +74,7 @@ const projectStates = [
   },
   { paths: [casePath], message: projectFailure, respond: () => HttpResponse.error() },
   { paths: [casePath], message: '이 화면에 접근할 권한이 없습니다.', respond: () => refusal('FORBIDDEN', 403) },
-  { paths: [casePath], message: emptyProjects, respond: () => HttpResponse.json([]) },
+  { paths: [casePath, toolPath, toolEditor.path], message: emptyProjects, respond: () => HttpResponse.json([]) },
 ]
 const routes: { path: string; title: string; message?: string; tabTitle?: string; handlers?: RequestHandler[] }[] = [
   { path: '/tcs', title: 'TC 목록' },
