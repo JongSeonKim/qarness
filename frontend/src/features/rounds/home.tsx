@@ -1,4 +1,3 @@
-// 시작 체크리스트를 마친 뒤의 홈이다. 카드 셋을 한 번의 읽기로 채운다.
 import { Link } from '@tanstack/react-router'
 import { TriangleAlert } from 'lucide-react'
 import { type ReactNode, useId, useRef } from 'react'
@@ -21,7 +20,6 @@ import { Refusal, type Scope } from './screen'
 import type { useHomeView } from './use-home-view'
 import { useLockFocus } from './use-lock-focus'
 
-/** 미리보기 한 줄에 적는 종류의 이름이다. 적는 순서이기도 하다. */
 const kindLabels: [Kind, string][] = [
   ['execution_failed', '판정 없이 끝난 실행'],
   ['wait_stalled', 'PC 연결 대기'],
@@ -123,7 +121,6 @@ function RoundCard({
 }) {
   const id = useId()
   const heading = useRef<HTMLHeadingElement>(null)
-  // 갱신으로 초점을 둔 링크가 사라지면 그 카드의 제목으로 옮긴다.
   const keepFocus = useLockFocus(`${rows.map((row) => row.roundId).join()}/${Boolean(action)}`, heading)
   return (
     <section aria-labelledby={id} className={`${cardClass} flex flex-col gap-3`} {...keepFocus}>
@@ -175,7 +172,6 @@ function OpenRounds({
                 <progress
                   className="accent-foreground h-2 w-full"
                   value={row.summary.ended}
-                  // 0은 최댓값이 될 수 없다.
                   max={row.tcCount || 1}
                   aria-label={`${roundTitle(row)} 끝난 TC`}
                 />
@@ -236,7 +232,6 @@ export function HomeDashboard({
   const title = useRef<HTMLHeadingElement>(null)
   const view = blocked ? undefined : query.data
   const focus = useListFocus(view, query.isSuccess && !query.isFetching, true)
-  // 서버는 회차 번호가 큰 것부터, 최근 회차와 진행 중인 회차를 함께 보낸다.
   const rows = view?.rounds ?? []
   return (
     <section className="stack @container">

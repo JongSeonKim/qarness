@@ -1,4 +1,3 @@
-// 격자 칸과 범례가 같이 쓰는 모양과 이름이다. 상태 이름과 대기 사유는 표가 쓰는 것을 그대로 쓴다.
 import { Ban, Check, Clock, Diamond, Minus, Play, QuestionMark, Slash, Square, TriangleAlert, X } from 'lucide-react'
 
 import type { Attempt, VerdictCode } from '@/api/schema.gen'
@@ -69,7 +68,6 @@ export const legend: [CellKind, string][] = [
   ['missing', missingLabel],
 ]
 
-/** 시도 한 건의 칸 모양과 이름의 상태 부분이다. */
 export function cellState(attempt: Attempt, mine: boolean): { kind: CellKind; label: string } {
   if (attempt.exitUnconfirmed) return { kind: 'unconfirmed', label: actorName(checkPcLabel, mine) }
   const state = attemptState(attempt)
@@ -83,7 +81,6 @@ export function cellState(attempt: Attempt, mine: boolean): { kind: CellKind; la
     case 'running':
       return { kind: 'running', label }
     case 'recorded':
-      // 판정을 낸 시도에는 판정이 있다.
       return { kind: attempt.verdict!, label: verdictLabels[attempt.verdict!] }
     case 'aborted':
     case 'not_started':

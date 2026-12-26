@@ -119,7 +119,7 @@ function PermissionEditor({
 
   const onMemberList = useEffectEvent((event: QueryCacheNotifyEvent) => {
     if (event.type !== 'updated' || tabUser() !== currentUserId) return
-    // 자기 역할을 늦게 낮춘 경우에도 목록 대신 세션에서 실제 역할을 확인한다.
+    // 자기 역할을 낮추면 목록을 읽을 권한이 사라질 수 있어 세션으로 확인한다.
     if (event.action.type === 'error' && isForbidden(event.action.error)) {
       const attempted = pending.current.role ?? (roleError && roleDraft)
       if (attempted) void reloadOwnRole(attempted)
@@ -130,7 +130,7 @@ function PermissionEditor({
     const latest = queryClient.getQueryData(queryKey)?.find(({ id }) => id === member.id)
     if (!latest) return
 
-    // 초안은 매번 최신 목록과 비교하고, 저장 성공은 실패 뒤 처음 받은 목록으로만 확인한다.
+    // 나중에 다른 사람이 같은 값으로 바꿀 수 있어 저장 성공 여부는 실패 뒤 첫 목록으로만 판단한다.
     const sent = pending.current
     pending.current = {}
     const roleConfirmed = sent.role === latest.role
@@ -246,7 +246,7 @@ function PermissionEditor({
     setAccessSaved(false)
     const nextProjectIds = projects.filter(({ id }) => selected.has(id)).map(({ id }) => id)
     try {
-      // 체크 목록에 아직 보이지 않는 권한이 있다면 목록만 갱신하고 다시 확인할 기회를 준다.
+      // 목록에 아직 보이지 않는 권한을 본인도 모르게 해제하지 않도록 다시 확인받는다.
       if (retryButton || unknownProjects) {
         if (!retryButton) setAccessError(accessConflict)
         await refreshAccess(retryButton)

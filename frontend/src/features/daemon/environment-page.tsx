@@ -54,17 +54,14 @@ function NotConnected({ view }: { view: EnvironmentView }) {
   )
 }
 
-/** 누르면 초점을 받는 조작이다. 본문처럼 코드로만 초점을 받는 곳은 뺀다. */
 const operable = 'a[href],button,input,select,textarea,summary,[tabindex]:not([tabindex="-1"])'
 
-/** AI 검토 제공 전이라는 설명이다. 눌러서만 연다. */
 function ReviewHelp() {
   const trigger = useRef<HTMLButtonElement>(null)
-  // 바깥의 다른 조작을 눌러 닫으면 초점을 그 조작에 둔다.
+  // 다른 조작을 눌러 닫을 때 초점을 되돌리면 누른 조작에서 초점을 빼앗는다.
   const movedAway = useRef(false)
   const textId = useId()
   return (
-    // 버튼(24px)을 20px 칸에 겹쳐 칸 이름 줄의 높이를 옆 칸과 맞춘다.
     <span className="flex h-5 items-center">
       <Popover>
         <PopoverTrigger asChild>
@@ -102,7 +99,6 @@ function ReviewHelp() {
 }
 
 function Status({ view, disconnected }: { view: EnvironmentView; disconnected: boolean }) {
-  // 서버에 닿지 않으면 마지막으로 읽은 연결 상태를 배지에 올린다.
   const connection = connectionState(view)
   const block = disconnected ? null : runBlockState(view)
   const state = block ?? connection

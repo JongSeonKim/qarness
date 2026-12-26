@@ -15,7 +15,6 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-/** 배치 폭을 정한다. `scale`은 창이 열리는 동안처럼 화면에 걸린 확대·축소 변환이다. */
 function stubLineWidth(width: number, widths: Record<string, number>, scale = 1) {
   const isLine = (element: Element) => element.querySelector(':scope > [aria-hidden="true"]') !== null
   const layoutWidth = (element: Element) => (isLine(element) ? width : (widths[element.textContent ?? ''] ?? 0))
@@ -75,13 +74,11 @@ test('한 태그도 칸에 들지 않으면 말줄임 태그 하나와 남은 �
 
 const chipWidths = { 검색: 39, 결제: 39, '+8': 26, '+88': 33 }
 
-// +N은 가장 넓은 한 자리(「+8」)로 잰다. 분류가 11개면 두 자리까지 나올 수 있어 「+88」로 잰다.
 test.each([
   { count: 10, hidden: 8 },
   { count: 11, hidden: 10 },
 ])('분류 $count개는 가장 긴 +N이 들어가게 $hidden개를 접는다', ({ count, hidden }) => {
   const names = ['검색', '결제', ...Array.from({ length: count - 2 }, (_, index) => `회원${index}`)]
-  // 116px 칸에 초점 테두리 여백 6px을 더한 폭이다.
   stubLineWidth(122, { ...chipWidths, ...Object.fromEntries(names.slice(2).map((name) => [name, 39])) })
   render(<CategoryTags categories={names.map((name, index) => ({ id: `cat-${index}`, name }))} />)
 

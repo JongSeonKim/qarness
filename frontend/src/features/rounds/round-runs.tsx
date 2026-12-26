@@ -1,4 +1,3 @@
-// S6의 회차 머리, 요약, 선택 도구줄, 접수 안내, 격자·표와 실행 상세(S7)를 둔다.
 import { useQueryClient } from '@tanstack/react-query'
 import { useLocation, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { cn } from 'cn'
@@ -63,11 +62,9 @@ export function RoundRuns({
   refresh,
   add,
 }: Scope & {
-  /** 회차 머리의 상태·이름·담당자·회차 정보다. 「내 회차 프로필」이 그 아래에 온다. */
   head: ReactNode
   row: RoundDetailRow
   config: ReturnType<typeof detail>
-  /** 실행 주소가 잘못됐을 때 초점을 둘 회차 제목이다. */
   roundHeading: RefObject<HTMLHeadingElement | null>
   refresh: () => Promise<{ data?: RoundDetailRow; isError: boolean }>
   add: ReactNode
@@ -80,13 +77,10 @@ export function RoundRuns({
   const profile = useProfileSave(user, row.roundId, config)
   const saving = profile.state.status === 'saving'
   const choice = profile.state.status === 'saving' ? profile.state.value : (row.myProfiles?.tc ?? null)
-  /** 확인 창이 실행할 TC다. 창을 닫았으면 없다. */
   const [targets, setTargets] = useState<{ ids: string[]; invoker: 'toolbar' | 'panel' } | null>(null)
-  // 고른 적이 없으면 진행 중은 격자, 끝난 회차는 표다. 열린 화면에서 상태가 바뀌어도 그대로 둔다.
   const [viewMode, setViewMode] = useState<RoundViewMode>(
     () => storedView(user) ?? (row.phase === 'in_progress' ? 'grid' : 'table'),
   )
-  /** 격자와 표를 담은 영역이다. */
   const area = useRef<HTMLDivElement>(null)
   // WebKit은 격자를 표로 바꿀 때 목록의 세로 위치도 잃을 수 있다.
   const tableScrollTop = useRef<number | null>(null)
@@ -95,20 +89,17 @@ export function RoundRuns({
     tableScrollTop.current = null
     if (top !== null && area.current) area.current.scrollTop = top
   }, [viewMode])
-  /** 선택 도구줄과 접수 안내가 초점을 맡기는 자리다. */
   const heading = useRef<HTMLHeadingElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const panelTrigger = useRef<HTMLButtonElement>(null)
   const panelTitle = useRef<HTMLHeadingElement>(null)
   const links = useRef(new Map<string, HTMLAnchorElement>())
-  /** 상세가 목록을 덮었는지다. 덮였으면 접수 안내를 상세가 보인다. */
   const [covering, setCovering] = useState(false)
-  /** 폭이 좁아 상세가 목록을 덮었는지다. 이때는 전체 화면 버튼을 숨긴다. */
   const [narrowCovered, setNarrowCovered] = useState(false)
-  /** 접수한 뒤 초점을 둘 TC다. 첫 시도의 이름과 새 시도의 칸은 다시 읽어야 누를 수 있다. */
+  // 첫 시도의 이름이나 새 시도의 칸은 접수 직후 목록에 아직 없을 수 있다.
   const accepted = useRef<BatchResultItem | null>(null)
   const waitingLink = useRef<BatchResultItem | null>(null)
-  /** 접수해 아직 회차 목록에 반영되지 않은 새 시도로 옮기는 중이다. */
+  // 방금 접수한 시도가 목록에 없다고 잘못된 주소로 처리하면 상세로 이동할 수 없다.
   const acceptedRun = useRef<{ tcKey: string; attempt: string } | null>(null)
 
   const finalized = row.phase === 'finalized'
@@ -116,12 +107,11 @@ export function RoundRuns({
   const cases = row.cases ?? []
   const selected = run.selected.filter((id) => cases.some((tc) => tc.tcId === id))
   const barShown = !finalized && (selected.length > 0 || !!run.pending)
-  // 표와 격자는 순서가 같아 기준을 함께 쓴다. 실행 결과를 선택에 반영하면 기준을 지운다.
+  // 표와 격자의 순서가 같아 보기를 바꿔도 범위 선택의 기준은 유효하다.
   const range = useRangeSelect(
     cases.map((tc) => tc.tcId),
     [run.settledKey],
   )
-  /** 전체 선택이다. */
   const selectAll = finalized
     ? undefined
     : (next: string[]) => {
@@ -138,13 +128,11 @@ export function RoundRuns({
   const attemptNo = attemptParam && /^[1-9]\d*$/.test(attemptParam) ? Number(attemptParam) : Number.NaN
   const shown = cases.find((tc) => tc.tcKey === params.tc && tc.attempts.some((item) => item.attemptNo === attemptNo))
   const shownId = shown?.tcId ?? null
-  /** 상세를 닫을 때 마지막으로 보던 시도의 칸으로 돌아간다. */
   const lastAttempt = useRef(attemptNo)
   useLayoutEffect(() => {
     if (shown) lastAttempt.current = attemptNo
   })
 
-  /** 표에서는 TC 이름, 격자에서는 그 TC의 시도 칸이다. */
   function caseTarget(tcId: string, no?: number | null) {
     if (viewMode === 'table') return links.current.get(tcId)
     const tc = cases.find((item) => item.tcId === tcId)
@@ -155,7 +143,7 @@ export function RoundRuns({
     if (viewMode === 'table') target.focus()
     else focusCell(target)
   }
-  // 확인 창을 닫거나 접수 결과를 받은 뒤의 처리가 그때의 화면을 보게 한다.
+  // 접수 결과가 오기 전에 열린 상세나 목록을 덮는 상태가 바뀔 수 있다.
   const latest = useRef({ covering, shown })
   useLayoutEffect(() => {
     latest.current = { covering, shown }
@@ -181,7 +169,6 @@ export function RoundRuns({
     }
   }, [attemptParam, params.tc, shown])
 
-  // 상세를 열면 제목으로, 닫으면 표는 마지막으로 본 TC의 이름으로, 격자는 보던 시도의 칸으로 초점을 옮긴다.
   const previousShown = useRef<string | null>(null)
   const closed = useEffectEvent((previous: string) => {
     setFull(false)
@@ -214,7 +201,6 @@ export function RoundRuns({
     }
   })
 
-  /** 새로 대기열에 들어간 TC로 초점을 옮긴다. 목록이 상세에 덮였으면 상세 제목으로 옮긴다. */
   function focusAccepted(item: BatchResultItem) {
     if (latest.current.covering) return panelTitle.current?.focus()
     const target = caseTarget(item.tcId, item.attemptNo)
@@ -223,11 +209,10 @@ export function RoundRuns({
     heading.current?.focus()
   }
 
-  /** 접수한 TC 가운데 목록에서 가장 위의 것이다. */
   const firstAccepted = (items: BatchResultItem[]) =>
     cases.flatMap((tc) => items.filter((item) => item.tcId === tc.tcId))[0]
 
-  /** 상세를 연 TC가 대기열에 들어갔으면 새 시도를 읽은 뒤 그 시도를 보인다. */
+  // 새 시도가 목록에 반영되기 전에 이동하면 잘못된 주소로 처리될 수 있다.
   function showAccepted(items: BatchResultItem[]) {
     const opened = latest.current.shown
     const item = items.find((entry) => entry.tcId === opened?.tcId)
@@ -249,7 +234,7 @@ export function RoundRuns({
   const fromInbox = useLocation({ select: (location) => location.state.fromInbox })
   const closePanel = () => void navigate(fromInbox ? inboxLink(fromInbox) : roundLink(row.roundNo))
   const panelOpen = !!shown
-  // 메뉴와 창이 먼저 Esc를 받는다. 전체 화면을 나누어 보기로 돌린 다음 상세를 닫는다.
+  // 메뉴나 창에서 처리한 Esc가 상세까지 닫지 않도록 먼저 처리할 기회를 준다.
   const escape = useEffectEvent((event: KeyboardEvent) => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
     event.preventDefault()
@@ -262,7 +247,6 @@ export function RoundRuns({
     return () => document.removeEventListener('keydown', escape)
   }, [panelOpen])
 
-  /** 선택과 상관없이 실행 버튼이 막힌 사유다. `held`는 사유 없이 잠시 막는다. 서버 연결이 끊긴 것은 둘 다 아니다. */
   type Gate = RunBlock | { text: string; link: null; code?: string; profile: false }
   const note = (text: string): Gate => ({ text, link: null, profile: false })
   let gate: Gate | null = null
@@ -280,15 +264,12 @@ export function RoundRuns({
   const reason =
     row.canWriteRounds && !run.pending && noneReady ? note('선택한 TC가 모두 대기 중이거나 실행 중입니다.') : gate
   const others = !!view && hasOtherProfile(view, choice)
-  // 다른 사유 없이 서버 연결이 끊겨 막힌 실행 버튼이다.
   const offlineOnly = writeBlocked && !run.pending
 
   const fieldBlock = view && !saving ? profileBlock(view, choice) : null
-  // 접수 안내가 같은 사유를 말하면 도구줄에서는 적지 않고 그 안내를 가리킨다.
   const inNotice = !!reason && !!run.notice?.groups.some((group) => group.code === reason.code)
   const spoken = barShown && !!reason?.profile
 
-  // 안내와 「결과 다시 확인」은 목록 위에 두고, 목록이 덮였으면 상세의 머리 아래에 둔다.
   const focusNoticeFallback = () => (covering ? panelTitle : heading).current?.focus()
   const status = run.pending ? (run.sending ? '처리 중' : '요청 결과를 확인하는 중입니다.') : ''
   const recheck =
@@ -336,7 +317,6 @@ export function RoundRuns({
       )}
     </Alert>
   )
-  // 「이 TC 실행」이 막힌 사유를 안내가 이미 말하면 되풀이하지 않는다.
   const gateNoticed = !!gate && !!run.notice?.groups.some((group) => group.code === gate.code)
 
   const list = (split: boolean) => (
@@ -348,8 +328,7 @@ export function RoundRuns({
       )}
     >
       <header className="@container flex flex-col gap-2 border-b px-4 py-2">
-        {/* 선택 도구줄은 이 줄 안에 나타나 고르고 풀 때 아래 목록이 움직이지 않는다.
-            목록 제목에 초점이 오면 도구줄에 초점선을 그린다. */}
+        {/* 선택이 바뀔 때 아래 목록이 밀리지 않도록 도구줄과 제목이 한 줄을 공유한다. */}
         <div className="has-[>h2:focus]:outline-ring grid min-h-9 grid-cols-[auto_auto_auto_1fr_auto] items-center gap-y-1 has-[>h2:focus]:outline-2 has-[>h2:focus]:outline-offset-2">
           <div className="col-[1] row-[1] mr-2">
             <ViewToggle
@@ -394,9 +373,7 @@ export function RoundRuns({
       {!covering && notice && <div className="px-4 py-2">{notice}</div>}
       <div
         ref={area}
-        // 이전 방문의 목록 위치를 라우터가 되살린다.
         data-scroll-restoration-id="round-cases"
-        // 화살표로 옮긴 칸이 고정한 TC 열과 열 머리에 가리지 않는다.
         className={cn(
           'min-h-0 flex-1 scroll-pt-10 overflow-y-auto [&_[data-slot=table-container]]:overflow-visible [@media(height<600px)]:flex-none [@media(height<600px)]:overflow-y-visible',
           viewMode === 'grid'
@@ -414,7 +391,6 @@ export function RoundRuns({
             press={press}
             opened={shown ? { tcId: shown.tcId, col: attemptNo } : null}
             open={(tcKey, no) =>
-              // 격자에서 고르면 방문 기록을 더하지 않고 주소를 바꾼다.
               void navigate({ ...runLink(row.roundNo, tcKey, no), replace: true }).then(() =>
                 panelTitle.current?.focus(),
               )
@@ -562,7 +538,6 @@ export function RoundRuns({
   )
 }
 
-/** 접수 결과를 모르는 동안의 낭독과 「결과 다시 확인」이다. */
 function PendingResult({ status, recheck }: { status: string; recheck?: () => void }) {
   const { offlineButton } = useServerConnection()
   return (
@@ -599,11 +574,9 @@ function Toolbar({
   disabled: boolean
   describedBy?: string
   trigger: RefObject<HTMLButtonElement | null>
-  /** 「실행」이 초점을 둔 채 꺼지거나 사라지면 초점을 받는다. */
   fallback: RefObject<HTMLElement | null>
   status: string
   recheck?: () => void
-  /** 서버 연결이 끊긴 것만으로 막혔다. `reason`이 비어도 다른 곳에서 말하는 사유가 있으면 아니다. */
   offlineBlocked: boolean
   execute: () => void
   clear: () => void
@@ -643,9 +616,7 @@ function Toolbar({
           실행
         </Button>
       </div>
-      {/* 이유와 접수 결과는 함께 나올 수 있어 한 상자에 둔다. 목록이 좁아 버튼 옆에 읽을 만한 폭이 없으면
-          아래 줄에서 전체 폭을 쓴다. 낭독 영역은 비어 있어도 남기되 줄을 차지하지 않는다.
-          기준 폭은 상자의 최소 폭에 더해 보이는 목록 제목까지 한 줄에 들어가는 값이다. */}
+      {/* 낭독 영역은 비어 있어도 남겨 둔다. 줄을 나누는 기준은 목록 제목과 안내 상자의 최소 폭이 함께 들어가는 너비다. */}
       <div
         className={
           pending || reason

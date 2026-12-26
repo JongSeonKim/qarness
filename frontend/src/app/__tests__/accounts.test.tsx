@@ -1394,7 +1394,6 @@ const disableTarget: User = {
   version: 4,
 }
 
-/** 비활성화 요청마다 `respond`가 정한 대로 목록을 바꾸고 답한다. */
 async function openDisable(respond: (attempt: number) => { target: User; code?: string }) {
   let target = disableTarget
   const bodies: unknown[] = []
@@ -3294,7 +3293,6 @@ test('작성 키 교체·폐기 실패는 누른 버튼으로 초점을 돌리�
     await Promise.resolve()
   })
 
-  // 다른 계정의 탭이 되면 버튼을 잠그고 확인 창을 열지 않는다.
   sessionStorage.setItem('qarness-web:tab-user', memberId)
   act(() => {
     client.setQueryData(['author-key-status', adminId], { ...existing, issuedAt: '2026-12-18T01:00:00Z' })

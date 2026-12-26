@@ -54,7 +54,6 @@ function Detail({
   const connected = view.connection === 'connected'
   const loggedIn = provider.login === 'authenticated'
   const capacity = connected && loggedIn ? view.slots?.byProvider[id] : null
-  // 상세는 역할을 가리지 않고 고를 수 있는 모델을 그대로 보인다.
   const models = modelOptions(provider, ['tc', 'review'])
   const related = view.profiles.filter((profile) => profile.value?.provider === id)
   return (
@@ -171,14 +170,11 @@ export function ProviderSheet({
   view: EnvironmentView
   selected?: string
   offlineId: string
-  /** 켜고 끄기를 보내는 중이다. 그동안은 닫지 않는다. */
   saving: boolean
-  /** 위에 확인 창이 있다. */
   covered: boolean
   renderSwitch: (provider: ProviderName) => ReactNode
 }) {
   const route = useSheetRoute('/environment/providers')
-  // 닫히는 동안에도 마지막으로 연 내용을 둔다.
   const [shown, setShown] = useState(selected)
   if (selected && selected !== shown) setShown(selected)
   const id = shown === 'claude' || shown === 'codex' ? shown : null

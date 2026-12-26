@@ -5,7 +5,6 @@ import { useEnvironment } from '@/domain/environment-context'
 
 import { clearPcMarks, noteAwaitingPc, readPcMarks } from './pc-arrival-marks'
 
-/** 이 탭이 기다리던 PC가 연결되면 한 번 알린다. 새로 열었을 때 이미 연결돼 있으면 알리지 않는다. */
 export function PcArrivalNotice() {
   const { userId, view, asOf } = useEnvironment()
   useEffect(() => {

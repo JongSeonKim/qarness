@@ -587,7 +587,6 @@ test.each([
   await input.click(card.getByRole('button', { name: '분류 추가' }))
   await input.type(card.getByLabelText('새 분류 이름'), '배송{Enter}')
   await waitFor(() => expect(sent).toBe(1))
-  // 쓰기 전에 시작한 조회는 결과가 확인된 뒤에야 도착한다.
   await new Promise((resolve) => setTimeout(resolve, 50))
   held.release()
   const applied = latest.includes(delivery)

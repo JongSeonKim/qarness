@@ -58,12 +58,10 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-/** 쿠키의 세션을 시험이 바꿀 수 있는 서버다. */
 function useSession() {
   const cookie = {
     session: 'own' as 'own' | 'other' | 'restricted' | null,
     projects: [project],
-    /** 401로 거절한 조회의 수다. */
     refused: 0,
     projectReads: 0,
     sessionReads: 0,
@@ -106,12 +104,11 @@ async function signInAgain(input: Page['input'], password = 'right-password') {
   await input.click(dialog.getByRole('button', { name: '로그인' }))
 }
 
-/** 화면의 조회를 다시 보낸다. 만료되면 다시 로그인할 때까지 끝나지 않으므로 기다리지 않는다. */
+// 만료된 조회는 다시 로그인할 때까지 끝나지 않으므로 여기서 기다리면 시험이 멈춘다.
 function readProjects(client: Page['queryClient']) {
   act(() => void client.refetchQueries({ queryKey: ['projects'] }))
 }
 
-/** TC 이름을 고치고, 화면의 조회가 만료를 알게 한다. */
 async function expireWhileTyping(cookie: ReturnType<typeof useSession>, path = `/tcs/new?project=${project.key}`) {
   const page = show(path)
   const name = await screen.findByLabelText('이름')
@@ -148,7 +145,6 @@ test.each([
     expect(name).toHaveValue(typed)
     expect(queryCover()).not.toBeInTheDocument()
 
-    // 저장 후 목록에서 상세를 열 때까지 다음 세션 응답은 오지 않는다.
     const recovery = holdRequest()
     server.use(
       http.get(endpoint('/me'), async () => {
@@ -571,7 +567,6 @@ test('입력이 없으면 만료된 뒤 바로 로그인 화면으로 간다', a
 })
 
 const signInHeading = () => screen.findByRole('heading', { name: '로그인' })
-/** 화면을 덮었으면 다른 계정으로 바꾼 뒤, 로그인 화면에서 다른 계정으로 로그인한다. */
 async function signInAsOther(input: Page['input']) {
   await signInHeading()
   await input.type(screen.getByLabelText('이메일'), other.email)
@@ -807,7 +802,6 @@ test.each(['같은 계정', '다른 계정'])(
   },
 )
 
-/** 관리자가 테스트 대상까지 넣어 프로젝트를 만들고, 답을 받기 전에 만료된다. */
 async function expireWhileCreatingProject(
   cookie: ReturnType<typeof useSession>,
   answer: () => Response = () => HttpResponse.json(project, { status: 201 }),
@@ -1086,7 +1080,6 @@ test('덮기 전에 보낸 조회가 로그인한 뒤에 성공해도 지금 권
   cookie.session = null
   act(() => void queryClient.refetchQueries({ queryKey: ['tc-categories'] }))
   await signInAgain(input)
-  // 로그인한 계정의 세션을 읽어 권한 확인을 시작한 뒤에 답한다.
   await waitFor(() => expect(screen.getByRole('button', { name: '로그인' })).toHaveAttribute('aria-disabled', 'true'))
   await waitFor(() => expect(queryClient.isFetching({ queryKey: ['console-session'] })).toBe(0))
   await act(async () => {
@@ -1283,7 +1276,6 @@ test('덮은 동안 TC 만들기의 답을 잃으면 로그인한 뒤 알리고,
   expect(new Set(requests.map((request) => request.key)).size).toBe(1)
 })
 
-/** 새 TC를 만들기 시작하고, 답을 받기 전에 만료된다. `answer`가 늦은 답이다. */
 async function expireWhileCreatingCase(cookie: ReturnType<typeof useSession>, answer: () => Response) {
   const created = holdRequest()
   const keys: (string | null)[] = []
@@ -1489,7 +1481,6 @@ test.each(contract.tab_unsaved_input as [string[], string | null, string, boolea
   async (events, stored, expectedScreen, kept) => {
     const cookie = useSession()
     let answer = 'A'
-    /** 화면이 스스로 읽는 세션도 표의 다음 결과와 같게 답한다. */
     const answerNext = (index: number) => {
       const next = events.slice(index).find((event) => event.startsWith('me:'))
       if (next) answer = next.slice('me:'.length)
@@ -1524,7 +1515,6 @@ test.each(contract.tab_unsaved_input as [string[], string | null, string, boolea
       const [kind, who = ''] = event.split(':')
       if (kind === 'read' || kind === 'write') {
         answerNext(index + 1)
-        // 다음 결과가 없으면 화면이 읽는 세션의 답도 아직 오지 않은 것이다.
         if (index === events.length - 1) answer = who === 'none' ? 'none' : 'pending'
         cookie.session = accounts[who as keyof typeof accounts]
         if (kind === 'read') readProjects(client)

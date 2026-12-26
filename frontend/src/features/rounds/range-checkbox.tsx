@@ -1,4 +1,3 @@
-// TC 목록의 선택 체크박스다. 눌렀을 때 Shift를 누른 채였는지 알린다.
 import type { ComponentProps } from 'react'
 
 import { Checkbox } from '@/ui/checkbox'
@@ -8,7 +7,6 @@ export function RangeCheckbox({
   press,
   ...props
 }: Omit<ComponentProps<typeof Checkbox>, 'onClick' | 'onMouseDown' | 'onKeyDown' | 'onCheckedChange'> & {
-  /** `range`는 Shift를 누른 채 눌렀는지다. */
   press: (range: boolean) => void
 }) {
   return (

@@ -6,7 +6,6 @@ import { Alert } from '@/ui/alert'
 import { ClockTime } from '@/ui/clock-time'
 import { lockedButtonClass } from '@/ui/form'
 
-// 열린 시트와 확인 창에 둔 안내의 수다. 하나라도 있으면 본문의 안내는 읽지 않는다.
 let inWindows = 0
 const watchers = new Set<() => void>()
 
@@ -22,16 +21,12 @@ function count(step: number) {
   watchers.forEach((notify) => notify())
 }
 
-/**
- * 서버 연결 끊김 띠다. 상단 막대 아래에 두고, 열린 시트와 확인 창은 `id`를 달리해 안에도 둔다.
- */
 export function ConnectionNotice({
   id = connectionNoticeId,
   silent = false,
   className,
 }: {
   id?: string
-  /** 위에 뜬 창의 안내가 대신 읽힌다. */
   silent?: boolean
   className?: string
 }) {
@@ -61,7 +56,6 @@ export function ConnectionNotice({
     [id],
   )
 
-  // 안내로 옮기기 전 초점을 돌려준다. 돌아갈 곳이 없으면 「다시 시도」와 같은 자리로 보낸다.
   useLayoutEffect(() => {
     const left = leftFocus.current
     if (disconnected || !left) return

@@ -1,6 +1,5 @@
 import type { ApprovalProgress, ApprovalPrompt } from '@/api/schema.gen'
 
-/** 처음 연결하는 PC의 승인 대기 요청이다. */
 export function approvalPrompt(overrides: Partial<ApprovalPrompt> = {}): ApprovalPrompt {
   return {
     phase: 'awaiting_approval',
@@ -23,7 +22,6 @@ export function approvalPrompt(overrides: Partial<ApprovalPrompt> = {}): Approva
   }
 }
 
-/** 승인한 뒤의 진행 상태다. */
 export function approvalProgress(overrides: Partial<ApprovalProgress> = {}): ApprovalProgress {
   return {
     phase: 'approved',

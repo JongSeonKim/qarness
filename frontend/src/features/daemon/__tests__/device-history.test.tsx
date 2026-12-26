@@ -34,7 +34,6 @@ const disconnected: EnvironmentView = {
   tcExecution: { state: 'blocked', reason: 'disconnected' },
   history: [{ ...record, revokedAt: '2026-12-24T05:00:00Z', canDisconnect: false }],
 }
-// 창을 열어 둔 사이 다른 PC가 연결됐다.
 const replaced: EnvironmentView = {
   ...connected,
   deviceId: 'device-new',
@@ -50,7 +49,6 @@ const other: CurrentUser = { ...user, id: '7f0d9a52-3f4d-4b8e-9d51-0a6c1f2b9e77'
 const expired = () => refusal('SESSION_EXPIRED', 401)
 
 let view = connected
-// 지금 세션의 계정이다. 끝났으면 null이다.
 let account: CurrentUser | null = user
 const server = setupServer(
   inboxHandler,
@@ -86,7 +84,6 @@ afterAll(() => {
   server.close()
 })
 
-/** 해제 요청을 모으고 차례로 답한다. */
 function revokes(...answers: (() => Response)[]) {
   const sent: { user: string | null; body: unknown }[] = []
   server.use(
@@ -195,7 +192,6 @@ test('답을 받지 못하면 창에 알리고, 다시 누르면 같은 PC와 �
 
 const returned = () => screen.queryByText(/아직 연결을 해제하지 않았습니다/)
 
-/** 창을 연 채 서버의 세션이 끝나고, 해제를 누르기 전에 화면의 조회가 먼저 그것을 안다. */
 async function expireWhileOpen() {
   account = null
   act(() => focusManager.setFocused(false))
@@ -222,7 +218,6 @@ test.each(['해제 요청', '화면의 조회'])(
     expect(router.state.location.pathname).toBe('/environment')
     expect(sent).toHaveLength(noticedBy === '해제 요청' ? 1 : 0)
 
-    // 안내는 한 번만 보인다.
     await act(() => router.navigate({ to: '/environment/providers' }))
     await act(() => router.navigate({ to: '/environment' }))
     expect(await screen.findByRole('button', { name: '연결 해제' })).toBeVisible()

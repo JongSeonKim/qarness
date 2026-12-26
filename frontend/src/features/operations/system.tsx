@@ -132,7 +132,7 @@ function SystemCards({ info }: { info: SystemInfo }) {
 
   return (
     <>
-      {/* 문제가 없으면 자리를 차지하지 않되, 나빠진 것을 읽어 주도록 칸은 남긴다. */}
+      {/* 상태가 나빠졌을 때 낭독하려면 정상일 때부터 안내 영역이 있어야 한다. */}
       <div role="status" className="flex flex-wrap items-center gap-2 empty:absolute">
         {overall && (
           <>

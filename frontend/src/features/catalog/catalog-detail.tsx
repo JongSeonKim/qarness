@@ -129,10 +129,7 @@ function CaseDetailQuery({
   )
 }
 
-/**
- * TC 상세에 딸린 조회다. TC ID만 있으면 되므로 상세를 기다리지 않고 함께 읽는다.
- * 상세를 그리기 전에는 결과를 쓰지 않아, 먼저 실패해도 화면은 상세의 답을 따른다.
- */
+// 이력은 TC ID만으로 먼저 읽을 수 있지만 접근 여부는 상세 응답이 결정한다.
 function useCaseRelated(userId: string, projectId: string, caseId: string) {
   const cases = useQuery({ ...testCases(userId, projectId), retry: false })
   const toolList = useQuery({ ...tools(userId, projectId), retry: false })

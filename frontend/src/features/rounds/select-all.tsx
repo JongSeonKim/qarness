@@ -1,4 +1,3 @@
-// S6의 격자와 표가 「TC」 머리에 두는 전체 선택이다.
 import type { RoundViewCase } from '@/api/schema.gen'
 import { Checkbox } from '@/ui/checkbox'
 import { toggleOnEnter } from '@/ui/toggle-on-enter'

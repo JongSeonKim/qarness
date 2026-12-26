@@ -124,7 +124,6 @@ function CatalogItems({
   const category = kind === 'tc' ? search.category : undefined
   const categoryList = useTcCategories(user.id, project.id, kind === 'tc')
   const categoryOptions = categoryList.data ?? []
-  // 목록을 새로 읽는 데 성공했을 때만 사라진 분류를 조건에서 뺀다.
   const categoriesSettled = categoryList.isSuccess && categoryList.isFetchedAfterMount && !categoryList.isFetching
   const activeIds = new Set(categoryOptions.map((item) => item.id))
   const keptIds = filterIds(category).filter((id) => activeIds.has(id))

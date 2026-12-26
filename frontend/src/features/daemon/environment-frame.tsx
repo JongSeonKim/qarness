@@ -7,20 +7,17 @@ import { PreviousPcNotice } from '@/domain/previous-pc-notice'
 import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
 
-/** 「내 환경」 세 화면의 제목과 읽기 상태다. */
 export function EnvironmentFrame({
   heading,
   previousPc = false,
   children,
 }: {
   heading: string
-  /** 제목 아래에 이전 PC를 끄라는 안내를 둔다. */
   previousPc?: boolean
   children: (view: EnvironmentView) => ReactNode
 }) {
   const { view, error, pending, retry, userId } = useEnvironment()
   const title = useRef<HTMLHeadingElement>(null)
-  // 읽은 값이 있는데 서버에 닿지 않으면 상단 띠만 알린다.
   const failed = !!error && !(view && isUnreachable(error))
   const failure = isServerUnavailable(error)
     ? '서버 상태를 확인할 수 없습니다'

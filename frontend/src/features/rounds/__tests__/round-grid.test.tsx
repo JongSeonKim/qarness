@@ -21,14 +21,12 @@ const testCase = (tc: number, name: string, attempts: RoundViewCase['attempts'])
   attempts,
 })
 
-/** 시도가 둘인 TC, 없는 TC, 하나인 TC다. */
 const initial = () => [
   testCase(1, '로그인', [attempt(1, 1, passed), attempt(1, 2, passed)]),
   testCase(2, '결제', []),
   testCase(3, '검색', [attempt(3, 1, { waitReason: 'login' })]),
 ]
 
-/** 돌려받은 값을 바꾸면 다음 조회부터 새 값을 보낸다. */
 function serve(over: Partial<RoundView> = {}) {
   const state = { cases: initial(), over }
   server.use(
@@ -94,7 +92,6 @@ test('Tab이 들어갈 칸은 하나이고, 화살표는 시도가 없으면 가
   expect(first()).toHaveFocus()
   await input.keyboard('{ArrowRight}')
   expect(second()).toHaveFocus()
-  // 시도 3은 없고, 아래 TC에는 시도 2가 없어 「미실행」 칸에 멈춘다.
   await input.keyboard('{ArrowRight}{ArrowDown}')
   expect(missing()).toHaveFocus()
   expect(missing().tabIndex).toBe(0)
@@ -135,7 +132,6 @@ test('칸에서 연 상세는 Esc 한 번이나 닫기로 닫고, 연 칸으로 
   expect(await screen.findByRole('region', { name: '실행 상세' })).toBeVisible()
   expect(router.state.location.pathname).toBe('/rounds/12/runs/QA-001/2')
   expect(second()).toHaveAttribute('aria-current', 'true')
-  // 격자에서 고른 것은 방문 기록을 더하지 않는다.
   expect(router.history.length).toBe(entries)
   // 상세 본문의 글자를 누르면 바깥 회차 화면에 초점이 남는다.
   await input.click(await screen.findByText('실행 Agent · 1차 판정'))
@@ -332,7 +328,6 @@ test('다시 읽어 도움말의 기준 요소가 사라지면 닫는다', async
   const name = within(await table())
     .getByText('결제')
     .closest<HTMLElement>('[data-tip]')!
-  // 말줄임된 이름만 도움말을 띄운다.
   Object.defineProperty(name, 'scrollWidth', { value: 1 })
   fireEvent.pointerOver(name)
   await waitFor(() => expect(tip()).toHaveTextContent('QA-002 결제'))

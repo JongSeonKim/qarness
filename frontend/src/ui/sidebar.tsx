@@ -329,7 +329,6 @@ function SidebarMenuItem({ className, ...props }: React.ComponentProps<'div'>) {
   return <div data-slot="sidebar-menu-item" className={cn('relative w-full', className)} {...props} />
 }
 
-/** 메뉴 옆의 사람이 할 일 수다. 아이콘 레일에서는 아이콘 위에 작게 얹는다. */
 function SidebarMenuBadge({ className, ...props }: React.ComponentProps<'span'>) {
   const { compact } = useSidebarAppearance()
   return (
@@ -347,7 +346,6 @@ function SidebarMenuBadge({ className, ...props }: React.ComponentProps<'span'>)
   )
 }
 
-// 접힌 사이드바의 말풍선이다. 머물러야 뜨고 옆 아이콘에서도 다시 기다린다. 누른 뒤에는 뜨지 않는다.
 function SidebarTooltip({ trigger, children }: { trigger: React.ReactNode; children: React.ReactNode }) {
   const [open, setOpen] = React.useState(false)
   // 누르기 전에 시작한 대기와 링크 이동은 Radix가 취소하지 않아 여기서 막는다.

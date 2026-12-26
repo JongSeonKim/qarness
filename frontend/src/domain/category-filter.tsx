@@ -9,7 +9,6 @@ import { Checkbox } from '@/ui/checkbox'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 import { toggleOnEnter } from '@/ui/toggle-on-enter'
 
-/** 고른 분류를 모두 가진 TC만 남기는 필터. 값은 주소에 적는 분류 조건 그대로다. */
 export function CategoryFilter({
   value,
   options,

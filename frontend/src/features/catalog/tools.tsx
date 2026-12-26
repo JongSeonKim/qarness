@@ -43,7 +43,7 @@ function ToolForm({
   current?: ToolDetail
   withheld?: boolean
 }) {
-  // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
+  // 편집 중 새로 읽은 리비전으로 저장하면 다른 사람의 변경을 확인 없이 덮어쓸 수 있다.
   const [initial] = useState(current)
   const [name, setName] = useState(initial?.name ?? '')
   const [purpose, setPurpose] = useState(initial?.purpose ?? '')

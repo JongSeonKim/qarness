@@ -7,7 +7,6 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/tooltip'
 
 import { useServerConnection } from './environment-context'
 
-/** 토스트의 「되돌리기」다. 서버에 보내는 동작은 연결이 끊기면 막는다. */
 export function UndoButton({
   undo,
   icon,
@@ -15,9 +14,7 @@ export function UndoButton({
   local = false,
 }: {
   undo: (button: HTMLElement, keyboard: boolean) => void
-  /** 실패 안내에서는 글자로 둔다. */
   icon: boolean
-  /** 다시 보인 안내라 누르던 초점을 이어 받는다. */
   focused?: boolean
   local?: boolean
 }) {

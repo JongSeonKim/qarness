@@ -37,10 +37,7 @@ function UnreadSession({ titleId, onRetry }: { titleId: string; onRetry: () => P
   )
 }
 
-/**
- * 쓰던 화면을 그대로 둔 채 모두 덮고 같은 계정의 로그인을 받는다. `showModal`이 이미 열린 창까지 포함해 아래를
- * 모두 비활성으로 만든다.
- */
+// showModal을 써야 입력을 보존한 채 이미 열린 창까지 비활성화할 수 있다.
 export function Relogin({
   email,
   confirming,
@@ -50,9 +47,7 @@ export function Relogin({
   onRetry,
 }: {
   email: string
-  /** 로그인한 뒤 지금 권한을 확인하는 중이다. */
   confirming: boolean
-  /** 로그인한 뒤 세션이나 권한을 읽지 못했다. */
   unread: boolean
   onSignedIn: () => Promise<void>
   onSwitch: () => void

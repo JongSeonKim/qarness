@@ -114,7 +114,6 @@ interface Sent {
   body: unknown
 }
 
-/** 프로필 저장 요청을 모으고 차례로 답한다. */
 function saves(...answers: (() => Response)[]) {
   const sent: Sent[] = []
   server.use(
@@ -128,7 +127,6 @@ function saves(...answers: (() => Response)[]) {
 
 const saved = (revision: number) => () => HttpResponse.json<ProfileSaved>({ profileId: ids.custom, revision })
 
-/** PC 상태가 바뀌었다는 신호다. */
 const changed = () => environmentChanged(user.id)
 
 test('기본 프로필의 첫 저장은 설정만 보내고 같은 조회를 다시 읽어 목록을 바꾼다', async () => {
@@ -166,7 +164,6 @@ test('기본 프로필의 첫 저장은 설정만 보내고 같은 조회를 다
     expectedRevision: 0,
     value: { provider: 'codex', model: 'mock-exec', reasoningEffort: null },
   })
-  // 시트의 「저장됨」만 보이고 토스트는 띄우지 않는다.
   await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
   expect(screen.queryByText('저장했습니다.')).not.toBeInTheDocument()
   await input.click(panel.getByRole('button', { name: '닫기' }))
@@ -261,14 +258,12 @@ test('편집 중 PC가 끊기면 입력과 초점을 두고 저장을 막으며 
   expect(save).toHaveAttribute('aria-disabled', 'true')
   expect(memo).toHaveValue('결제 오류 추가')
   expect(memo).toHaveFocus()
-  // 마지막으로 받은 값은 「현재 사용 불가」로 바꾸지 않는다.
   expect(panel.getByRole('combobox', { name: '모델' })).toHaveTextContent(/^mock-exec$/)
   await input.click(save)
   expect(sent).toHaveLength(0)
 })
 
 test('모델은 프로바이더를, 추론 강도는 모델을 고른 뒤에 열리고 프로바이더를 바꾸면 다시 비운다', async () => {
-  // 기본 강도가 없는 모델이라 강도까지 직접 고른다.
   const models = [{ ...codex.models[0]!, defaultEffort: null }]
   view = { ...connected, providers: { ...connected.providers, codex: { ...codex, models } } }
   const { input } = show(`/environment/profiles?profile=${ids.tc}`)
@@ -286,7 +281,6 @@ test('모델은 프로바이더를, 추론 강도는 모델을 고른 뒤에 열
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
   }
 
-  // 잠긴 칸에서도 초점은 앞뒤로 옮길 수 있다.
   model.focus()
   await input.tab()
   expect(effort).toHaveFocus()
@@ -420,7 +414,6 @@ test('저장하지 않은 편집이 있으면 닫기 전에 확인하고 머무�
 
   await input.keyboard('{Escape}')
   await screen.findByRole('button', { name: '머무르기' })
-  // 확인 창의 Esc는 「머무르기」와 같다. 뒤의 시트와 주소는 그대로다.
   await input.keyboard('{Escape}')
   await waitFor(() => expect(screen.queryByRole('button', { name: '머무르기' })).not.toBeInTheDocument())
   expect(screen.getByRole('dialog', { name: '결제 재현 편집' })).toBeVisible()
@@ -649,7 +642,6 @@ test.each([
   changed()
   await waitFor(() => expect(reads).toBeGreaterThan(before))
   answer!()
-  // 저장을 마치면 시트의 닫기가 풀린다.
   await waitFor(() =>
     expect(screen.getAllByRole('button', { name: '닫기' })[0]).toHaveAttribute('aria-disabled', 'false'),
   )
@@ -693,7 +685,6 @@ test('저장이 거절된 뒤 세션 확인에 답이 없으면 시간을 정해
 
   expect(await panel.findByRole('alert')).toHaveTextContent(/확인하지 못했습니다/)
   expect(panel.getByRole('button', { name: '닫기' })).toHaveAttribute('aria-disabled', 'false')
-  // 어느 계정인지 모르므로 환경을 다시 읽지 않는다.
   expect(reads).toBe(before)
 })
 

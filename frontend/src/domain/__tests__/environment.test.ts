@@ -38,7 +38,6 @@ const connected: EnvironmentView = {
   ],
 }
 
-/** AI 검토를 하는 서버다. */
 const withReview = (reviewReadiness: SavedProfile['reviewReadiness']): EnvironmentView => ({
   ...connected,
   reviewHeld: false,
@@ -98,7 +97,6 @@ describe('연결과 새 실행 상태', () => {
 })
 
 describe('칩의 내 작업', () => {
-  // 검토는 아직 제공하지 않아 검토가 든 행은 뺀다.
   const rows = contract.workload_chip.filter((row) => row[2] === 0)
 
   test.each(rows)(

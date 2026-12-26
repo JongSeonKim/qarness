@@ -1,4 +1,3 @@
-// S6의 TC 표다. TC마다 최신 시도 한 줄을 보이고, 이름을 누르면 그 시도의 상세를 연다.
 import { Link, useNavigate } from '@tanstack/react-router'
 import type { RefObject } from 'react'
 
@@ -16,13 +15,9 @@ import { latestAttempt } from './run-rules'
 import { SelectAll } from './select-all'
 import { useTip } from './use-tip'
 
-// 고정 열의 오른쪽 구분선을 칸 안에 그린다.
 const columnLine = "after:bg-border after:absolute after:inset-y-0 after:right-0 after:w-px after:content-['']"
-// TC 열은 가로로 넘겨도 남는다.
 const fixed = `sticky left-0 z-[1] bg-card group-hover:bg-muted group-data-[state=selected]:bg-muted ${columnLine}`
-// 세로로 넘겨도 열 이름이 남는다.
 const head = `sticky top-0 z-[2] bg-card border-b whitespace-normal`
-// 분할 화면의 좁은 목록에서는 말줄임하고, 휴대폰에서 목록만 보면 줄을 바꾼다.
 const caseLabel =
   '@max-[560px]:block @max-[560px]:truncate @max-[448px]/round-table:overflow-visible @max-[448px]/round-table:whitespace-normal'
 const attemptCount = '@max-[448px]/round-table:hidden'
@@ -41,17 +36,11 @@ export function RunTable({
   no: number
   cases: RoundViewCase[]
   selected: string[]
-  /** 확정된 회차에는 선택이 없다. */
   select?: (next: string[]) => void
-  /** TC 하나의 체크박스를 누른 것이다. `range`면 범위를 고른다. */
   press: (tcId: string, range: boolean) => void
-  /** 상세를 연 TC다. */
   opened: string | null
-  /** 상세가 목록을 덮고 있다. */
   covering: boolean
-  /** 상세를 닫거나 접수한 뒤 초점을 둘 TC 이름이다. */
   links: RefObject<Map<string, HTMLAnchorElement>>
-  /** 내 실행과 다른 사람의 실행을 가른다. */
   user: string
 }) {
   const navigate = useNavigate()
@@ -127,7 +116,6 @@ export function RunTable({
                   </span>
                 </div>
               </TableCell>
-              {/* 실행자는 경고 줄을 포함한 상태 칸 전체에서 알린다. */}
               <HighlightCell
                 cell={`status:${tc.tcId}`}
                 ids={own}

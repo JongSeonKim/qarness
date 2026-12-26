@@ -180,10 +180,9 @@ function CaseForm({
   project: ProjectView
   current?: CaseDetail
   draft?: CaseDraft
-  /** TC 상세의 접근이 거절돼 바깥에서 폼을 감춘 상태다. */
   withheld?: boolean
 }) {
-  // 편집 중 재조회로 최신 리비전이 바뀌어도 저장 기준과 기본값은 폼을 연 시점 값으로 유지한다.
+  // 편집 중 새로 읽은 리비전으로 저장하면 다른 사람의 변경을 확인 없이 덮어쓸 수 있다.
   const [initial] = useState(draft?.base ?? current)
   const [createKey] = useState(() => (current ? null : crypto.randomUUID()))
   const firstAttempt = useRef<{ input: CaseInput; stepKeys: string[] } | null>(null)
@@ -203,7 +202,6 @@ function CaseForm({
   )
   const categoryList = useTcCategories(userId, project.id)
   const [categoryIds, setCategoryIds] = useState(() => draft?.input.categoryIds ?? initial?.categoryIds ?? [])
-  // 목록에서 사라진 선택도 마지막으로 알던 이름을 보인다.
   const [knownNames, setKnownNames] = useState(
     () => new Map(initial?.categories.map((item) => [item.id, item.name]) ?? []),
   )
@@ -218,7 +216,6 @@ function CaseForm({
   const categoryPicker = useRef<{ showError: () => void }>(null)
   const activeIds = categoryList.data && new Set(categoryList.data.map((item) => item.id))
   const hasDeleted = !!activeIds && categoryIds.some((id) => !activeIds.has(id))
-  // 거절 직후 다시 읽는 중이거나 읽지 못했어도 안내를 지우지 않는다.
   const categoryError =
     saveRejected && (hasDeleted || categoryList.isFetching || categoryList.isError) ? DELETED_CATEGORY_MESSAGE : null
 
@@ -374,7 +371,6 @@ function CaseForm({
           } catch (replayError) {
             const session = await confirmSession(replayError, userId, reloadSession)
             if (session.state === 'left') throw error
-            // 만들었다는 응답은 받았으므로 번호 없이 안내한다.
           }
         }
         if (!controller.signal.aborted && tabUser() === userId) {

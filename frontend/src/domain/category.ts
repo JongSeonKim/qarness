@@ -3,7 +3,6 @@ interface Category {
   name: string
 }
 
-/** 필터의 고정 선택지와 같은 이름의 분류를 구분해 표시한다. */
 export function categoryLabel(name: string) {
   return /^(?:모든 분류|분류 없음|없음)(?: \(이름\))*$/u.test(name) ? `${name} (이름)` : name
 }
@@ -23,7 +22,6 @@ export function cleanCategory(value: string) {
   )
 }
 
-/** 이름 비교와 검색은 공백과 대소문자를 무시한다. */
 export function categoryKey(value: string) {
   // 문맥에 따른 시그마 변환을 피하고 대문자 변환 시 여러 글자로 풀리는 문자도 비교한다.
   return Array.from(cleanCategory(value).replaceAll(' ', ''), (letter) =>
@@ -36,7 +34,6 @@ export function categoryKey(value: string) {
 export const UNCATEGORIZED = 'none'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 
-/** 주소의 분류 조건을 정리한다. 「분류 없음」은 단독이며 분류 ID는 중복 없이 ID 순서로 둔다. */
 export function normalizeCategoryFilter(value: unknown) {
   if (typeof value !== 'string') return undefined
   const parts = value.split(',')

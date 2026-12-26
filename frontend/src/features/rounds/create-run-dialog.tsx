@@ -1,4 +1,3 @@
-// S5 「만들고 실행」의 확인 창이다. 회차를 만들기 전에 창에 보인 프로필이 그대로인지 확인한다.
 import { useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
@@ -37,7 +36,6 @@ export function CreateRunDialog({
 }: {
   user: string
   choice: string | null
-  /** 고른 TC다. */
   cases: RoundOption[]
   confirm: (run: { tcIds: string[]; seen: SeenProfile }) => void
   close: () => void
@@ -60,7 +58,6 @@ export function CreateRunDialog({
     return view ? { view, seen: seenProfile(view, choice) } : null
   }, [client, user, choice])
   const known = useRef<SeenProfile | null>(null)
-  // 앞서 읽은 것과 프로필이 다르면 어느 길로 읽었든 알린다.
   const show = useCallback((next: Snapshot) => {
     if (known.current && !sameProfile(next.seen, known.current)) setChanged(true)
     known.current = next.seen ?? known.current

@@ -2,7 +2,7 @@ import { cn } from 'cn'
 import { Switch as SwitchPrimitive } from 'radix-ui'
 import * as React from 'react'
 
-// 막힌 동안에도 초점이 남도록 `disabled` 대신 `aria-disabled`로 막는다. 누름 영역은 위아래로 넓힌다.
+// 잠긴 동안에도 초점이 남도록 aria-disabled를 쓴다.
 function Switch({ className, ...props }: React.ComponentProps<typeof SwitchPrimitive.Root>) {
   return (
     <SwitchPrimitive.Root

@@ -1,5 +1,3 @@
-// S6의 격자다. 행은 TC, 열은 시도 번호다. 칸을 누르면 그 시도의 상세를 연다.
-// TC가 많아도 화살표 이동과 갱신이 가볍게, 바뀐 행만 다시 그린다.
 import { useRouter } from '@tanstack/react-router'
 import {
   type FocusEvent,
@@ -25,7 +23,6 @@ import { latestAttempt } from './run-rules'
 import { SelectAll } from './select-all'
 import { useTip } from './use-tip'
 
-/** 칸 한 곳이다. `col`은 시도 번호이며 시도가 없는 TC의 「미실행」 칸은 1이다. */
 interface Position {
   tcId: string
   col: number
@@ -33,7 +30,6 @@ interface Position {
 
 const columnsOf = (tc: RoundViewCase) => (tc.attempts.length ? tc.attempts.map((item) => item.attemptNo) : [1])
 
-/** 화살표가 옮길 칸이다. 위·아래 TC에 같은 번호의 시도가 없으면 가장 가까운 시도다. */
 function neighbor(cases: RoundViewCase[], { tcId, col }: Position, key: string): Position | null {
   const row = cases.findIndex((tc) => tc.tcId === tcId)
   if (row < 0) return null
@@ -69,14 +65,10 @@ export function RunGrid({
   no: number
   cases: RoundViewCase[]
   selected: string[]
-  /** 확정된 회차에는 선택이 없다. */
   select?: (next: string[]) => void
-  /** TC 하나를 고르거나 푸는 것이다. `range`면 범위를 고른다. */
   press: (tcId: string, range: boolean) => void
-  /** 상세를 연 시도다. */
   opened: Position | null
   open: (tcKey: string, attemptNo: number) => void
-  /** 내 실행과 다른 사람의 실행을 가른다. */
   user: string
 }) {
   const router = useRouter()
@@ -85,11 +77,9 @@ export function RunGrid({
 
   const [active, setActive] = useState<Position | null>(null)
   const [cross, setCross] = useState<number | null>(null)
-  // 실제로 있는 가장 큰 시도 번호까지다. 실행 전에는 「#1」 한 열이다.
   const columns = Math.max(1, ...cases.flatMap(columnsOf))
   const exists = (at: Position | null) =>
     !!at && cases.some((tc) => tc.tcId === at.tcId && columnsOf(tc).includes(at.col))
-  // Tab이 들어갈 한 칸이다. 고른 적이 없으면 연 시도, 그것도 없으면 첫 칸이다.
   const stop = [active, opened].find(exists) ?? (cases[0] && { tcId: cases[0].tcId, col: columnsOf(cases[0])[0]! })
 
   const latest = useRef({ select, press })
@@ -102,7 +92,6 @@ export function RunGrid({
 
   const tip = useTip()
 
-  // 연 칸이 있는 격자의 폭이 달라지면, 상세를 열었거나 주소로 바로 연 것도 그 칸이 보이게 넘긴다.
   const table = useRef<HTMLTableElement>(null)
   const openedCell = opened && exists(opened) ? cellSelector(opened.tcId, opened.col) : null
   useEffect(() => {
@@ -110,7 +99,7 @@ export function RunGrid({
     let width = 0
     const observer = new ResizeObserver(([entry]) => {
       const next = entry!.contentRect.width
-      // 높이만 달라진 것은 넘긴 자리를 그대로 둔다.
+      // 높이만 바뀔 때도 열린 칸으로 이동하면 사용자가 스크롤한 위치를 잃는다.
       if (next === width) return
       width = next
       table.current?.querySelector(openedCell)?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
@@ -146,12 +135,10 @@ export function RunGrid({
       tip.hide()
       setActive(at)
     }
-    // 새 탭으로 여는 누름은 브라우저에 맡긴다.
     if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
     const tc = cases.find((item) => item.tcId === (at?.tcId ?? header?.dataset.runCase))
     if (!tc) return
     if (at) {
-      // 「미실행」 칸은 열 것이 없다.
       if (!cell?.hasAttribute('href')) return
       event.preventDefault()
       open(tc.tcKey, at.col)
@@ -173,7 +160,6 @@ export function RunGrid({
 
   return (
     <>
-      {/* TC 열은 남는 폭을 채운다. 좁은 목록에서는 긴 이름을 줄바꿈해 시도 열의 자리를 확보한다. */}
       <table ref={table} role="grid" aria-label="회차 격자" className="w-full border-separate border-spacing-0 text-sm">
         <thead>
           <tr>
@@ -293,7 +279,6 @@ const GridRow = memo(function GridRow({
         <div className="flex min-w-53 items-start gap-2 @max-[448px]/round-grid:min-w-32 @max-[448px]/round-grid:[contain:inline-size]">
           {selectable && (
             <RangeCheckbox
-              // 격자는 Tab으로 한 칸에 들어간다. 키보드는 칸에서 Space로 고른다.
               tabIndex={-1}
               className="relative mt-0.5 shrink-0 before:absolute before:-inset-1 before:content-['']"
               aria-label={name}
@@ -327,7 +312,7 @@ const GridRow = memo(function GridRow({
             className={`border-b py-[3px] pl-0.5 text-center align-middle first-of-type:pl-2.5 ${col === columns ? 'pr-4' : 'pr-0.5'} ${rowTone}`}
           >
             {(!!attempt || missing) && (
-              // 「미실행」 칸에 첫 시도가 생겨도 같은 요소로 남아 초점이 그대로다.
+              // 미실행 칸에 첫 시도가 생길 때 DOM 노드를 교체하면 초점이 사라진다.
               <a
                 key="cell"
                 data-cell={`${tc.tcId}:${col}`}
@@ -349,7 +334,6 @@ const GridRow = memo(function GridRow({
   )
 })
 
-/** 다른 곳에서 상태가 바뀐 칸을 강조한다. 새로 늘어난 시도도 바뀐 칸이다. */
 function useRowHighlight(tc: RoundViewCase, columns: number, attempts: Map<number, Attempt>, user: string) {
   const live = useLive()
   const row = useRef<HTMLTableRowElement>(null)

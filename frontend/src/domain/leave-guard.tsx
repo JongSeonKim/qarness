@@ -8,7 +8,6 @@ import { returnFocus } from '@/ui/return-focus'
 
 import { SessionCovered } from './unsent'
 
-/** 저장하지 않은 입력이 있는 화면이다. 떠날 때 묻고, 로그인이 만료되면 입력을 지키게 한다. */
 export function LeaveGuard({
   dirty,
   onBlock,
@@ -39,7 +38,6 @@ export function LeaveGuard({
   })
   useLayoutEffect(() => {
     if (!covered || blocker?.status !== 'blocked') return
-    // 덮기 전의 이동을 취소하고 시트의 닫기 잠금을 푼다. 초점은 로그인에 둔다.
     previous.current = null
     blocker.reset()
     onStay?.()

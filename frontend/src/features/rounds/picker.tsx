@@ -30,7 +30,6 @@ export function Picker({
   hintId?: string
   cases: RoundOption[]
   categories: CategoryRef[]
-  /** 선택지를 새로 읽었을 때만 사라진 분류를 조건에서 뺀다. */
   fresh: boolean
   selected: string[]
   change: (ids: string[]) => void
@@ -58,7 +57,6 @@ export function Picker({
   )
   const available = rows.filter((tc) => !included?.has(tc.tcId))
   const existing = rows.filter((tc) => included?.has(tc.tcId))
-  // 전체 선택은 지금 보이는 TC만 고르고 푼다. 숨은 선택과 「추가됨」 TC는 그대로 둔다.
   const shownIds = available.map((tc) => tc.tcId)
   const range = useRangeSelect(shownIds, [search, category])
   const picked = shownIds.filter((id) => selected.includes(id)).length
@@ -88,7 +86,7 @@ export function Picker({
                 ref={searchInput}
                 type="search"
                 onKeyDown={(event) => {
-                  // 조합 중이거나 아니거나 Enter는 결과를 유지하고 회차를 제출하지 않는다.
+                  // 검색 중 Enter가 회차 생성 폼까지 제출하지 않도록 막는다.
                   if (event.key === 'Enter') event.preventDefault()
                 }}
                 className="font-normal"

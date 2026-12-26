@@ -51,7 +51,7 @@ export function useProfileSave(user: string, roundId: string, config: ReturnType
       )
     }
     const reread = client.invalidateQueries({ queryKey: config.queryKey })
-    // 답을 받지 못했으면 저장됐을 수 있다. 다시 읽은 값이 고른 값이면 저장한 것이다.
+    // 응답을 잃어도 저장됐을 수 있어 다시 읽은 선택값으로 결과를 판단한다.
     if (failure && uncertain(failure)) {
       await reread
       if (client.getQueryData(config.queryKey)?.myProfiles?.tc === value) failure = undefined

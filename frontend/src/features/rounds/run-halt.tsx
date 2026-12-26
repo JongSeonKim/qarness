@@ -1,4 +1,3 @@
-// 실행 취소·중단·기록만 바꾸기 확인 창이다. 사유와 대상을 확인해 한 번만 요청하고, 거절은 실행 상세가 안내한다.
 import { useRef, useState } from 'react'
 
 import { AccountError, isSessionExpired, tabUser } from '@/api/accounts'
@@ -49,7 +48,7 @@ export function HaltDialog({
   target: HaltTarget
   user: string
   close: () => void
-  /** 서버가 접수했다. 창이 이미 지워졌어도 부른다. */
+  // 창을 닫은 뒤 접수 응답이 와도 같은 요청을 다시 보내지 않도록 결과를 남긴다.
   succeeded: (runId: string) => void
   accepted: () => void
   rejected: (rejection: HaltRejection) => void
@@ -62,7 +61,7 @@ export function HaltDialog({
   const busy = useRef(false)
   const active = useMountedRef()
   const closeButton = useRef<HTMLButtonElement>(null)
-  /** 같은 요청을 다시 보내면 같은 키를 쓴다. */
+  // 응답을 잃었을 때 취소나 중단이 중복되지 않도록 같은 요청 키를 쓴다.
   const request = useRef<{ fingerprint: string; key: string } | null>(null)
   const other = target.requesterId !== user
   const pc = target.deviceName ?? 'PC'

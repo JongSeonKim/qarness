@@ -1533,9 +1533,7 @@ test('상세를 다시 시도하면 실패한 딸린 조회만 함께 다시 읽
   const answer =
     (name: string, body: () => object) =>
     ({ request }: { request: Request }) => {
-      // `rev`가 붙은 읽기는 버전 비교 카드의 것이다.
       if (!new URL(request.url).searchParams.has('rev')) reads.push(name)
-      // Tool 목록은 처음부터 성공해 다시 읽지 않아야 한다.
       if (down && name !== 'tools')
         return HttpResponse.json<ContractError>(
           { code: 'UNAVAILABLE', reason: 'Unavailable', retryable: true },

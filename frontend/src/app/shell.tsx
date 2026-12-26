@@ -334,7 +334,6 @@ function ProjectSwitcher({
 }
 
 function LocationSwitcher({ pathname, label, items }: { pathname: string; label: string; items: MenuItem[] }) {
-  // 회차 상세에서는 경로에 회차 번호를 더하고, 「회차」가 보던 검색과 그 행으로 돌아간다.
   const location = useLocation()
   const roundNo = /^\/rounds\/(\d+)(\/|$)/i.exec(pathname)?.[1]
   const { project, q, filter } = location.search as { project?: string; q?: string; filter?: string }
@@ -400,16 +399,7 @@ function LocationSwitcher({ pathname, label, items }: { pathname: string; label:
   )
 }
 
-export function Shell({
-  user,
-  pathname,
-  ended = false,
-}: {
-  user: CurrentUser
-  pathname: string
-  /** 세션이 끝나 화면을 덮고 다시 로그인하기를 기다린다. */
-  ended?: boolean
-}) {
+export function Shell({ user, pathname, ended = false }: { user: CurrentUser; pathname: string; ended?: boolean }) {
   const { signOut, reload, confirmUserId } = useSession()
   const [logoutError, setLogoutError] = useState(false)
   const [logoutPending, setLogoutPending] = useState(false)

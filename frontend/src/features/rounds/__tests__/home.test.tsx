@@ -31,7 +31,6 @@ function item(kind: InboxItem['kind'], itemId: string): InboxItem {
   }
 }
 
-/** 네 줄을 모두 마친 계정이다. `home`은 홈의 읽기마다 부른다. */
 function ready(home: () => Partial<ExecutionView> | Response, rounds: () => RoundView[] = () => [round(12)]) {
   server.use(
     http.get(endpoint('/projects'), () => HttpResponse.json([{ ...project, tcCount: 1 }])),
@@ -142,7 +141,6 @@ test.each([
     expect(more).toHaveTextContent(`진행 중 ${total}개 · 목록 열기`)
     expect(more).toHaveAttribute('href', '/rounds?project=QA&filter=in_progress')
   } else expect(more).not.toBeInTheDocument()
-  // 끝난 TC가 없는 회차는 판정 대신 문장을 둔다.
   expect(within(await card('최근 3회차')).getAllByText('아직 판정이 없습니다.')).toHaveLength(open.length ? 3 : 1)
 })
 
