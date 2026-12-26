@@ -7,6 +7,8 @@ import type { ProjectView, ToolDetail } from '@/api/schema.gen'
 import { DefinitionDiff } from '@/domain/definition-diff'
 import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from '@/features/catalog/catalog-edit-page'
 import { BaseRevision, CatalogForm } from '@/features/catalog/catalog-form'
+import { CatalogMissingDetailNotice } from '@/features/catalog/catalog-notice'
+import { isMissingCatalogItem } from '@/features/catalog/catalog-refusal'
 import { MarkdownField } from '@/features/catalog/markdown-field'
 import { Input } from '@/ui/input'
 import { revealErrorInMain } from '@/ui/main-scroll'
@@ -278,6 +280,11 @@ function ToolEditQuery({ userId, project, itemId }: { userId: string; project: P
       queryKey={options.queryKey}
       query={selected}
       item={selected.data}
+      renderMissing={(error) =>
+        selected.data === undefined && isMissingCatalogItem(error) ? (
+          <CatalogMissingDetailNotice kind="tool" project={project.key} itemId={itemId} />
+        ) : null
+      }
       renderForm={(tool) => <ToolForm key={tool.id} userId={userId} project={project} current={tool} />}
     />
   )

@@ -1,7 +1,7 @@
 import * as Dialog from '@radix-ui/react-dialog'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { User, X } from 'lucide-react'
+import { Inbox, User, X } from 'lucide-react'
 import { Fragment, type RefObject, useEffect, useRef, useState } from 'react'
 
 import { AccountError, tabUser } from '@/api/accounts'
@@ -18,6 +18,7 @@ import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
 import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
+import { EmptyNotice } from '@/ui/empty-notice'
 import { mainScrollSelector, revealInMain } from '@/ui/main-scroll'
 import { SectionCard } from '@/ui/section-card'
 import { Textarea } from '@/ui/textarea'
@@ -26,6 +27,7 @@ import { comparisonCategories, hasToolReferences, proposalComparison } from './p
 import {
   entityLabels,
   proposalError,
+  proposalNotFound,
   proposalTargetId,
   proposalTargetText,
   stateBadgeVariants,
@@ -779,8 +781,11 @@ export function ProposalPage({
     revealInMain(target)
   }, [row?.decidedByEmail])
 
+  const missing =
+    proposal.error instanceof AccountError &&
+    (proposal.error.code === 'NOT_FOUND' || (proposal.error.status === 422 && proposal.data === undefined))
   return (
-    <section className="stack">
+    <section className="stack flex-1">
       <div className="flex h-8 min-w-0 items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           <h1 className="min-w-0 truncate">{row ? `제안 ${row.proposalKey}` : '제안'}</h1>
@@ -797,7 +802,13 @@ export function ProposalPage({
         </Button>
       </div>
       {(proposal.isPending || (blocked && proposal.isSuccess)) && <p role="status">제안을 불러오는 중</p>}
-      {proposal.isError && !refreshFailed && <p role="alert">{proposalError(proposal.error)}</p>}
+      {proposal.isError &&
+        !refreshFailed &&
+        (missing ? (
+          <EmptyNotice icon={Inbox} title={proposalNotFound} role="alert" bordered={false} />
+        ) : (
+          <p role="alert">{proposalError(proposal.error)}</p>
+        ))}
       {row && state && (
         <>
           <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_320px]">

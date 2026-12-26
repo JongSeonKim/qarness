@@ -6,6 +6,8 @@ export const stateBadgeVariants = { pending: null, approved: 'success', rejected
 export const entityLabels = { tc: 'TC', tool: 'Tool' } as const
 export const submitterLabels = { author_agent: '작성 Agent', review_agent: '검토 Agent' } as const
 
+export const proposalNotFound = '제안을 찾을 수 없습니다.'
+
 export function proposalError(error: unknown) {
   const code = error instanceof AccountError ? error.code : null
   switch (code) {
@@ -20,7 +22,7 @@ export function proposalError(error: unknown) {
     case 'TOOL_NAME_TAKEN':
       return '이 프로젝트에 같은 이름의 Tool 정의가 있습니다.'
     case 'NOT_FOUND':
-      return '제안을 찾을 수 없습니다.'
+      return proposalNotFound
     case 'FORBIDDEN':
       return '이 제안을 처리할 권한이 없습니다.'
     case 'SESSION_EXPIRED':

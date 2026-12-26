@@ -2045,17 +2045,20 @@ test.each<{ label: string; state: 'approved' | 'rejected' }>([
   expect(within(comparison).queryByText('나중에 바뀐 용도')).not.toBeInTheDocument()
 })
 
-test('불러오는 동안과 없는 제안에서도 같은 조건의 닫기 링크를 보여 준다', async () => {
+test.each([
+  { id: proposalId, code: 'NOT_FOUND', status: 404 },
+  { id: 'zzz', code: 'INVALID_PAYLOAD', status: 422 },
+])('제안을 불러오는 동안과 조회가 $status일 때 같은 조건의 닫기 링크를 보여 준다', async ({ id, code, status }) => {
   const pending = holdResponse()
   let detailRequests = 0
   server.use(
-    http.get(endpoint(`/proposals/${proposalId}`), async () => {
+    http.get(endpoint(`/proposals/${id}`), async () => {
       detailRequests += 1
       await pending.pending
-      return HttpResponse.json({ code: 'NOT_FOUND', reason: 'not found', retryable: false }, { status: 404 })
+      return HttpResponse.json({ code, reason: code, retryable: false }, { status })
     }),
   )
-  show(`/proposals/${proposalId}?project=${project.id}&tab=decided&entity=tc`)
+  show(`/proposals/${id}?project=${project.id}&tab=decided&entity=tc`)
   expect(await screen.findByRole('heading', { name: '제안' })).toBeVisible()
   const close = screen.getByRole('link', { name: '닫기 · 제안 목록으로 돌아가기' })
   expect(close).toBeVisible()

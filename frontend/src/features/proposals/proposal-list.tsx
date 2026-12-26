@@ -8,6 +8,7 @@ import type { ProjectView } from '@/api/schema.gen'
 import { noProject } from '@/domain/project-messages'
 import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/ui/empty'
+import { EmptyNotice } from '@/ui/empty-notice'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 
 import { DecidedProposalList } from './proposal-decided-list'
@@ -157,15 +158,12 @@ export function ProposalsPage({
         </p>
       )}
       {missingProject && projects?.length !== 0 && (
-        <Empty className="border border-solid">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <InboxIcon aria-hidden="true" />
-            </EmptyMedia>
-            <EmptyTitle>프로젝트를 찾을 수 없습니다.</EmptyTitle>
-            <EmptyDescription>사이드바에서 다른 프로젝트를 선택하세요.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <EmptyNotice
+          icon={InboxIcon}
+          title="프로젝트를 찾을 수 없습니다."
+          description="사이드바에서 다른 프로젝트를 선택하세요."
+          bordered={false}
+        />
       )}
       {project && (
         <>
