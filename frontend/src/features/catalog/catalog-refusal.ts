@@ -1,4 +1,5 @@
 import { InboxIcon } from 'lucide-react'
+import { createContext } from 'react'
 
 import { AccountError } from '@/api/accounts'
 
@@ -26,3 +27,6 @@ export function isMissingCatalogItem(error: unknown, revision?: number) {
   if (!(error instanceof AccountError)) return false
   return error.status === 422 || (error.status === 404 && revision === undefined)
 }
+
+// 폼이 상세 밖의 조회에서 받은 거절은 상세를 다시 읽지 못해도 권한 안내로 남긴다.
+export const ReportRefusalContext = createContext<((error: unknown) => void) | null>(null)

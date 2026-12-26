@@ -2,11 +2,12 @@ import { type QueryKey, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { cn } from 'cn'
 import type { FormEvent, ReactNode, Ref } from 'react'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
+import { blockQueries } from '@/api/access-blocked'
 import { AccountError } from '@/api/accounts'
 import { caseEditQuery, catalogDetailQueryKey, catalogError, toolEditQuery } from '@/api/catalog'
-import { proposalList } from '@/api/proposals'
+import { readProposals } from '@/api/proposals'
 import type { ProjectView } from '@/api/schema.gen'
 import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
@@ -30,7 +31,7 @@ import { useSaveShortcut } from '@/ui/save-shortcut'
 import { StickyFormHeader } from '@/ui/sticky-form-header'
 
 import type { CatalogKind } from './catalog-notice'
-import { isCatalogAccessDenied } from './catalog-refusal'
+import { isCatalogAccessDenied, ReportRefusalContext } from './catalog-refusal'
 import { PENDING_ID, PendingProposalNotice } from './pending-proposal-notice'
 import { revisionSearch, toolListSearch } from './revision-search'
 import { saveBlockerClass } from './save-blocker'
@@ -212,7 +213,7 @@ function CatalogConflictNotice<TDetail extends CatalogSavedDetail>({
         </h2>
         {body && <p id={`${CONFLICT_ID}-body`}>{body}</p>}
       </div>
-      <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2 max-[501px]:gap-1">
         <Button
           ref={compareButton}
           variant="outline"
@@ -341,6 +342,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   children: ReactNode | ((saving: boolean) => ReactNode)
 }) {
   const client = useQueryClient()
+  const reportRefusal = useContext(ReportRefusalContext)
   const navigate = useNavigate()
   const { reloadSession } = useEnvironment()
   const { offlineButton, writeBlocked, blockWrite } = useServerConnection()
@@ -401,9 +403,12 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   }, [focusRequest])
 
   // 조회가 거절됐으면 폼을 감추고 권한 안내로 바꾸는 일은 상세 조회가 맡는다.
-  function recheckAccess() {
+  // 다시 읽기가 다른 까닭으로 실패해도 거절을 기억해야 쓰기가 다시 열리지 않는다.
+  function recheckAccess(error: unknown) {
     if (!itemId) return
     const { queryKey } = (kind === 'tc' ? caseEditQuery : toolEditQuery)(userId, project.id, itemId)
+    blockQueries(client, { queryKey, exact: true }, error)
+    reportRefusal?.(error)
     void client.refetchQueries({ queryKey, exact: true })
   }
 
@@ -422,6 +427,8 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
       const moves = source !== 'rejected' && changed && (focusInNotice || compareOpen)
       if (moves) setFocusRequest({ target: 'link' })
       else if (source === 'return' && added && previous.rejection === null) setAnnouncement(pendingMessage(next))
+      // 앞서 알린 말은 막힘이 새로 생긴 지금과 맞지 않는다.
+      else if (!blocked) setAnnouncement('')
       return
     }
     if (!blocked) return
@@ -431,7 +438,6 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   }
 
   const proposals = usePendingProposals({
-    userId,
     projectId: project.id,
     kind,
     itemId,
@@ -463,10 +469,8 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
 
   // 최신 버전보다 결정 목록을 먼저 읽으면 그사이의 승인을 다른 사람의 저장으로 안내한다.
   async function readApproval(latest: TDetail, opened: number, signal: AbortSignal) {
-    const options = proposalList(userId, project.id, { tab: 'decided', entity: kind, targetId: itemId })
-    await client.cancelQueries({ queryKey: options.queryKey, exact: true })
-    signal.throwIfAborted()
-    const { items } = await client.fetchQuery({ ...options, staleTime: 0, gcTime: 0, retry: false })
+    const filters = { tab: 'decided', entity: kind, targetId: itemId } as const
+    const { items } = await readProposals(project.id, filters, signal)
     const approved = new Set(
       items.flatMap((item) =>
         item.state === 'approved' && item.applied && item.applied.revision > opened ? [item.applied.revision] : [],
@@ -482,7 +486,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   function readConflict(mode: 'start' | 'retry' | 'released', focusInNotice = false) {
     if (!loadLatest || baseRevision === undefined) return
     const opened = baseRevision
-    const shown = mode !== 'released' || conflict !== null
+    let shown = mode !== 'released' || conflict !== null
     conflictRequest.current?.abort()
     const controller = new AbortController()
     const { signal } = controller
@@ -496,33 +500,41 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
       setConflict((old) => (old ? { ...old, status: 'reading' } : old))
     }
 
+    // 막힌 안내가 사라져 「저장」에 둔 초점은 뒤늦게 뜬 충돌 안내가 이어받는다.
+    function takeOverFocus() {
+      if (focusInNotice && document.activeElement === saveButton.current) setFocusRequest({ target: 'blocker' })
+    }
+
     function settle(result: Pick<CatalogConflict<TDetail>, 'current' | 'status' | 'approval'>) {
       if (signal.aborted) return
       readingConflict.current = false
       const next = { baseRevision: opened, ...result }
       setConflict(next)
-      if (mode !== 'released') return
-      // 막힌 안내가 사라져 「저장」에 둔 초점은 뒤늦게 뜬 충돌 안내가 이어받는다.
-      if (!shown && focusInNotice && document.activeElement === saveButton.current) {
-        setFocusRequest({ target: 'blocker' })
-      } else if (!blockerNotice.current?.contains(document.activeElement)) {
-        setAnnouncement(conflictText(kind, next).title)
-      }
+      // 그사이 대기 제안 안내가 떴으면 화면에 없는 충돌을 알리지 않는다.
+      if (mode !== 'released' || blockerNotice.current?.id === PENDING_ID) return
+      if (!blockerNotice.current?.contains(document.activeElement)) setAnnouncement(conflictText(kind, next).title)
     }
 
     void (async () => {
       let latest: TDetail | undefined
       try {
         latest = await loadLatest(signal)
-        if (!shown && latest.revision === opened) {
-          readingConflict.current = false
-          return
+        if (signal.aborted) return
+        if (!shown) {
+          if (latest.revision === opened) {
+            readingConflict.current = false
+            return
+          }
+          // 승인 여부를 읽는 동안에도 저장을 막는다.
+          shown = true
+          setConflict({ baseRevision: opened, status: 'reading', current: latest })
+          takeOverFocus()
         }
         const approval = await readApproval(latest, opened, signal)
         settle({ current: latest, status: 'ready', approval })
       } catch (error) {
         if (signal.aborted) return
-        if (isCatalogAccessDenied(error)) recheckAccess()
+        if (isCatalogAccessDenied(error)) recheckAccess(error)
         if (shown || latest) settle({ current: latest, status: 'error' })
         else readingConflict.current = false
       }
@@ -551,6 +563,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
       setFocusRequest({ target: 'blocker' })
       return
     }
+    if (conflict && isCatalogAccessDenied(error)) recheckAccess(error)
     const handled = stale ? beginConflict() : (onError?.(error) ?? false)
     if (!handled) {
       setActionError(session.state === 'failed' ? session.error : error)
@@ -732,7 +745,8 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
             className="max-w-[min(56rem,calc(100vw_-_2rem))]"
             onCloseAutoFocus={(event) => {
               event.preventDefault()
-              if (!compareClosedForLeave.current) (compareButton.current ?? blockerNotice.current)?.focus()
+              if (!compareClosedForLeave.current)
+                (compareButton.current ?? blockerNotice.current?.querySelector('a'))?.focus()
             }}
           >
             <DialogHeader>

@@ -1,7 +1,7 @@
-import { focusManager, useQueryClient } from '@tanstack/react-query'
+import { focusManager } from '@tanstack/react-query'
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 
-import { proposalList } from '@/api/proposals'
+import { readProposals } from '@/api/proposals'
 import type { ProposalSummary } from '@/api/schema.gen'
 import { objectParticle } from '@/domain/korean-particle'
 
@@ -30,24 +30,21 @@ export function pendingMessage({ items, rejection }: PendingProposals) {
 }
 
 export function usePendingProposals({
-  userId,
   projectId,
   kind,
   itemId,
   onRead,
   onRefused,
 }: {
-  userId: string
   projectId: string
   kind: CatalogKind
   itemId: string | undefined
   onRead: (previous: PendingProposals, next: PendingProposals, source: PendingSource, failed: boolean) => void
-  onRefused: () => void
+  onRefused: (error: unknown) => void
 }) {
-  const client = useQueryClient()
   const [state, setState] = useState(NONE)
   const latest = useRef(NONE)
-  const sequence = useRef(0)
+  const request = useRef<AbortController | null>(null)
   const handlers = useRef({ onRead, onRefused })
   useLayoutEffect(() => {
     handlers.current = { onRead, onRefused }
@@ -60,20 +57,19 @@ export function usePendingProposals({
     setState(next)
   }
 
-  function pendingOptions() {
-    return proposalList(userId, projectId, { tab: 'pending', entity: kind, targetId: itemId })
-  }
-
+  // 앞선 요청의 응답은 그 뒤에 결정되거나 생긴 제안을 모를 수 있어 버린다.
   function read(source: PendingSource) {
-    if (!itemId || (source === 'return' && latest.current.rejection === 'reading')) return
-    const request = ++sequence.current
-    client.fetchQuery({ ...pendingOptions(), staleTime: 0, gcTime: 0, retry: false }).then(
+    if (!itemId) return
+    request.current?.abort()
+    const controller = new AbortController()
+    request.current = controller
+    readProposals(projectId, { tab: 'pending', entity: kind, targetId: itemId }, controller.signal).then(
       ({ items }) => {
-        if (request === sequence.current) apply({ items, rejection: null }, source)
+        if (!controller.signal.aborted) apply({ items, rejection: null }, source)
       },
       (error: unknown) => {
-        if (request !== sequence.current) return
-        if (isCatalogAccessDenied(error)) handlers.current.onRefused()
+        if (controller.signal.aborted) return
+        if (isCatalogAccessDenied(error)) handlers.current.onRefused(error)
         apply({ items: [], rejection: source === 'rejected' ? 'unread' : null }, source, true)
       },
     )
@@ -89,7 +85,7 @@ export function usePendingProposals({
     })
     window.addEventListener('focus', returned)
     return () => {
-      sequence.current += 1
+      request.current?.abort()
       unsubscribe()
       window.removeEventListener('focus', returned)
     }
@@ -97,8 +93,7 @@ export function usePendingProposals({
 
   function reject() {
     apply({ items: [], rejection: 'reading' }, 'rejected')
-    // 거절 전에 시작한 조회는 거절의 원인이 된 제안을 모를 수 있다.
-    void client.cancelQueries({ queryKey: pendingOptions().queryKey, exact: true }).then(() => read('rejected'))
+    read('rejected')
   }
 
   return { state, reject }

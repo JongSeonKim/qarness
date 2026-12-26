@@ -1,6 +1,6 @@
 import { type QueryKey, useQueryClient } from '@tanstack/react-query'
 import { Clock, TriangleAlert } from 'lucide-react'
-import { type MouseEvent, type ReactNode, useRef } from 'react'
+import { type MouseEvent, type ReactNode, useRef, useState } from 'react'
 
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
@@ -9,7 +9,7 @@ import { EmptyNotice } from '@/ui/empty-notice'
 
 import { CatalogEditHeading } from './catalog-form'
 import { CatalogMissingItemNotice, CatalogProjectNotices, CatalogRefusalNotice } from './catalog-notice'
-import { isCatalogAccessDenied } from './catalog-refusal'
+import { isCatalogAccessDenied, ReportRefusalContext } from './catalog-refusal'
 
 interface CatalogEditQuery {
   data: unknown
@@ -62,6 +62,7 @@ export function CatalogEditLookup<T>({
   const container = useRef<HTMLDivElement>(null)
   const refusal = isCatalogAccessDenied(query.error)
   const { blocked } = useAccessBlocked(queryKey, query)
+  const [reported, setReported] = useState<unknown>(null)
 
   function retry(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
@@ -77,6 +78,7 @@ export function CatalogEditLookup<T>({
 
   let notice = renderMissing?.(query.error) ?? null
   if (!notice && refusal) notice = <CatalogRefusalNotice error={query.error} />
+  if (!notice && blocked && reported) notice = <CatalogRefusalNotice error={reported} />
   if (!notice && blocked)
     notice = query.isError && !query.isFetching ? <EditFailureNotice onRetry={retry} /> : <EditLoadingNotice />
 
@@ -103,13 +105,15 @@ export function CatalogEditLookup<T>({
   }
 
   return (
-    <div
-      ref={container}
-      tabIndex={-1}
-      className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
-    >
-      {content}
-    </div>
+    <ReportRefusalContext value={setReported}>
+      <div
+        ref={container}
+        tabIndex={-1}
+        className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
+      >
+        {content}
+      </div>
+    </ReportRefusalContext>
   )
 }
 
