@@ -10,6 +10,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from backend.app.console.api.v1 import rounds
 from backend.app.user.service import add_human
 from backend.core import registrar, storage
 from backend.core.conf import settings
@@ -355,3 +356,43 @@ async def test_downloads_wait_in_order_until_send_ends_or_is_cancelled(
         assert await second == data
         resume[0].set()
         assert await slow == data
+
+
+async def test_stalled_body_ends_the_response_and_releases_the_download_slot(
+    person: Person, project: UUID, isolated_db: Factory, app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stop a blocked send after the 200 without sending a second status or a successful end."""
+    _, given, evidence, data = await _served(person, project, isolated_db)
+    url = _url(given['attempt_id'], evidence['id'])
+    request = person.client.build_request('GET', url, headers=person.headers)
+    scope: Scope = {
+        'type': 'http',
+        'method': 'GET',
+        'path': url,
+        'scheme': request.url.scheme,
+        'headers': [(name.lower(), value) for name, value in request.headers.raw],
+        'query_string': b'',
+        'http_version': '1.1',
+        'client': ('127.0.0.1', 12345),
+    }
+    statuses: list[int] = []
+    blocked = asyncio.Event()
+
+    async def stop_after_headers(message: Message) -> None:
+        if message['type'] == 'http.response.start':
+            statuses.append(message['status'])
+        else:
+            assert message['body'] == data and message['more_body']
+            blocked.set()
+            await asyncio.Event().wait()
+
+    # A zero deadline expires at the first suspension inside send, never between sends.
+    monkeypatch.setattr(rounds, '_CHUNK_SEND_TIMEOUT_SECONDS', 0)
+    incoming: asyncio.Queue[Message] = asyncio.Queue()
+    incoming.put_nowait({'type': 'http.request', 'body': b''})
+    async with asyncio.timeout(5), app.state.evidence_download_slots:
+        await app(scope, incoming.get, stop_after_headers)
+        assert statuses == [200]
+        assert blocked.is_set()
+        response = await person.client.get(url, headers=person.headers)
+        assert response.content == data

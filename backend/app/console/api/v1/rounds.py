@@ -1,5 +1,6 @@
 import asyncio
 
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Annotated, Literal
 from uuid import UUID
@@ -44,6 +45,10 @@ from backend.middleware.concurrency_limit_middleware import ExternalIoRoute
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
+    from starlette.types import Message, Send
+
+_CHUNK_SEND_TIMEOUT_SECONDS = 30
+
 router = APIRouter(dependencies=[Depends(require_human_credential)], responses=CATALOG_ERRORS)
 
 
@@ -85,6 +90,22 @@ async def _verified_chunks(content: bytes) -> AsyncIterator[memoryview]:
         await asyncio.sleep(0)
 
 
+class _EvidenceResponse(StreamingResponse):
+    """Allow a slow download to continue as long as each send makes progress."""
+
+    async def stream_response(self, send: Send) -> None:
+        async def send_chunk(message: Message) -> None:
+            if message['type'] == 'http.response.body':
+                async with asyncio.timeout(_CHUNK_SEND_TIMEOUT_SECONDS):
+                    await send(message)
+            else:
+                await send(message)
+
+        # Leave the response incomplete so Uvicorn closes the connection without another status.
+        with suppress(TimeoutError):
+            await super().stream_response(send_chunk)
+
+
 @router.get(
     '/runs/{run_id}/evidence/{evidence_id}',
     dependencies=[Depends(ExternalIoRoute()), Depends(_download_slot)],
@@ -119,7 +140,7 @@ async def read_evidence(
         storage_client=request.app.state.evidence_upload_client,
         bucket=request.app.state.evidence_bucket,
     )
-    return StreamingResponse(
+    return _EvidenceResponse(
         content=_verified_chunks(file.content),
         media_type=file.content_type,
         headers={
