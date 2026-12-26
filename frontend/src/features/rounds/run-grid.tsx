@@ -19,8 +19,9 @@ import { flashChange, useLive } from '@/domain/live-context'
 import { CellIcon } from './cell-face'
 import { cellSelector, cellShapes, cellState, focusCell, missingLabel } from './grid-cell'
 import { RangeCheckbox } from './range-checkbox'
-import { runCaseCell, RunCaseLabel } from './run-case-label'
-import { roundLink } from './run-route'
+import { runCaseCell, RunCaseLabel, runCaseLink } from './run-case-label'
+import { isRunCaseClick, roundLink } from './run-route'
+import { latestAttempt } from './run-rules'
 import { SelectAll } from './select-all'
 import { useTip } from './use-tip'
 
@@ -136,17 +137,33 @@ export function RunGrid({
   }
 
   function click(event: MouseEvent) {
-    const cell = cellOf(event.target)
-    if (!cell) return
+    const target = event.target as Element
+    const cell = cellOf(target)
+    const header = target.closest<HTMLElement>('[data-run-case]')
+    if (!cell && !header) return
+    const at = cell && positionOf(cell)
+    if (at) {
+      tip.hide()
+      setActive(at)
+    }
+    // 새 탭으로 여는 누름은 브라우저에 맡긴다.
+    if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+    const tc = cases.find((item) => item.tcId === (at?.tcId ?? header?.dataset.runCase))
+    if (!tc) return
+    if (at) {
+      // 「미실행」 칸은 열 것이 없다.
+      if (!cell?.hasAttribute('href')) return
+      event.preventDefault()
+      open(tc.tcKey, at.col)
+      return
+    }
+    const link = header?.querySelector('a')
+    if (link?.contains(target)) event.preventDefault()
+    else if (!isRunCaseClick(target)) return
+    const attempt = latestAttempt(tc)
+    if (!attempt) return
     tip.hide()
-    const at = positionOf(cell)
-    setActive(at)
-    // 새 탭으로 여는 누름은 브라우저에 맡긴다. 「미실행」 칸은 열 것이 없다.
-    if (!cell.hasAttribute('href') || event.button !== 0) return
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
-    event.preventDefault()
-    const tc = cases.find((item) => item.tcId === at.tcId)
-    if (tc) open(tc.tcKey, at.col)
+    open(tc.tcKey, attempt.attemptNo)
   }
 
   function markColumn(target: EventTarget) {
@@ -227,7 +244,8 @@ export function RunGrid({
 }
 
 // 칸을 붙여 두려면 칸마다 바탕이 있어야 해서 행의 바탕을 칸에 칠한다.
-const rowTone = 'bg-card group-data-[state=selected]/row:bg-muted group-has-[[data-cell]:hover]/row:bg-accent'
+const rowTone =
+  'bg-card group-data-[state=selected]/row:bg-muted group-has-[:is([data-cell],[data-run-case]):hover]/row:bg-accent'
 const cellBox =
   'relative inline-grid size-6 align-middle place-items-center rounded border no-underline outline-none focus-visible:outline-ring focus-visible:outline-2 focus-visible:-outline-offset-3 focus-visible:outline-solid aria-[current]:after:bg-ring aria-[current]:after:absolute aria-[current]:after:inset-x-0.5 aria-[current]:after:-bottom-1 aria-[current]:after:h-0.5'
 
@@ -255,7 +273,10 @@ const GridRow = memo(function GridRow({
   user: string
 }) {
   const attempts = new Map(tc.attempts.map((item) => [item.attemptNo, item]))
+  const latest = latestAttempt(tc)
+  const runPath = `${path}/runs/${encodeURIComponent(tc.tcKey)}`
   const name = `${tc.tcKey} ${tc.name}`
+  const label = <RunCaseLabel tcKey={tc.tcKey} name={tc.name} />
   const row = useRowHighlight(tc, columns, attempts, user)
   return (
     <tr
@@ -264,7 +285,11 @@ const GridRow = memo(function GridRow({
       data-state={selected || openedNo !== null ? 'selected' : undefined}
       aria-selected={selectable ? selected : undefined}
     >
-      <th scope="row" className={`sticky left-0 z-[1] border-r pr-3 pl-4 text-left ${runCaseCell} ${rowTone}`}>
+      <th
+        scope="row"
+        data-run-case={latest ? tc.tcId : undefined}
+        className={`sticky left-0 z-[1] border-r pr-3 pl-4 text-left data-run-case:cursor-pointer ${runCaseCell} ${rowTone}`}
+      >
         <div className="flex min-w-53 items-start gap-2">
           {selectable && (
             <RangeCheckbox
@@ -277,7 +302,13 @@ const GridRow = memo(function GridRow({
             />
           )}
           <span className="min-w-0 [overflow-wrap:anywhere]">
-            <RunCaseLabel tcKey={tc.tcKey} name={tc.name} />
+            {latest ? (
+              <a href={`${runPath}/${latest.attemptNo}${search}`} tabIndex={-1} className={runCaseLink}>
+                {label}
+              </a>
+            ) : (
+              label
+            )}
           </span>
         </div>
       </th>
@@ -301,7 +332,7 @@ const GridRow = memo(function GridRow({
                 key="cell"
                 data-cell={`${tc.tcId}:${col}`}
                 data-tip={attempt ? `${label} · 실행자 ${attempt.requesterName}` : label}
-                href={attempt && `${path}/runs/${encodeURIComponent(tc.tcKey)}/${col}${search}`}
+                href={attempt && `${runPath}/${col}${search}`}
                 role={attempt ? undefined : 'button'}
                 tabIndex={stopNo === col ? 0 : -1}
                 aria-label={attempt ? `${name} · 시도 ${col} · ${label}` : `${name} · ${label}`}

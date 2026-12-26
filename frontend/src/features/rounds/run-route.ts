@@ -34,3 +34,8 @@ export function runLink(no: number, tcKey: string, attemptNo: number, tab?: RunT
 export function roundLink(no: number) {
   return { ...stay(), to: '/rounds/$no', params: { no: String(no) }, search: withTab(undefined) } as const
 }
+
+/** 다른 컨트롤은 제 동작을 하고, 글자를 끌어 고른 것은 누른 것이 아니다. */
+export function isRunCaseClick(target: Element) {
+  return !target.closest('a, button, input, label') && !window.getSelection()?.toString()
+}
