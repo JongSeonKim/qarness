@@ -9,6 +9,7 @@ function withoutNode<T extends { node?: unknown }>(props: T): Omit<T, 'node'> {
 }
 
 const components: Components = {
+  h1: (props) => <h1 {...withoutNode(props)} data-markdown-heading="" />,
   table: (props) => (
     <div className="max-w-full min-w-0 overflow-x-auto [contain:inline-size]">
       <table {...withoutNode(props)} className="w-full table-auto border-collapse" />

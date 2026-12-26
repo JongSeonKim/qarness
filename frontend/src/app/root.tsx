@@ -14,6 +14,7 @@ import {
   takeUnsent,
   type UnsentAction,
 } from '@/api/accounts'
+import { checkingSessionTitle, useBrowserTitle } from '@/app/browser-title'
 import { HelpPage, HelpProvider } from '@/app/help'
 import { clearAccountCaches, isScreenAccess, isSessionKey, useSession } from '@/app/session'
 import { Shell } from '@/app/shell'
@@ -50,6 +51,7 @@ function useLastFocused() {
 }
 
 export function Root() {
+  useBrowserTitle()
   const client = useQueryClient()
   const path = useRouterState({ select: (state) => state.location.pathname })
   const [servedPublicHelp] = useState(() => {
@@ -180,7 +182,7 @@ export function Root() {
   if (session.isPending && session.errorUpdateCount === 0)
     return (
       <main className="entry-layout">
-        <p role="status">세션 확인 중</p>
+        <p role="status">{checkingSessionTitle}</p>
       </main>
     )
   if (!current) {
@@ -202,7 +204,7 @@ export function Root() {
     return (
       <EntryCard>
         <div className="stack">
-          <h1>암호 바꾸기</h1>
+          <h1>암호 변경</h1>
           <Alert ref={expiredNotice} tabIndex={-1} variant="warning">
             <AlertDescription>암호 변경 시간이 끝났습니다. 관리자에게 새 임시 암호를 요청하세요.</AlertDescription>
           </Alert>

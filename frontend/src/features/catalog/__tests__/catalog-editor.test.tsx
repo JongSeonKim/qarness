@@ -209,12 +209,14 @@ test('TC 상세 재조회가 접근 거절이면 편집 폼을 숨기고 목록�
   )
   const { heading } = await openEditor(caseEditor)
   expect(heading).toBeVisible()
+  expect(document.title).toBe(`${caseEditor.heading} | qarness`)
   forbidden = true
   refocus()
   await waitFor(() => expect(detailRequests).toBe(2))
   const alert = await screen.findByRole('alert')
   expect(alert).toHaveTextContent('접근 권한이 없습니다.')
   expect(alert).toHaveTextContent('접근이 필요하면 관리자에게 문의하세요.')
+  expect(document.title).toBe('접근 권한이 없습니다. | qarness')
   expect(screen.queryByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).not.toBeInTheDocument()
   // 입력하던 값을 되살릴 수 있게 폼은 남기되 보이지 않는다.
   expect(screen.getByLabelText('이름')).not.toBeVisible()

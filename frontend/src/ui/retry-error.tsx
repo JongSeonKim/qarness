@@ -36,7 +36,9 @@ export function RetryError({
   )
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <p role="alert">{message}</p>
+      <p role="alert" data-screen-message="">
+        {message}
+      </p>
       <Button
         ref={button}
         variant="outline"

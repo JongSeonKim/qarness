@@ -109,10 +109,11 @@ function readProjects(client: Page['queryClient']) {
   act(() => void client.refetchQueries({ queryKey: ['projects'] }))
 }
 
-/** 새 TC에 이름을 적고, 화면의 조회가 만료를 알게 한다. */
-async function expireWhileTyping(cookie: ReturnType<typeof useSession>) {
-  const page = show(`/tcs/new?project=${project.key}`)
+/** TC 이름을 고치고, 화면의 조회가 만료를 알게 한다. */
+async function expireWhileTyping(cookie: ReturnType<typeof useSession>, path = `/tcs/new?project=${project.key}`) {
+  const page = show(path)
   const name = await screen.findByLabelText('이름')
+  await page.input.clear(name)
   await page.input.type(name, typed)
   await waitFor(() => expect(page.queryClient.isFetching()).toBe(0))
   cookie.session = null
@@ -295,18 +296,25 @@ test.each([
   { when: '만료를 알기 전에', before: true },
 ])('$when 다른 탭에서 다른 계정이 로그인하면 입력을 버리고 로그인 화면만 보인다', async ({ before }) => {
   const cookie = useSession()
+  server.use(caseDetailResponse())
   let page: Page
   if (before) {
-    page = show(`/tcs/new?project=${project.key}`)
-    await page.input.type(await screen.findByLabelText('이름'), typed)
+    const editor = await openEditor(caseEditor)
+    page = editor
+    expect(document.title).toBe(`${caseEditor.heading} | qarness`)
+    const name = screen.getByLabelText('이름')
+    await page.input.clear(name)
+    await page.input.type(name, typed)
     cookie.session = 'other'
     readProjects(page.queryClient)
   } else {
-    page = await expireWhileTyping(cookie)
+    page = await expireWhileTyping(cookie, caseEditor.path)
+    expect(document.title).toBe('로그인 세션이 만료되었습니다 | qarness')
     cookie.session = 'other'
     signedInElsewhere()
   }
   expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
+  expect(document.title).toBe('로그인 | qarness')
   expect(queryCover()).not.toBeInTheDocument()
   expectInputGone()
   expect(document.body).not.toHaveTextContent(user.email)
