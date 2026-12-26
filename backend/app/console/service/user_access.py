@@ -310,14 +310,15 @@ async def _update_assignments(
     The caller holds the target's account lock, so the assignments cannot change after they are compared.
     """
     current = set(await user_sessions.assigned_projects(db, target_id))
+    requested = set(body.project_ids)
     # A save sent again after its answer was lost finds its own result, not a conflict.
-    if set(body.project_ids) == current:
+    if requested == current:
         return False
     if set(body.expected_project_ids) != current:
         raise ContractFailureError('STALE_REVISION')
     if not await catalog_projects.active_projects_exist(db, body.project_ids):
         raise ContractFailureError('NOT_FOUND')
-    changed = await accounts.replace_project_assignments(db, target_id, set(body.project_ids))
+    changed = await accounts.replace_project_assignments(db, target_id, requested)
     changed_ids = sorted(changed)
     project_names = await catalog_projects.project_names(db, changed_ids)
     audit.record_project_assignments(
