@@ -124,7 +124,7 @@ test.each(staleTargets)(
     detailHeld.release()
     await waitFor(() => expect(alert).toHaveTextContent(conflictMessage))
     expect(alert).toHaveAccessibleName(conflictMessage)
-    expect(alert).toHaveAccessibleDescription('덮어쓰면 그 내용이 빠집니다.')
+    expect(alert).not.toHaveAttribute('aria-describedby')
     expect(name).toHaveFocus()
 
     refocus()

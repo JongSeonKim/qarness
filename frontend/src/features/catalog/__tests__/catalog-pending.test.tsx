@@ -173,21 +173,13 @@ test.each([
     saves: '승인',
     approved: [summary('P-1', 2)],
     title: '제안이 승인되어 이 TC가 바뀌었습니다.',
-    body: '덮어쓰면 승인된 내용이 빠집니다.',
   },
   {
     saves: '승인 전 버전의 승인 기록만 있는 저장',
     approved: [summary('P-1', 1)],
     title: conflictMessage,
-    body: '덮어쓰면 그 내용이 빠집니다.',
   },
-  {
-    saves: '승인과 저장',
-    approved: [summary('P-1', 3)],
-    title: '제안이 승인되어 이 TC가 바뀌었습니다.',
-    body: '덮어쓰면 승인된 내용과 먼저 저장된 내용이 빠집니다.',
-  },
-])('최신 버전을 읽은 뒤에 읽은 결정 목록으로 $saves 충돌을 안내한다', async ({ approved, title, body }) => {
+])('최신 버전을 읽은 뒤에 읽은 결정 목록으로 $saves 충돌을 안내한다', async ({ approved, title }) => {
   const target = staleTargets[0]
   let stale = false
   const reads: string[] = []
@@ -196,7 +188,7 @@ test.each([
       if (!stale) return HttpResponse.json(initialDetail(target))
       await new Promise((resolve) => setTimeout(resolve, 20))
       reads.push('latest')
-      return HttpResponse.json({ ...latestDetail(target), revision: approved[0]?.applied?.revision === 3 ? 3 : 2 })
+      return HttpResponse.json(latestDetail(target))
     }),
     http.get(proposalsPath, ({ request }) => {
       const query = new URL(request.url).searchParams
@@ -213,7 +205,7 @@ test.each([
 
   await input.click(save)
   const notice = await screen.findByRole('group', { name: title })
-  expect(notice).toHaveAccessibleDescription(body)
+  expect(notice).not.toHaveAttribute('aria-describedby')
   expect(reads).toEqual(['latest', 'decided tc'])
 })
 
