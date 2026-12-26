@@ -10,7 +10,7 @@ from backend.app.console.schema import case_runs as schema
 from backend.app.console.schema.runs import Observation
 from backend.app.console.service import page_cursor, project_access, run_view, stream
 from backend.app.execution.service import history, runs
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import daemon_control
 from backend.common.exception.contract_failure import ContractFailureError
 
 if TYPE_CHECKING:
@@ -25,7 +25,7 @@ PAGE_SIZE = 50
 
 async def _attempts(db: AsyncSession, run_ids: list[UUID]) -> dict[UUID, Attempt]:
     found = await runs.attempts_by_id(db, run_ids)
-    return await run_view.listed(db, found.values(), now=user_daemon.now_utc())
+    return await run_view.listed(db, found.values(), now=daemon_control.now_utc())
 
 
 async def latest(db: AsyncSession, actor: sessions.Principal, project_id: UUID) -> schema.CaseRuns:

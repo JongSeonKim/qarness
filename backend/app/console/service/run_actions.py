@@ -7,7 +7,7 @@ from backend.app.console.schema.runs import Cleanup, StopView
 from backend.app.console.service import project_access, rounds, task_claims, task_wake
 from backend.app.execution.service import actions as execution_actions
 from backend.app.system.service import replay
-from backend.app.user.service import accounts, sessions
+from backend.app.user.service import accounts, daemon_control, daemon_view, sessions
 from backend.app.user.service import daemon as user_daemon
 from backend.app.user.service.daemon import Refusal
 from backend.common.exception.contract_failure import ContractFailureError
@@ -61,9 +61,9 @@ async def _once[Answer: WaitingCancelled | StopView | Cleanup](
         if target is None:
             raise ContractFailureError('NOT_FOUND')
         await project_access.project_for(db, actor, target.project_id)
-        await user_daemon.lock_view(db, target.requester_id)
+        await daemon_view.lock_view(db, target.requester_id)
         await user_daemon.lock_registration(db, target.requester_id)
-        now = user_daemon.now_utc()
+        now = daemon_control.now_utc()
         answer, changes, notice = await act(db, target.requester_id, now)
         await task_claims.signal(db, target.requester_id, changes, now)
         replay.save(db, request, round_id=target.round_id, result=answer.model_dump(mode='json', by_alias=True))
@@ -72,7 +72,7 @@ async def _once[Answer: WaitingCancelled | StopView | Cleanup](
 
 
 async def _connection(db: AsyncSession, owner_id: UUID, now: datetime) -> str:
-    link = (await user_daemon.read_links(db, [owner_id], now=now)).get(owner_id)
+    link = (await daemon_view.read_links(db, [owner_id], now=now)).get(owner_id)
     return link.connection if link is not None else 'none'
 
 
@@ -182,7 +182,7 @@ async def clean_up(
 async def acknowledge_cancel(factory: SessionFactory, *, token: object, notice: CancelNotice) -> None:
     """Record a PC's acknowledgement of this tasks.cancel under the credential it arrived on."""
     async with request_transaction(factory) as db:
-        locked = await user_daemon.lock_control_credential(
+        locked = await daemon_control.lock_control_credential(
             db, token=token, device_id=notice.device_id, device_epoch=notice.generation
         )
         if locked is None or isinstance(locked, Refusal):

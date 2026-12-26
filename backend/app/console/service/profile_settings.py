@@ -14,8 +14,7 @@ from backend.app.console.service import environment
 from backend.app.execution.service import provider_use as run_provider_use
 from backend.app.review.service import provider_use as review_provider_use
 from backend.app.system.service import audit, replay
-from backend.app.user.service import accounts, sessions
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import accounts, daemon_control, daemon_view, sessions
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import request_transaction
 
@@ -60,13 +59,13 @@ async def _save(
     async with request_transaction(factory) as db:
         actor = await sessions.recheck_session(db, request.identity)
         owner_id = actor.account.id
-        await user_daemon.lock_view(db, owner_id)
+        await daemon_view.lock_view(db, owner_id)
         sent = replay.settings_request(
             owner_id, request.operation, request.key, body.model_dump(mode='json', by_alias=True, exclude_unset=True)
         )
         if (first := await replay.find_settings(db, sent)) is not None:
             return first
-        now = user_daemon.now_utc()
+        now = daemon_control.now_utc()
         result = await apply(db, owner_id, now)
         audit.record_defaults_saved(db, actor_id=owner_id, actor_role=actor.role, request_id=request.request_id, at=now)
         replay.save(db, sent, result=result)
@@ -85,7 +84,7 @@ async def _current_pc(
     db: AsyncSession, owner_id: UUID, body: schema.CurrentPc, *, now: datetime
 ) -> judgement.Surroundings:
     """Require that the screen's PC is still the registered one and is connected."""
-    facts = await user_daemon.read_environment_facts(db, owner_id, now=now)
+    facts = await daemon_view.read_environment_facts(db, owner_id, now=now)
     device = facts.device
     if device is None or (body.generation, body.device_id) != (facts.last_epoch, device.device_id):
         raise ContractFailureError('STALE_GENERATION')
@@ -117,7 +116,7 @@ async def create_profile(
     async def apply(db: AsyncSession, owner_id: UUID, now: datetime) -> dict[str, object]:
         surroundings = await _current_pc(db, owner_id, body, now=now)
         value = body.value
-        await user_daemon.lock_provider_setting(db, owner_id, value.provider)
+        await daemon_view.lock_provider_setting(db, owner_id, value.provider)
         _require_offered(surroundings, value, 'custom')
         if await accounts.profile_name_taken(db, owner_id, value.name):
             raise ContractFailureError('PROFILE_NAME_TAKEN')
@@ -145,7 +144,7 @@ async def update_profile(
         if ((await _own_profile(db, owner_id, profile_id)).kind == 'custom') != (added is not None):
             raise ContractFailureError('INVALID_PAYLOAD')
         surroundings = await _current_pc(db, owner_id, body, now=now)
-        await user_daemon.lock_provider_setting(db, owner_id, value.provider)
+        await daemon_view.lock_provider_setting(db, owner_id, value.provider)
         profile = await _own_profile(db, owner_id, profile_id, lock=True)
         if profile.revision != body.expected_revision:
             raise ContractFailureError('STALE_REVISION')
@@ -193,7 +192,7 @@ async def change_provider(
 
     async def apply(db: AsyncSession, owner_id: UUID, now: datetime) -> dict[str, object]:
         await _current_pc(db, owner_id, body, now=now)
-        setting = await user_daemon.lock_provider_setting(db, owner_id, provider)
+        setting = await daemon_view.lock_provider_setting(db, owner_id, provider)
         if setting.revision != body.expected_revision:
             raise ContractFailureError('STALE_REVISION')
         if not body.enabled:
@@ -208,8 +207,8 @@ async def change_provider(
             }
             if affected != set(body.acknowledged_defaults):
                 raise ContractFailureError('STALE_REVISION')
-        await user_daemon.save_provider_setting(
-            db, owner_id, user_daemon.ProviderSetting(provider, setting.revision + 1, body.enabled)
+        await daemon_view.save_provider_setting(
+            db, owner_id, daemon_view.ProviderSetting(provider, setting.revision + 1, body.enabled)
         )
         return {}
 

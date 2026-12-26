@@ -16,7 +16,7 @@ from backend.app.console.service import environment as console_environment
 from backend.app.execution.model import rounds as round_model
 from backend.app.execution.model import runs as run_model
 from backend.app.user.model import DaemonObservation, DaemonOwner, DaemonRegistration, DaemonSession
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import daemon_control, daemon_view
 from tests.support.console_accounts import API
 from tests.support.console_execution import (
     accept_runs,
@@ -85,7 +85,7 @@ async def _open_runs(person: Person, project: UUID, kinds: list[str]) -> dict[st
 
 async def _show(person: Person, connection: str, session: str | None) -> None:
     """Make the stored registration, session and last report read as this connection through this session."""
-    now = user_daemon.now_utc()
+    now = daemon_control.now_utc()
     async with person.sessions.begin() as db:
         key = (person.owner_id, person.generation)
         registration = await db.get_one(DaemonRegistration, key)
@@ -109,9 +109,9 @@ async def _show(person: Person, connection: str, session: str | None) -> None:
 
 async def _publish(person: Person) -> None:
     async with person.sessions.begin() as db:
-        await user_daemon.lock_view(db, person.owner_id)
+        await daemon_view.lock_view(db, person.owner_id)
         await console_environment.publish_view(
-            db, person.owner_id, now=user_daemon.now_utc(), review_dispatch_enabled=False
+            db, person.owner_id, now=daemon_control.now_utc(), review_dispatch_enabled=False
         )
 
 
@@ -251,7 +251,7 @@ async def test_a_sweep_does_not_put_off_the_next_check_of_a_signal_that_arrives_
     person.clock[0] = heard + timedelta(seconds=90)
     await _sweep(person)
     await console_environment.check_every_view(person.sessions)
-    original = user_daemon.read_environment_facts
+    original = daemon_view.read_environment_facts
     beats: list[asyncio.Task[None]] = []
     waiting = text(
         'SELECT count(*) FROM pg_stat_activity '
@@ -270,7 +270,7 @@ async def test_a_sweep_does_not_put_off_the_next_check_of_a_signal_that_arrives_
                     await watch.rollback()
         return facts
 
-    monkeypatch.setattr(user_daemon, 'read_environment_facts', read_then_beat)
+    monkeypatch.setattr(daemon_view, 'read_environment_facts', read_then_beat)
     async with asyncio.timeout(20):
         await _sweep(person)
         await beats[0]
@@ -286,13 +286,13 @@ async def test_a_sweep_reads_only_the_owners_whose_view_can_have_moved(
     """Leave alone, unread, every account whose view cannot have changed yet."""
     other, _ = await other_member(person, project, person.sessions)
     read: list[UUID] = []
-    original = user_daemon.read_environment_facts
+    original = daemon_view.read_environment_facts
 
     async def spy(db: AsyncSession, owner_id: UUID, *, now: Any) -> object:
         read.append(owner_id)
         return await original(db, owner_id, now=now)
 
-    monkeypatch.setattr(user_daemon, 'read_environment_facts', spy)
+    monkeypatch.setattr(daemon_view, 'read_environment_facts', spy)
     await _sweep(person)
     assert read == []
 
@@ -326,7 +326,7 @@ async def test_ending_a_registration_does_not_deadlock_with_a_commit_in_two_proj
             .values(user_id=administrator)
         )
     change = await commit(person, project, administrator)
-    now = user_daemon.now_utc()
+    now = daemon_control.now_utc()
 
     async with asyncio.timeout(20):
         # Another commit signals both projects, in the order every commit takes them.

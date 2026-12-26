@@ -8,7 +8,7 @@ from collections.abc import Callable, Collection
 from typing import TYPE_CHECKING
 
 from backend.app.execution.service import dispatch
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import daemon_control
 from backend.common.control_connections import WakeTarget
 
 if TYPE_CHECKING:
@@ -22,4 +22,4 @@ async def targets(db: AsyncSession) -> list[WakeTarget]:
     owners = await dispatch.owners_to_wake(db)
     if not owners:
         return []
-    return await user_daemon.find_wake_sessions(db, owners)
+    return await daemon_control.find_wake_sessions(db, owners)

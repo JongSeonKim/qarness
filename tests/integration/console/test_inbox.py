@@ -27,8 +27,7 @@ from backend.app.execution.model.rounds import Round, RoundAssignee
 from backend.app.execution.service import runs as execution_runs
 from backend.app.execution.service.dispatch import Ending, RunChange
 from backend.app.user.model import AccountPermission, AccountProject
-from backend.app.user.service import accounts
-from backend.app.user.service import daemon as user_daemon
+from backend.app.user.service import accounts, daemon_view
 from backend.database.db import request_transaction
 from tests.support.console_accounts import API, assert_contract_error, issue_session_headers
 from tests.support.console_actions import cancel_run, clean_up_run, stop_run
@@ -771,7 +770,7 @@ def _sweeping(person: Person) -> _Commit:
 async def _check_and_request(person: Person, project: UUID, isolated_db: Factory) -> tuple[_Commit, _Commit, Check]:
     world = await queued_world(person, project)
     person.clock[0] += timedelta(seconds=600)
-    request = _Commit(partial(world.send, [world.item(0, expected=1)], key=str(uuid4())), (user_daemon, 'lock_view'))
+    request = _Commit(partial(world.send, [world.item(0, expected=1)], key=str(uuid4())), (daemon_view, 'lock_view'))
 
     async def check(_swept: object, answer: Any) -> None:
         # A PC that is gone takes no new run, after the request locked all it would have changed.
@@ -817,7 +816,7 @@ async def _delivery_to_another_and_their_write(
     async def deliver() -> None:
         async with request_transaction(person.sessions) as db:
             await accounts.lock_accounts(db, [mine])
-            await user_daemon.lock_view(db, mine)
+            await daemon_view.lock_view(db, mine)
             await actions_crud.lock_run(db, run_id)
             await inbox_crud.add_failures(db, [(project, theirs, run_id)], now)
             await changes_crud.record_changes(db, [], {theirs}, now)
@@ -888,7 +887,7 @@ async def test_the_ten_minute_check_and_a_reconnection_at_once_leave_no_open_wai
     await queued_world(person, project)
     person.clock[0] += timedelta(seconds=600)
     check = _sweeping(person)
-    reconnection = _Commit(person.report, (user_daemon, 'save_view'))
+    reconnection = _Commit(person.report, (daemon_view, 'save_view'))
 
     order = (check, reconnection) if check_first else (reconnection, check)
     await _overlapping(isolated_db, monkeypatch, *order)

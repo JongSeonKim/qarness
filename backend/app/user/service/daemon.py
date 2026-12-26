@@ -1,17 +1,14 @@
 import math
 
-from dataclasses import asdict
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from hmac import compare_digest
-from itertools import starmap
-from typing import TYPE_CHECKING, Any, Literal, cast
+from typing import TYPE_CHECKING, Literal, cast
 from uuid import UUID, uuid4
 
 from backend.app.user import model as user_model
 from backend.app.user.crud import daemon as daemon_crud
 from backend.app.user.domain import daemon as daemon_domain
 from backend.app.user.service import accounts as accounts_service
-from backend.common.control_connections import WakeTarget
 from backend.common.daemon_contract import (
     AUTHORIZATION_CODE_TTL_SECONDS,
     AUTH_RATE_LIMIT_PER_IP,
@@ -25,41 +22,23 @@ from backend.common.daemon_contract import (
     REQUEST_TTL_SECONDS,
     USER_CODE_ATTEMPTS_PER_ACCOUNT,
 )
-from backend.common.daemon_report import (
-    HeartbeatReport,
-    ProviderUsage,
-    ReportedCapacity,
-    ReportedModel,
-    ReportedProvider,
-    ReportedRole,
-    Usage,
-)
 from backend.common.exception.contract_failure import ContractFailureError
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Collection
+    from collections.abc import Awaitable, Callable
 
     from backend.app.user.model import (
-        DaemonObservation,
         DaemonOwner,
         DaemonPairing,
         DaemonRegistration,
-        DaemonSession,
     )
     from backend.database import AsyncSession
 
 from backend.app.user.domain.daemon import ApprovalOutcome as ApprovalOutcome
 from backend.app.user.domain.daemon import AuthorizationRedirect as AuthorizationRedirect
-from backend.app.user.domain.daemon import ControlCredential as ControlCredential
-from backend.app.user.domain.daemon import CurrentDevice as CurrentDevice
 from backend.app.user.domain.daemon import DeviceAuthorization as DeviceAuthorization
-from backend.app.user.domain.daemon import DeviceRecord as DeviceRecord
 from backend.app.user.domain.daemon import DeviceSummary as DeviceSummary
-from backend.app.user.domain.daemon import EnvironmentFacts as EnvironmentFacts
-from backend.app.user.domain.daemon import HeartbeatReceipt as HeartbeatReceipt
 from backend.app.user.domain.daemon import IssuedToken as IssuedToken
-from backend.app.user.domain.daemon import Link as Link
-from backend.app.user.domain.daemon import LockedControlCredential as LockedControlCredential
 from backend.app.user.domain.daemon import PairingCallback as PairingCallback
 from backend.app.user.domain.daemon import PairingCancelled as PairingCancelled
 from backend.app.user.domain.daemon import PairingConflict as PairingConflict
@@ -72,24 +51,22 @@ from backend.app.user.domain.daemon import (
 )
 from backend.app.user.domain.daemon import PairingView as PairingView
 from backend.app.user.domain.daemon import PreparedPairing as PreparedPairing
-from backend.app.user.domain.daemon import ProviderSetting as ProviderSetting
-from backend.app.user.domain.daemon import ReceivedReport as ReceivedReport
 from backend.app.user.domain.daemon import Refusal as Refusal
 from backend.app.user.domain.daemon import Replaces as Replaces
 from backend.app.user.domain.daemon import RetiredDevice as RetiredDevice
-from backend.app.user.domain.daemon import SessionSnapshot as SessionSnapshot
 from backend.app.user.domain.daemon import TokenRefused as TokenRefused
 from backend.app.user.domain.daemon import device_subject_id as device_subject_id
-from backend.app.user.service.accounts import ProfileRecord as ProfileRecord
+from backend.app.user.service import daemon_control
+from backend.app.user.service.daemon_control import _credential_digest
+from backend.app.user.service.daemon_view import _device_summary, lock_view
 
 _PREPARE_MARKER = 'daemon.prepare'
+
 _AUTH_MARKER = 'daemon.auth'
+
 _USER_CODE_MARKER = 'daemon.user_code'
+
 _REGISTRATION_EPOCH_MAX = 2**31 - 1
-
-
-def now_utc() -> datetime:
-    return datetime.now(UTC)
 
 
 async def _rate_limit(
@@ -253,13 +230,13 @@ async def authorize_browser(
     code_challenge: str,
     ip: str,
 ) -> daemon_domain.AuthorizationRedirect | daemon_domain.Refusal:
-    if refusal := await check_auth_rate_limit(db, now=now_utc(), ip=ip):
+    if refusal := await check_auth_rate_limit(db, now=daemon_control.now_utc(), ip=ip):
         return refusal
     parsed_id = _parse_uuid(pairing_id)
     if parsed_id is None:
         return daemon_domain.Refusal('invalid_request')
     pairing = await daemon_crud.find_pairing(db, parsed_id, lock=True)
-    now = now_utc()
+    now = daemon_control.now_utc()
     if pairing is None or pairing.login_method != 'browser':
         return daemon_domain.Refusal('invalid_request')
     if pairing.state != 'prepared' or now >= pairing.expires_at:
@@ -274,45 +251,6 @@ async def authorize_browser(
         return daemon_domain.Refusal('invalid_request')
     await db.flush()
     return daemon_domain.AuthorizationRedirect(f'/daemon/connect?request={pairing.id}')
-
-
-def _last_heard(session: DaemonSession | None, observation: DaemonObservation | None) -> datetime | None:
-    return daemon_domain.last_heard(
-        session.started_at if session is not None else None,
-        observation.last_seen_at if observation is not None else None,
-    )
-
-
-def _connection(
-    registration: DaemonRegistration,
-    session: DaemonSession | None,
-    observation: DaemonObservation | None,
-    now: datetime,
-) -> daemon_domain.ConnectionState:
-    return daemon_domain.registration_connection(
-        retired_at=registration.retired_at,
-        update_reason=registration.update_reason,
-        credential_expires_at=registration.credential_expires_at,
-        approved_at=registration.approved_at,
-        first_hello_at=registration.first_hello_at,
-        heard_at=_last_heard(session, observation),
-        closed_at=session.closed_at if session is not None else None,
-        now=now,
-    )
-
-
-async def _device_summary(
-    db: AsyncSession, registration: DaemonRegistration, now: datetime
-) -> daemon_domain.DeviceSummary:
-    session = await daemon_crud.read_session(db, registration.owner_id, registration.epoch)
-    observation = await daemon_crud.read_observation(db, registration.owner_id, registration.epoch)
-    return daemon_domain.DeviceSummary(
-        device_id=registration.device_id,
-        name=registration.device_name,
-        os=registration.os,
-        arch=registration.arch,
-        connection=_connection(registration, session, observation, now),
-    )
 
 
 def _browser_callback(
@@ -566,7 +504,7 @@ async def _lock_open_pairing(
     accessible = await _accessible_pairing(db, pairing_id, actor_id)
     if isinstance(accessible, daemon_domain.Refusal):
         return accessible
-    await _purge_expired(db, now_utc())
+    await _purge_expired(db, daemon_control.now_utc())
     await lock_view(db, actor_id)
     pairing = await daemon_crud.find_pairing(db, accessible.id, lock=True)
     if pairing is None:
@@ -585,7 +523,7 @@ async def approve(
     if isinstance(pairing, daemon_domain.Refusal):
         return pairing
     latest = await daemon_crud.read_latest_registration(db, actor_id, lock=True)
-    now = now_utc()
+    now = daemon_control.now_utc()
     if now >= pairing.expires_at:
         return daemon_domain.Refusal('pairing_expired')
     current_generation = _generation(latest)
@@ -621,7 +559,7 @@ async def cancel(
     pairing = await _lock_open_pairing(db, actor_id=actor_id, pairing_id=pairing_id)
     if isinstance(pairing, daemon_domain.Refusal):
         return pairing
-    now = now_utc()
+    now = daemon_control.now_utc()
     if now >= pairing.expires_at:
         return daemon_domain.Refusal('pairing_expired')
     pairing.owner_id = actor_id
@@ -641,7 +579,7 @@ async def start_device_code(
     pairing = await daemon_crud.find_pairing(db, parsed_id, lock=True)
     if pairing is None or pairing.login_method != 'device_code':
         return daemon_domain.Refusal('invalid_request')
-    now = now_utc()
+    now = daemon_control.now_utc()
     if pairing.state == 'prepared' and now >= pairing.expires_at:
         return daemon_domain.Refusal('expired_token')
     if pairing.state != 'prepared' or pairing.device_code_hash is not None:
@@ -672,7 +610,7 @@ async def start_device_code(
 async def enter_user_code(
     db: AsyncSession, *, actor_id: UUID, user_code: str
 ) -> daemon_domain.PairingReference | daemon_domain.Refusal:
-    early_now = now_utc()
+    early_now = daemon_control.now_utc()
     if refusal := await _rate_limit(
         db,
         marker=_USER_CODE_MARKER,
@@ -689,7 +627,7 @@ async def enter_user_code(
     if isinstance(locked, daemon_domain.Refusal):
         return locked
     pairing = locked
-    now = now_utc()
+    now = daemon_control.now_utc()
     # Another account's request stays hidden even after its deadline.
     if pairing.owner_id is not None and pairing.owner_id != actor_id:
         return daemon_domain.Refusal('not_found')
@@ -859,7 +797,7 @@ async def _exchange_pairing(
     pairing = await lock_pairing()
     if pairing is None:
         return daemon_domain.TokenRefused('invalid_grant')
-    now = now_utc()
+    now = daemon_control.now_utc()
     if check_state is not None and (refused := await check_state(pairing, now)):
         return refused
     target = await _resume_target(db, pairing, lock=True) if pairing.intent == 'resume' else None
@@ -911,7 +849,7 @@ async def exchange_authorization_code(
     code_verifier: str,
     ip: str,
 ) -> daemon_domain.IssuedToken | daemon_domain.TokenRefused | daemon_domain.Refusal:
-    if refusal := await check_auth_rate_limit(db, now=now_utc(), ip=ip):
+    if refusal := await check_auth_rate_limit(db, now=daemon_control.now_utc(), ip=ip):
         return refusal
     code_hash = daemon_domain.secret_digest(code)
     initial = await daemon_crud.find_pairing_by_code_hash(db, code_hash)
@@ -950,7 +888,7 @@ async def _exchange_unbound_device_code(
     pairing = await daemon_crud.find_pairing_by_device_code_hash(db, code_hash, lock=True)
     if pairing is None or pairing.login_method != 'device_code' or pairing.device_code_hash != code_hash:
         return daemon_domain.TokenRefused('invalid_grant')
-    return await _device_unapproved_result(db, pairing, now_utc())
+    return await _device_unapproved_result(db, pairing, daemon_control.now_utc())
 
 
 async def _device_approved_state_result(
@@ -975,7 +913,7 @@ async def exchange_device_code(
     device_code: str,
     ip: str,
 ) -> daemon_domain.IssuedToken | daemon_domain.TokenRefused | daemon_domain.Refusal:
-    if refusal := await check_auth_rate_limit(db, now=now_utc(), ip=ip):
+    if refusal := await check_auth_rate_limit(db, now=daemon_control.now_utc(), ip=ip):
         return refusal
     code_hash = daemon_domain.secret_digest(device_code)
     initial = await daemon_crud.find_pairing_by_device_code_hash(db, code_hash)
@@ -1041,7 +979,7 @@ async def revoke(
         return daemon_domain.Refusal('stale_generation')
     if latest.retired_at is not None:
         return None
-    now = now_utc()
+    now = daemon_control.now_utc()
     _retire(latest, 'revoked', now)
     # A resume stays open so that its exchange tells the PC to drop the old credential.
     await _close_requests(db, owner_id, states=('approved',), intents=('register', 'replace'), now=now)
@@ -1056,7 +994,7 @@ async def retire_for_disabled_account(db: AsyncSession, owner_id: UUID) -> daemo
     """
     await lock_view(db, owner_id)
     active = await daemon_crud.read_active_registration(db, owner_id, lock=True)
-    now = now_utc()
+    now = daemon_control.now_utc()
     if active is not None:
         _retire(active, 'account_disabled', now)
     await _close_requests(
@@ -1068,438 +1006,6 @@ async def retire_for_disabled_account(db: AsyncSession, owner_id: UUID) -> daemo
     return daemon_domain.RetiredDevice(device_id=active.device_id, retired_at=now)
 
 
-def new_session_secret() -> str:
-    """Create an unpredictable control session identifier."""
-    return daemon_domain.new_secret()
-
-
-def _credential_digest(token: object) -> bytes | None:
-    if not isinstance(token, str) or not 1 <= len(token) <= 256 or '\x00' in token:
-        return None
-    return daemon_domain.secret_digest(token)
-
-
-def _credential_snapshot(registration: DaemonRegistration) -> daemon_domain.ControlCredential:
-    return daemon_domain.ControlCredential(
-        owner_id=registration.owner_id,
-        epoch=registration.epoch,
-        device_id=registration.device_id,
-        credential_expires_at=registration.credential_expires_at,
-        retired_at=registration.retired_at,
-    )
-
-
-async def resolve_control_credential(db: AsyncSession, token: object) -> daemon_domain.ControlCredential | None:
-    digest = _credential_digest(token)
-    if digest is None:
-        return None
-    registration = await daemon_crud.find_registration_by_credential_hash(db, digest)
-    if registration is None:
-        return None
-    return _credential_snapshot(registration)
-
-
-async def _lock_credential(
-    db: AsyncSession,
-    *,
-    token: object,
-    device_id: str,
-    device_epoch: int,
-    lock_account: bool,
-) -> daemon_domain.LockedControlCredential | daemon_domain.Refusal | None:
-    digest = _credential_digest(token)
-    if digest is None:
-        return None
-    found = await daemon_crud.find_registration_by_credential_hash(db, digest)
-    if found is None:
-        return None
-    if lock_account:
-        await accounts_service.lock_accounts(db, [found.owner_id])
-    owner = await daemon_crud.read_owner(db, found.owner_id, lock=True)
-    registration = await daemon_crud.find_registration_by_credential_hash(db, digest, lock=True)
-    if owner is None or registration is None:
-        return None
-    now = now_utc()
-    if fault := _credential_snapshot(registration).fault(now):
-        return daemon_domain.Refusal(fault)
-    if registration.device_id != device_id or registration.epoch != device_epoch:
-        return daemon_domain.Refusal('stale_epoch')
-    return daemon_domain.LockedControlCredential(
-        owner_id=registration.owner_id,
-        epoch=registration.epoch,
-        now=now,
-    )
-
-
-async def lock_control_credential(
-    db: AsyncSession,
-    *,
-    token: object,
-    device_id: str,
-    device_epoch: int,
-) -> daemon_domain.LockedControlCredential | daemon_domain.Refusal | None:
-    return await _lock_credential(db, token=token, device_id=device_id, device_epoch=device_epoch, lock_account=True)
-
-
-async def mark_protocol_update_required(db: AsyncSession, credential: daemon_domain.LockedControlCredential) -> None:
-    registration = await daemon_crud.read_registration(db, credential.owner_id, credential.epoch, lock=True)
-    if registration is not None:
-        registration.update_reason = 'protocol'
-        await db.flush()
-
-
-async def start_control_session(
-    db: AsyncSession,
-    credential: daemon_domain.LockedControlCredential,
-    *,
-    session_id: str,
-    daemon_version: str,
-    capabilities: list[str],
-    compatible: bool,
-    now: datetime,
-) -> None:
-    registration = await daemon_crud.read_registration(db, credential.owner_id, credential.epoch, lock=True)
-    if registration is None:
-        raise ContractFailureError('INTERNAL')
-    registration.update_reason = None if compatible else 'capability'
-    if compatible and registration.first_hello_at is None:
-        registration.first_hello_at = now
-    row = await daemon_crud.read_session(db, credential.owner_id, credential.epoch, lock=True)
-    if row is None:
-        row = user_model.DaemonSession(owner_id=credential.owner_id, epoch=credential.epoch)
-        daemon_crud.insert_session(db, row)
-    row.session_id = session_id
-    row.daemon_version = daemon_version
-    row.capabilities = list(capabilities)
-    row.compatible = compatible
-    row.started_at = now
-    row.closed_at = None
-    row.reconciled_at = None
-    await daemon_crud.reset_heartbeat_sequence(db, credential.owner_id, credential.epoch)
-    await db.flush()
-
-
-async def read_control_session(db: AsyncSession, owner_id: UUID, epoch: int) -> daemon_domain.SessionSnapshot | None:
-    row = await daemon_crud.read_session(db, owner_id, epoch)
-    if row is None:
-        return None
-    return daemon_domain.SessionSnapshot(
-        session_id=row.session_id,
-        capabilities=tuple(row.capabilities),
-        closed_at=row.closed_at,
-        reconciled=row.reconciled_at is not None,
-    )
-
-
-async def find_wake_sessions(db: AsyncSession, owner_ids: Collection[UUID]) -> list[WakeTarget]:
-    """The current PC sessions of those owners that negotiated wake notices."""
-    return list(starmap(WakeTarget, await daemon_crud.list_wake_sessions(db, owner_ids)))
-
-
-async def mark_reconciled(db: AsyncSession, owner_id: UUID, epoch: int, *, now: datetime) -> None:
-    """Note that the current session has compared what the PC holds."""
-    row = await daemon_crud.read_session(db, owner_id, epoch, lock=True)
-    if row is not None and row.reconciled_at is None:
-        row.reconciled_at = now
-        await db.flush()
-
-
-async def record_heartbeat(
-    db: AsyncSession,
-    *,
-    token: object,
-    device_id: str,
-    device_epoch: int,
-    session_id: str,
-    report: HeartbeatReport,
-) -> daemon_domain.HeartbeatReceipt | daemon_domain.Refusal | None:
-    """Keep the latest adopted report of the current session.
-
-    The account row is left unlocked so that a heartbeat never makes a signed-in web request wait for it.
-    """
-    credential = await _lock_credential(
-        db, token=token, device_id=device_id, device_epoch=device_epoch, lock_account=False
-    )
-    if credential is None or isinstance(credential, daemon_domain.Refusal):
-        return credential
-    session = await daemon_crud.read_session(db, credential.owner_id, credential.epoch, lock=True)
-    if session is None or session.session_id != session_id:
-        return daemon_domain.Refusal('stale_session')
-    row = await daemon_crud.read_observation(db, credential.owner_id, credential.epoch, lock=True)
-    verdict: daemon_domain.HeartbeatVerdict = 'reject'
-    if session.compatible:
-        verdict = daemon_domain.heartbeat_verdict(
-            sequence=report.heartbeat_seq,
-            stored_sequence=row.heartbeat_seq if row is not None else 0,
-            observed_at=report.observed_at,
-            now=credential.now,
-        )
-    replaced = None
-    if verdict == 'adopt':
-        if row is not None:
-            replaced = daemon_domain.ReceivedReport(_stored_report(row), row.last_seen_at)
-        if row is None:
-            row = user_model.DaemonObservation(owner_id=credential.owner_id, epoch=credential.epoch)
-            _store_report(row, report, credential.now)
-            daemon_crud.insert_observation(db, row)
-        else:
-            _store_report(row, report, credential.now)
-        await db.flush()
-    return daemon_domain.HeartbeatReceipt(
-        accepted=verdict != 'reject',
-        stored=verdict == 'adopt',
-        owner_id=credential.owner_id,
-        received_at=credential.now,
-        replaced=replaced,
-    )
-
-
-def _store_report(row: DaemonObservation, report: HeartbeatReport, received_at: datetime) -> None:
-    row.heartbeat_seq = report.heartbeat_seq
-    row.last_seen_at = received_at
-    row.observed_at = report.observed_at
-    row.isolation = {'ready': report.isolation_ready, 'reason': report.isolation_reason}
-    row.isolation_observed_at = report.isolation_observed_at
-    row.providers = [
-        {**asdict(provider), 'observed_at': provider.observed_at.isoformat()} for provider in report.providers
-    ]
-    row.capacity = asdict(report.capacity)
-
-
-def _stored_provider(data: dict[str, Any]) -> ReportedProvider:
-    return ReportedProvider(
-        provider=data['provider'],
-        installed=data['installed'],
-        version=data['version'],
-        login=data['login'],
-        observed_at=datetime.fromisoformat(data['observed_at']),
-        reason=data['reason'],
-        models=tuple(
-            ReportedModel(
-                id=model['id'],
-                roles=tuple(model['roles']),
-                efforts=tuple(model['efforts']),
-                default_effort=model['default_effort'],
-            )
-            for model in data['models']
-        ),
-        roles=tuple(ReportedRole(**role) for role in data['roles']),
-    )
-
-
-def _stored_report(row: DaemonObservation) -> HeartbeatReport:
-    isolation = cast('dict[str, Any]', row.isolation)
-    capacity = cast('dict[str, Any]', row.capacity)
-    return HeartbeatReport(
-        heartbeat_seq=row.heartbeat_seq,
-        observed_at=row.observed_at,
-        isolation_ready=isolation['ready'],
-        isolation_reason=isolation['reason'],
-        isolation_observed_at=row.isolation_observed_at,
-        providers=tuple(_stored_provider(cast('dict[str, Any]', data)) for data in row.providers),
-        capacity=ReportedCapacity(
-            pc=Usage(**capacity['pc']),
-            providers=tuple(ProviderUsage(**usage) for usage in capacity['providers']),
-        ),
-    )
-
-
-async def close_control_session(db: AsyncSession, *, token: object, session_id: str) -> UUID | None:
-    """Note that the current session's WebSocket was closed normally and return whose view it may change."""
-    digest = _credential_digest(token)
-    if digest is None:
-        return None
-    found = await daemon_crud.find_registration_by_credential_hash(db, digest)
-    if found is None:
-        return None
-    if await daemon_crud.read_owner(db, found.owner_id, lock=True) is None:
-        return None
-    # A login or a replacement that held the lock first may have ended this credential.
-    registration = await daemon_crud.find_registration_by_credential_hash(db, digest, lock=True)
-    if registration is None or registration.retired_at is not None:
-        return None
-    session = await daemon_crud.read_session(db, registration.owner_id, registration.epoch, lock=True)
-    if session is None or session.session_id != session_id:
-        return None
-    now = now_utc()
-    if now >= registration.credential_expires_at:
-        return None
-    session.closed_at = now
-    await db.flush()
-    return registration.owner_id
-
-
-async def read_environment_facts(db: AsyncSession, owner_id: UUID, *, now: datetime) -> daemon_domain.EnvironmentFacts:
-    """Collect what the owner's environment screens are judged from, with the connection computed at ``now``."""
-    owner = await daemon_crud.read_owner(db, owner_id)
-    if owner is None:
-        raise ContractFailureError('UNAVAILABLE')
-    registrations = await daemon_crud.list_registrations(db, owner_id)
-    return daemon_domain.EnvironmentFacts(
-        last_epoch=owner.last_epoch,
-        view_version=owner.view_version,
-        setup_completed_at=owner.setup_completed_at,
-        device=await _current_device(db, registrations[0], now) if registrations else None,
-        history=tuple(
-            daemon_domain.DeviceRecord(
-                generation=registration.epoch,
-                device_id=registration.device_id,
-                name=registration.device_name,
-                approved_at=registration.approved_at,
-                retired_at=registration.retired_at,
-            )
-            for registration in registrations
-        ),
-        profiles=tuple(await accounts_service.list_profiles(db, owner_id)),
-        providers=tuple(
-            daemon_domain.ProviderSetting(provider=row.provider, revision=row.revision, enabled=row.enabled)
-            for row in await daemon_crud.list_provider_policies(db, owner_id)
-        ),
-        announced_connection=owner.announced_connection,
-        announced_session_id=owner.announced_session_id,
-    )
-
-
-async def _current_device(
-    db: AsyncSession, registration: DaemonRegistration, now: datetime
-) -> daemon_domain.CurrentDevice:
-    session = await daemon_crud.read_session(db, registration.owner_id, registration.epoch)
-    observation = await daemon_crud.read_observation(db, registration.owner_id, registration.epoch)
-    awaiting_kind: daemon_domain.PairingKind | None = None
-    if daemon_domain.awaiting_first_hello(
-        retired_at=registration.retired_at,
-        update_reason=registration.update_reason,
-        credential_expires_at=registration.credential_expires_at,
-        approved_at=registration.approved_at,
-        first_hello_at=registration.first_hello_at,
-        now=now,
-    ):
-        pairing = await daemon_crud.read_last_exchange(db, registration.owner_id, registration.epoch)
-        awaiting_kind = daemon_domain.pairing_kind(pairing.intent, pairing.approved_epoch or 0) if pairing else 'resume'
-    version_read = session is not None and registration.update_reason != 'protocol'
-    connection = _connection(registration, session, observation, now)
-    return daemon_domain.CurrentDevice(
-        device_id=registration.device_id,
-        name=registration.device_name,
-        os=registration.os,
-        arch=registration.arch,
-        connection=connection,
-        awaiting_kind=awaiting_kind,
-        update_reason=registration.update_reason,
-        reconnect_reason=daemon_domain.reconnect_reason(
-            connection, credential_expires_at=registration.credential_expires_at, now=now
-        ),
-        daemon_version=session.daemon_version if session is not None and version_read else None,
-        last_seen_at=_last_heard(session, observation),
-        report=_stored_report(observation) if observation is not None else None,
-        report_received_at=observation.last_seen_at if observation is not None else None,
-        session_id=session.session_id if session is not None else None,
-        credential_expires_at=registration.credential_expires_at if registration.retired_at is None else None,
-        first_hello_pending_since=(
-            registration.approved_at
-            if registration.retired_at is None
-            and registration.update_reason is None
-            and registration.first_hello_at is None
-            else None
-        ),
-    )
-
-
-async def read_links(db: AsyncSession, owner_ids: Collection[UUID], *, now: datetime) -> dict[UUID, daemon_domain.Link]:
-    """How each owner's PC is connected at ``now`` and when it was last heard; one never registered is left out.
-
-    A PC that signs in again keeps its registration, so what was heard before is still there.
-    """
-    links: dict[UUID, daemon_domain.Link] = {}
-    for row in await daemon_crud.list_links(db, owner_ids):
-        heard_at = daemon_domain.last_heard(row.started_at, row.last_seen_at)
-        connection = daemon_domain.registration_connection(
-            retired_at=row.retired_at,
-            update_reason=row.update_reason,
-            credential_expires_at=row.credential_expires_at,
-            approved_at=row.approved_at,
-            first_hello_at=row.first_hello_at,
-            heard_at=heard_at,
-            closed_at=row.closed_at,
-            now=now,
-        )
-        links[row.owner_id] = daemon_domain.Link(
-            connection=connection, last_seen_at=heard_at, session_started_at=row.started_at
-        )
-    return links
-
-
-async def save_view(
-    db: AsyncSession,
-    owner_id: UUID,
-    digest: bytes,
-    *,
-    due_at: datetime | None,
-    announced_connection: str,
-    announced_session_id: str | None,
-    setup_completed_at: datetime | None = None,
-) -> tuple[int, int] | None:
-    """Store what the view was judged to be and return the generation and version to signal, if it reads differently.
-
-    The caller holds the daemon owner lock. No version is counted while the view reads the same or no PC was ever
-    registered. Everything is written with one update and ``setup_completed_at`` never replaces an earlier one:
-    updating this row twice in one transaction would make PostgreSQL lock the account, which a heartbeat must
-    not wait for.
-    """
-    owner = await daemon_crud.read_owner(db, owner_id, lock=True)
-    if owner is None:
-        return None
-    owner.view_due_at = due_at
-    owner.announced_connection = announced_connection
-    owner.announced_session_id = announced_session_id
-    changed = owner.last_epoch != 0 and owner.view_digest != digest
-    if changed:
-        if owner.setup_completed_at is None:
-            owner.setup_completed_at = setup_completed_at
-        owner.view_digest = digest
-        owner.view_version += 1
-    await db.flush()
-    return (owner.last_epoch, owner.view_version) if changed else None
-
-
-async def lock_view(db: AsyncSession, owner_id: UUID) -> None:
-    """Take the daemon owner lock, after the account's and before any provider or profile."""
-    if await daemon_crud.read_owner(db, owner_id, lock=True) is None:
-        raise ContractFailureError('UNAVAILABLE')
-
-
 async def lock_registration(db: AsyncSession, owner_id: UUID) -> None:
     """Lock the owner's current registration, if any, after its daemon owner."""
     await daemon_crud.read_latest_registration(db, owner_id, lock=True)
-
-
-async def lock_provider_setting(db: AsyncSession, owner_id: UUID, provider: str) -> daemon_domain.ProviderSetting:
-    """Lock the owner's switch for one provider."""
-    row = await daemon_crud.read_provider_policy(db, owner_id, provider, lock=True)
-    if row is None:
-        return daemon_domain.ProviderSetting.unsaved(provider)
-    return daemon_domain.ProviderSetting(provider=provider, revision=row.revision, enabled=row.enabled)
-
-
-async def save_provider_setting(db: AsyncSession, owner_id: UUID, setting: daemon_domain.ProviderSetting) -> None:
-    row = await daemon_crud.read_provider_policy(db, owner_id, setting.provider, lock=True)
-    if row is None:
-        row = user_model.ProviderPolicy(owner_id=owner_id, provider=setting.provider)
-        daemon_crud.insert_provider_policy(db, row)
-    row.revision = setting.revision
-    row.enabled = setting.enabled
-    await db.flush()
-
-
-async def mark_registered_views_due(db: AsyncSession, now: datetime) -> None:
-    """Have the next check look at every owner with a live registration."""
-    await daemon_crud.mark_registered_views_due(db, now)
-
-
-async def list_due_owners(db: AsyncSession, now: datetime) -> list[UUID]:
-    return await daemon_crud.list_due_owners(db, now)
-
-
-async def lock_view_if_free(db: AsyncSession, owner_id: UUID) -> bool:
-    """Take the daemon owner lock without waiting for whoever holds it."""
-    return await daemon_crud.lock_owner_if_free(db, owner_id)
