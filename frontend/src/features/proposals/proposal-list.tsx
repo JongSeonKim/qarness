@@ -262,7 +262,7 @@ export function ProposalsPage({
                     <Link
                       to={entity === 'tool' ? '/tools' : '/tcs'}
                       search={{ project: project.key }}
-                      className="rounded-xl bg-zinc-900 px-2.5 py-1.5 font-medium text-white hover:bg-zinc-700 hover:no-underline"
+                      className="bg-primary rounded-xl px-2.5 py-1.5 font-medium text-white hover:bg-zinc-700 hover:no-underline"
                     >
                       {entity === 'tool' ? 'Tool 목록 열기' : 'TC 목록 열기'}
                     </Link>
