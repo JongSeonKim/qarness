@@ -1,7 +1,9 @@
-import { createContext, useContext } from 'react'
+import { createContext, type MouseEvent, useContext } from 'react'
 
 import { keepsAccount, needsSessionCheck, tabUser } from '@/api/accounts'
 import type { EnvironmentView, SavedProfile } from '@/api/schema.gen'
+
+import { offlineButtonStyle, type OfflineButtonVariant } from './offline-button'
 
 /** 끊김 안내의 id다. 끊겨서 막은 조작은 `aria-describedby`로 이 안내를 가리킨다. */
 export const connectionNoticeId = 'server-connection-notice'
@@ -13,7 +15,10 @@ export interface EnvironmentStore {
   view: EnvironmentView | undefined
   error: unknown
   pending: boolean
-  /** 서버에 닿지 않거나, 끊긴 뒤 아직 다시 읽지 못했다. */
+  /** 탭 복귀 직후 안내가 없을 때도 재동기화를 마칠 때까지 쓰기를 막는다. */
+  writeBlocked: boolean
+  blockWrite: (noticeId?: string) => boolean
+  /** 화면에 끊김과 재연결을 표시할지다. */
   disconnected: boolean
   reconnecting: boolean
   /** 이 상태를 마지막으로 읽어 온 시각이다. 읽은 적이 없으면 0이다. */
@@ -62,20 +67,23 @@ export async function confirmSession(
 
 /** 서버 연결이 끊긴 동안 쓰기를 막을지 판단한다. */
 export function useServerConnection(noticeId = connectionNoticeId) {
-  const { disconnected, reconnecting } = useEnvironment()
-  const describedBy = disconnected ? noticeId : undefined
+  const { disconnected, reconnecting, writeBlocked, blockWrite } = useEnvironment()
   return {
-    writeBlocked: disconnected,
+    writeBlocked,
+    disconnected,
     reconnecting,
-    describedBy,
-    blockWrite: () => {
-      if (!disconnected) return false
-      focusConnectionNotice(noticeId)
-      return true
+    describedBy: disconnected ? noticeId : undefined,
+    blockWrite: () => blockWrite(noticeId),
+    /** 조용히 다시 읽을 때는 모양과 설명을 유지하고 클릭만 막는다. */
+    offlineButton: (variant: OfflineButtonVariant = 'default', id = noticeId, className = '') => {
+      if (!writeBlocked) return
+      return {
+        ...(disconnected ? offlineButtonStyle(variant, id, className) : undefined),
+        onClick: (event: MouseEvent) => {
+          event.preventDefault()
+          blockWrite(id)
+        },
+      }
     },
   }
-}
-
-export function focusConnectionNotice(noticeId = connectionNoticeId) {
-  document.getElementById(noticeId)?.focus()
 }

@@ -54,7 +54,7 @@ export function HaltDialog({
   accepted: () => void
   rejected: (rejection: HaltRejection) => void
 }) {
-  const { disconnected, reloadSession } = useEnvironment()
+  const { disconnected, reloadSession, blockWrite } = useEnvironment()
   const live = useLive()
   const [reason, setReason] = useState('')
   const [submitting, setSubmitting] = useState(false)
@@ -69,10 +69,7 @@ export function HaltDialog({
 
   async function submit() {
     if (busy.current) return
-    if (disconnected) {
-      document.getElementById('run-halt-connection')?.focus()
-      return
-    }
+    if (blockWrite('run-halt-connection')) return
     if (tabUser() !== user) {
       setProblem(loginLostMessage)
       void reloadSession().catch(() => null)

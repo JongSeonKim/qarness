@@ -40,7 +40,7 @@ export function ProfilesPage({ selected }: { selected?: string }) {
 }
 
 function Profiles({ view, selected }: { view: EnvironmentView; selected?: string }) {
-  const { disconnected } = useEnvironment()
+  const { disconnected, blockWrite } = useEnvironment()
   const [query, setQuery] = useState('')
   const needle = query.trim().toLocaleLowerCase('ko')
   const visible = view.profiles
@@ -50,9 +50,7 @@ function Profiles({ view, selected }: { view: EnvironmentView; selected?: string
 
   // 끊긴 동안에는 편집으로 가는 바로가기를 막는다.
   function guard(event: MouseEvent) {
-    if (!disconnected) return
-    event.preventDefault()
-    document.getElementById(connectionNoticeId)?.focus()
+    if (blockWrite()) event.preventDefault()
   }
   const locked = {
     'aria-disabled': disconnected ? true : undefined,

@@ -8,7 +8,6 @@ import type { ProjectView, UserAccess } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
-import { offlineButton } from '@/domain/offline-button'
 import { roleLabel } from '@/domain/role-label'
 import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
@@ -83,7 +82,7 @@ function PermissionEditor({
   const accessSave = useRef<HTMLButtonElement>(null)
   const checkboxPrefix = useId()
   const noticeId = useId()
-  const { writeBlocked, blockWrite } = useServerConnection(noticeId)
+  const { offlineButton, blockWrite } = useServerConnection(noticeId)
   const [roleDraft, setRoleDraft] = useState<UserAccess['role'] | null>(null)
   const [projectChanges, setProjectChanges] = useState(() => new Map<string, boolean>())
   const [accessReadError, setAccessReadError] = useState('')
@@ -328,7 +327,7 @@ function PermissionEditor({
               aria-disabled={saving || role === member.role}
               className={lockedButtonClass}
               onClick={() => void submitRole()}
-              {...(writeBlocked && !saving && role !== member.role ? offlineButton('outline', noticeId) : undefined)}
+              {...(!saving && role !== member.role ? offlineButton('outline') : undefined)}
             >
               역할 저장
             </Button>
@@ -379,7 +378,7 @@ function PermissionEditor({
                 aria-disabled={saving || accessUnavailable}
                 className={lockedButtonClass}
                 onClick={() => void submitAccess()}
-                {...(writeBlocked && !saving && !accessUnavailable ? offlineButton('outline', noticeId) : undefined)}
+                {...(!saving && !accessUnavailable ? offlineButton('outline') : undefined)}
               >
                 접근 범위 저장
               </Button>
@@ -418,7 +417,7 @@ export function Permissions({
   refreshSession: () => Promise<void>
   reloadSession: () => Promise<void>
 }) {
-  const { writeBlocked } = useServerConnection()
+  const { offlineButton } = useServerConnection()
   const memberOptions = accessList(userId)
   const projectOptions = projectList(userId)
   const members = useQuery({ ...memberOptions, retry: false, enabled: isAdmin })
@@ -529,7 +528,7 @@ export function Permissions({
                             trigger.current = event.currentTarget
                             setEditingId(member.id)
                           }}
-                          {...(writeBlocked ? offlineButton('outline') : undefined)}
+                          {...offlineButton('outline')}
                         >
                           권한 설정
                         </Button>

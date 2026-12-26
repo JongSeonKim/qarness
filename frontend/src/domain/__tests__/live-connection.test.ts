@@ -1,8 +1,8 @@
-import { QueryClient, type QueryKey, QueryObserver } from '@tanstack/react-query'
+import { onlineManager, QueryClient, type QueryKey, QueryObserver } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { createLiveConnection, type Followed, type LiveConnection } from '@/domain/live-connection'
-import { streams } from '@/test/event-source'
+import { returnToTab, streams } from '@/test/event-source'
 
 const user = 'me'
 const round = 'round-12'
@@ -17,6 +17,7 @@ afterEach(() => {
     live.stop()
     client.clear()
   })
+  onlineManager.setOnline(true)
   vi.useRealTimers()
 })
 
@@ -203,11 +204,61 @@ test('숨었던 탭으로 돌아오면 닫고 새로 열어 다시 읽는다', a
   visibility.mockReturnValue('visible')
   document.dispatchEvent(new Event('visibilitychange'))
   expect(source.closed).toBe(true)
-  expect(live.state().lost).toBe(true)
+  expect(live.state()).toMatchObject({ lost: true, quiet: true })
   await pass(10)
-  expect(live.state().lost).toBe(false)
+  expect(live.state()).toMatchObject({ lost: false, quiet: false })
   expect(detail.reads).toBe(1)
   visibility.mockRestore()
+})
+
+test('다시 숨었다 돌아와도 첫 복귀에서 3초가 되면 읽는 중인 연결을 알린다', async () => {
+  const { live, detail } = await connect()
+  const release = holdReads(detail)
+  returnToTab()
+  await pass(2_000)
+  returnToTab()
+  await pass(999)
+  expect(live.state()).toMatchObject({ lost: true, quiet: true, reconnecting: true })
+  await pass(1)
+  expect(live.state()).toMatchObject({ lost: true, quiet: false, reconnecting: true })
+  release()
+  await pass()
+  expect(live.state().lost).toBe(false)
+})
+
+test('빠른 복귀의 남은 시간이 다음 복귀의 안내를 앞당기지 않는다', async () => {
+  const { live } = await connect()
+  returnToTab()
+  await pass(2_000)
+  streams.autoOpen = false
+  returnToTab()
+  await pass(1_000)
+  expect(live.state().quiet).toBe(true)
+  streams.current()!.fail()
+  expect(live.state()).toMatchObject({ lost: true, quiet: false })
+  returnToTab()
+  expect(live.state()).toMatchObject({ lost: true, quiet: false })
+})
+
+test('다른 조회가 끝나기 전에도 복귀 중 읽기가 실패하면 바로 알린다', async () => {
+  const { live, detail, environment } = await connect()
+  const release = holdReads(environment)
+  detail.failing = true
+  returnToTab()
+  await pass(10)
+  expect(live.state()).toMatchObject({ lost: true, quiet: false })
+  release()
+  await pass()
+  expect(live.state().lost).toBe(true)
+})
+
+test('복귀 중 브라우저가 오프라인이 되면 바로 알리고 다시 열지 않는다', async () => {
+  const { live } = await connect()
+  returnToTab()
+  onlineManager.setOnline(false)
+  expect(live.state()).toMatchObject({ lost: true, quiet: false })
+  await pass(3_000)
+  expect(streams.current()).toBeUndefined()
 })
 
 test('첫 조회 중에 신호를 받고 숨었다 돌아오면, 늦게 온 앞선 답 뒤에 다시 읽는다', async () => {

@@ -124,8 +124,8 @@ function Disconnect({
   /** 창을 닫은 뒤 버튼도 결과 안내도 없으면 초점을 둔다. */
   fallback: RefObject<HTMLHeadingElement | null>
 }) {
-  const { userId, reloadSession } = useEnvironment()
-  const { writeBlocked, describedBy } = useServerConnection()
+  const { userId, reloadSession, blockWrite } = useEnvironment()
+  const { disconnected: showNotice, describedBy } = useServerConnection()
   const { send, reread, stale } = useSettingsWrite()
   // 창에 보이는 PC다. 열어 둔 사이 조회가 바뀌어도 사용자가 확인한 PC와 세대로 보낸다.
   const [target, setTarget] = useState<Device | null>(null)
@@ -173,10 +173,7 @@ function Disconnect({
 
   async function disconnect() {
     if (sending.current || !target) return
-    if (writeBlocked) {
-      document.getElementById(confirmNoticeId)?.focus()
-      return
-    }
+    if (blockWrite(confirmNoticeId)) return
     sending.current = true
     setSaving(true)
     setProblem(null)
@@ -231,11 +228,11 @@ function Disconnect({
             ref={trigger}
             type="button"
             variant="outline"
-            aria-disabled={writeBlocked}
+            aria-disabled={showNotice}
             aria-describedby={describedBy}
             className={lockedButtonClass}
             onClick={() => {
-              if (!writeBlocked) open(device)
+              if (!blockWrite()) open(device)
             }}
           >
             연결 해제
@@ -283,8 +280,8 @@ function Disconnect({
                 variant="destructive"
                 type="button"
                 className={lockedButtonClass}
-                aria-disabled={saving || writeBlocked}
-                aria-describedby={writeBlocked ? confirmNoticeId : undefined}
+                aria-disabled={saving || showNotice}
+                aria-describedby={showNotice ? confirmNoticeId : undefined}
                 onClick={() => void disconnect()}
               >
                 연결 해제

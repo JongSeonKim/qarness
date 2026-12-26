@@ -215,8 +215,8 @@ export async function presentResult(client: QueryClient, user: string, request: 
   updateRunState(client, user, request.roundId, { selected, notice: { title, groups }, settledKey: request.key })
 }
 
-/** 확인 창 없이 결과를 받은 요청의 거절이다. 회차는 그대로 두고 표 위에서 알린다. */
-function presentRefusal(client: QueryClient, user: string, request: RunRequest, code: string) {
+/** 확인 창 없이 실행하지 못한 경우다. 보내기 전에 막혔으면 거절 코드가 없다. */
+export function presentRefusal(client: QueryClient, user: string, request: RunRequest, code?: string) {
   const title =
     code === 'PROFILE_CHANGED' || code === 'PROFILE_REQUIRED'
       ? '그사이 프로필이나 모델이 바뀌었습니다. 확인하고 다시 실행하세요.'

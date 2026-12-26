@@ -75,7 +75,7 @@ export function RunDialog({
 }) {
   const client = useQueryClient()
   const live = useLive()
-  const { view: liveView, disconnected, reloadSession } = useEnvironment()
+  const { view: liveView, disconnected, reloadSession, blockWrite } = useEnvironment()
   // 창을 연 때의 대상이다. 접수한 TC를 선택에서 빼도 창의 표는 그대로다.
   const [targets] = useState(selected)
   const [snapshot, setSnapshot] = useState<Snapshot>()
@@ -145,10 +145,7 @@ export function RunDialog({
   const blockId = repeated ? 'run-dialog-refusal' : 'run-dialog-block'
 
   async function submit() {
-    if (disconnected) {
-      document.getElementById('run-dialog-connection')?.focus()
-      return
-    }
+    if (blockWrite('run-dialog-connection')) return
     if (disabled || busy.current || !snapshot?.seen || tabUser() !== user) return
     const request = newRunRequest({
       roundId: row.roundId,

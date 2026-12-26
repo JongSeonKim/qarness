@@ -22,7 +22,7 @@ import { endpoint, project, setupCatalogServer, show, user } from '@/test/catalo
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment } from '@/test/environment'
-import { roundChanged, streamPosition } from '@/test/event-source'
+import { returnToTab, roundChanged, streamPosition, streams } from '@/test/event-source'
 import { forbidWrite, sessions } from '@/test/forbidden-write'
 import { holdRequest } from '@/test/hold-response'
 import { builtinProfile, chooseTableView, runAttempt as attempt, runDetail, runRound, runTc } from '@/test/runs'
@@ -318,33 +318,48 @@ test('회차를 만들고 실행하는 창에서 떠나기를 취소하면 초�
   expect(tc).toBeChecked()
 })
 
-test('만들고 실행에서 접수가 거절되면 회차를 다시 만들지 않고 상세에서 알린다', async () => {
-  let creations = 0
-  serve()
-  server.use(
-    http.get(path + '/round-options', () => HttpResponse.json(options)),
-    http.post(path + '/rounds', () => {
-      creations += 1
-      return HttpResponse.json(created, { status: 201 })
-    }),
-  )
-  const sent = receive(() => refusal('PROFILE_CHANGED', 409))
-  const page = show('/rounds/new?project=QA')
-  await page.input.type(await screen.findByRole('textbox', { name: 'SUT 버전' }), 'v1')
-  await page.input.click(screen.getByRole('checkbox', { name: /QA-001/ }))
-  const run = screen.getByRole('button', { name: '만들고 실행 (1)' })
-  await waitFor(() => expect(run).toHaveAttribute('aria-disabled', 'false'))
-  await page.input.click(run)
-  const dialog = await screen.findByRole('dialog', { name: '회차를 만들고 실행할까요?' })
-  await within(dialog).findByRole('table')
-  expect(within(dialog).queryByText(/^프로필 · /)).not.toBeInTheDocument()
-  await page.input.click(within(dialog).getByRole('button', { name: '만들고 실행' }))
-  expect(await screen.findByText('그사이 프로필이나 모델이 바뀌었습니다. 확인하고 다시 실행하세요.')).toBeVisible()
-  expect(page.router.state.location.pathname).toBe('/rounds/12')
-  expect(screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' })).toBeChecked()
-  expect(creations).toBe(1)
-  expect(sent).toHaveLength(1)
-})
+test.each(['접수가 거절되면', '탭 복귀 중에 회차가 만들어지면'])(
+  '만들고 실행에서 %s 회차를 다시 만들지 않고 상세에서 알린다',
+  async (when) => {
+    const returning = when === '탭 복귀 중에 회차가 만들어지면'
+    const creating = holdRequest()
+    let creations = 0
+    serve()
+    server.use(
+      http.get(path + '/round-options', () => HttpResponse.json(options)),
+      http.post(path + '/rounds', async () => {
+        await creating.waitForRelease()
+        creations += 1
+        return HttpResponse.json(created, { status: 201 })
+      }),
+    )
+    const sent = receive(() => refusal('PROFILE_CHANGED', 409))
+    const page = show('/rounds/new?project=QA')
+    await page.input.type(await screen.findByRole('textbox', { name: 'SUT 버전' }), 'v1')
+    await page.input.click(screen.getByRole('checkbox', { name: /QA-001/ }))
+    const run = screen.getByRole('button', { name: '만들고 실행 (1)' })
+    await waitFor(() => expect(run).toHaveAttribute('aria-disabled', 'false'))
+    await page.input.click(run)
+    const dialog = await screen.findByRole('dialog', { name: '회차를 만들고 실행할까요?' })
+    await within(dialog).findByRole('table')
+    expect(within(dialog).queryByText(/^프로필 · /)).not.toBeInTheDocument()
+    await page.input.click(within(dialog).getByRole('button', { name: '만들고 실행' }))
+    await creating.started
+    if (returning) {
+      streams.autoOpen = false
+      returnToTab()
+    }
+    creating.release()
+    const message = returning
+      ? '실행하지 못했습니다. 다시 시도하세요.'
+      : '그사이 프로필이나 모델이 바뀌었습니다. 확인하고 다시 실행하세요.'
+    expect(await screen.findByText(message)).toBeVisible()
+    expect(page.router.state.location.pathname).toBe('/rounds/12')
+    expect(screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' })).toBeChecked()
+    expect(creations).toBe(1)
+    expect(sent).toHaveLength(returning ? 0 : 1)
+  },
+)
 
 test.each(['덮은 동안', '권한을 확인하는 동안'])(
   '만들고 실행하다 만료되고 %s 회차가 만들어지면 실행을 보내지 않고 상세에서 알린다',

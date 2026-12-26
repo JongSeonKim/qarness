@@ -13,7 +13,6 @@ import {
 import type { Issued } from '@/api/schema.gen'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
-import { offlineButton } from '@/domain/offline-button'
 import { AccountCard, cardTitleClass } from '@/features/accounts/account-card'
 import { Button } from '@/ui/button'
 import { formatShortDateTime } from '@/ui/date-time'
@@ -57,9 +56,9 @@ export function AuthorKey({
   const [notice, setNotice] = useState('')
   const pendingRef = useRef(false)
   const mountedRef = useRef(false)
-  const { reloadSession: confirmUserId } = useEnvironment()
+  const { reloadSession: confirmUserId, blockWrite } = useEnvironment()
   const noticeId = useId()
-  const { writeBlocked, blockWrite: blockConfirm } = useServerConnection(noticeId)
+  const { offlineButton } = useServerConnection()
   const sessionErrorRef = useRef<unknown>(null)
   const focusedWriteButton = useRef<HTMLButtonElement | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -216,7 +215,7 @@ export function AuthorKey({
 
   async function submitConfirm(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (blockConfirm() || intent?.type !== 'confirm') return
+    if (blockWrite(noticeId) || intent?.type !== 'confirm') return
     await run(intent.action, intent.keyId)
   }
 
@@ -265,7 +264,7 @@ export function AuthorKey({
                   trigger.current = event.currentTarget
                   open({ type: 'confirm', action: 'rotate', keyId: current.keyId })
                 }}
-                {...(writeBlocked && canWrite ? offlineButton('outline') : undefined)}
+                {...(canWrite ? offlineButton('outline') : undefined)}
               >
                 교체
               </Button>
@@ -281,7 +280,7 @@ export function AuthorKey({
                   trigger.current = event.currentTarget
                   open({ type: 'confirm', action: 'revoke', keyId: current.keyId })
                 }}
-                {...(writeBlocked && canWrite ? offlineButton('outline') : undefined)}
+                {...(canWrite ? offlineButton('outline') : undefined)}
               >
                 폐기
               </Button>
@@ -301,7 +300,7 @@ export function AuthorKey({
                 trigger.current = event.currentTarget
                 void run('issue')
               }}
-              {...(writeBlocked && canWrite ? offlineButton('default', undefined, 'self-start') : undefined)}
+              {...(canWrite ? offlineButton('default', undefined, 'self-start') : undefined)}
             >
               작성 키 발급
             </Button>
@@ -350,7 +349,7 @@ export function AuthorKey({
                     pending={pending}
                     pendingRef={pendingRef}
                     label={confirmLabel}
-                    offlineNoticeId={writeBlocked ? noticeId : undefined}
+                    offlineNoticeId={noticeId}
                   />
                 </form>
               </>

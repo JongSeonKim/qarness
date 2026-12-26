@@ -116,7 +116,7 @@ export function ProfileEditor({
   route: ReturnType<typeof useSheetRoute>
   onSaved: (profileId: string) => void
 }) {
-  const { userId, disconnected, beforeSave } = useEnvironment()
+  const { userId, disconnected, beforeSave, blockWrite } = useEnvironment()
   const unsent = useUnsent(userId)
   const { send, reread, stale } = useSettingsWrite()
   const id = useId()
@@ -305,10 +305,7 @@ export function ProfileEditor({
   async function submit(event: FormEvent) {
     event.preventDefault()
     if (sending.current || gone) return
-    if (disconnected) {
-      document.getElementById(sheetNoticeId)?.focus()
-      return
-    }
+    if (blockWrite(sheetNoticeId)) return
     if (blocked || !values.provider || values.effort === undefined || !base.deviceId) return
     const name = values.name.trim()
     if (custom && !name) {
@@ -355,10 +352,7 @@ export function ProfileEditor({
 
   async function remove() {
     if (sending.current || !deleting || !profile || !deleting.deviceId) return
-    if (disconnected) {
-      document.getElementById(confirmNoticeId)?.focus()
-      return
-    }
+    if (blockWrite(confirmNoticeId)) return
     if (!connected) return
     const body = {
       deviceId: deleting.deviceId,
@@ -617,8 +611,8 @@ export function ProfileEditor({
               aria-disabled={!connected || disconnected || saving}
               aria-describedby={disconnected ? sheetNoticeId : !connected ? reasonId : undefined}
               onClick={() => {
-                if (disconnected) document.getElementById(sheetNoticeId)?.focus()
-                else if (connected && !sending.current) {
+                if (blockWrite(sheetNoticeId)) return
+                if (connected && !sending.current) {
                   closedDeleteForLeave.current = false
                   setDeleting({
                     revision: current.revision,
