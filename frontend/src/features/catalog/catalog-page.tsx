@@ -273,7 +273,7 @@ function CatalogItems({
   } else {
     content = (
       <>
-        <div className="flex min-h-[60px] flex-wrap items-end gap-3">
+        <div className="flex min-h-[60px] shrink-0 flex-wrap items-end gap-3">
           <label className="w-[256px] max-w-full">
             {kind === 'tc' ? '이름 · 키 검색' : '이름 또는 용도 검색'}
             <Input
@@ -424,7 +424,7 @@ function CatalogItems({
     <div
       ref={container}
       tabIndex={-1}
-      className="flex min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 outline-none focus-visible:outline-none"
     >
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-baseline gap-2">
@@ -474,7 +474,7 @@ export function CatalogPage({
 }) {
   const title = kind === 'tc' ? 'TC 목록' : 'Tool 목록'
   return (
-    <section className="flex min-w-0 flex-1 flex-col gap-4">
+    <section className="flex min-h-0 min-w-0 flex-1 flex-col gap-4">
       {project ? (
         <CatalogItems
           key={project.id}

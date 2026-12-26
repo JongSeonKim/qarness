@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import type { Ref, RefObject } from 'react'
+import type { FocusEvent, Ref, RefObject } from 'react'
 
 import type { CatalogItem, ProjectView, ToolListItem } from '@/api/schema.gen'
 import { CategoryTags } from '@/domain/category-tags'
@@ -12,6 +12,20 @@ import { type LatestRuns, LatestRunValue } from './latest-run'
 import type { RevisionSearch, ToolListSearch } from './revision-search'
 
 export const catalogListTitleId = 'catalog-list-title'
+
+const listScrollClass =
+  'bg-card isolate min-h-20 min-w-0 scroll-pt-10 overflow-auto rounded-[14px] border [&_[data-slot=table-container]]:overflow-visible'
+const listHeadClass =
+  '[&_th]:bg-card [&_th]:sticky [&_th]:top-0 [&_th]:z-[2] [&_th]:shadow-[inset_0_-1px_var(--border)]'
+
+function revealFocusedRow(event: FocusEvent<HTMLTableSectionElement>) {
+  const row = event.target.closest('tr')
+  const head = event.currentTarget.closest('table')?.tHead?.rows[0]?.cells[0]
+  // 링크가 스크롤 영역 안에 있으면 브라우저는 머리에 가려진 행을 그대로 둔다.
+  if (row && head && row.getBoundingClientRect().top < head.getBoundingClientRect().bottom) {
+    row.scrollIntoView({ block: 'start', inline: 'nearest' })
+  }
+}
 
 function latestIds(runs: LatestRuns, tcId: string) {
   const run = typeof runs === 'string' ? undefined : runs.get(tcId)
@@ -36,7 +50,7 @@ export function CaseListTable({
   onOpen: (id: string) => void
 }) {
   return (
-    <div className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
+    <div data-scroll-restoration-id="catalog-list" className={listScrollClass}>
       <Table
         ref={tableRef}
         tabIndex={-1}
@@ -50,7 +64,7 @@ export function CaseListTable({
           <col className="w-[100px]" />
           <col className="w-[96px]" />
         </colgroup>
-        <TableHeader>
+        <TableHeader className={listHeadClass}>
           <TableRow>
             <TableHead scope="col">TC</TableHead>
             <TableHead scope="col">분류</TableHead>
@@ -59,7 +73,7 @@ export function CaseListTable({
             <TableHead scope="col">수정</TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody>
+        <TableBody onFocus={revealFocusedRow}>
           {items.map((item) => (
             <TableRow key={item.id}>
               <TableHead scope="row" className="h-auto py-2 align-middle font-normal whitespace-normal">
@@ -133,14 +147,14 @@ export function ToolListTable({
   onOpen: (id: string) => void
 }) {
   return (
-    <div className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
+    <div data-scroll-restoration-id="catalog-list" className={listScrollClass}>
       <Table aria-labelledby={catalogListTitleId} className="min-w-[600px] table-fixed">
         <colgroup>
           <col className="w-[320px]" />
           <col />
           <col className="w-[104px]" />
         </colgroup>
-        <TableHeader>
+        <TableHeader className={listHeadClass}>
           <TableRow>
             <TableHead scope="col">이름</TableHead>
             <TableHead scope="col">용도</TableHead>
@@ -149,7 +163,7 @@ export function ToolListTable({
             </TableHead>
           </TableRow>
         </TableHeader>
-        <TableBody>
+        <TableBody onFocus={revealFocusedRow}>
           {items.map((tool) => (
             <TableRow key={tool.id} className="h-10">
               <TableHead scope="row" className="py-2 align-middle font-normal whitespace-normal">
