@@ -151,6 +151,16 @@ test.each([
   await waitFor(() => expect(router.state.location.pathname).toBe('/'))
 })
 
+test('사이드바에서 떠나기를 고르면 누른 링크에 초점이 남는다', async () => {
+  const { input, router } = show(`/tools/new?project=${project.key}`)
+  await input.type(await screen.findByLabelText('이름'), '새 이름')
+  const home = screen.getByRole('link', { name: '홈' })
+  await input.click(home)
+  await input.click(await screen.findByRole('button', { name: '떠나기' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+  await waitFor(() => expect(home).toHaveFocus())
+})
+
 // 뒤로 가기와 새로고침은 메모리 기록이 막지 않아 브라우저 기록으로 확인한다.
 test('만들기 화면은 입력한 뒤 뒤로 가기와 새로고침을 막는다', async () => {
   window.history.replaceState(null, '', `/tools?project=${project.key}`)

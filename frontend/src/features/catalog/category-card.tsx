@@ -110,7 +110,7 @@ function RowButton({
 }
 
 export interface CategoryCardHandle {
-  closeDialogForLeave: () => HTMLElement | null
+  closeDialogForLeave: () => HTMLElement | (() => HTMLElement | null) | null
 }
 
 /** 관리자 프로젝트 상세의 TC 분류 관리. 프로젝트 이름과 테스트 대상의 입력은 건드리지 않는다. */
@@ -156,6 +156,7 @@ export function CategoryCard({
   const refusalArea = useRef<HTMLDivElement>(null)
   const pendingFocus = useRef<FocusTarget | null>(null)
   const closedForLeave = useRef(false)
+  const afterLeaveRemoval = useRef<FocusTarget | null>(null)
   const scrolled = useRef(false)
   const hash = useLocation({ select: (location) => location.hash })
   /** 따로 들고 있던 이름과 사용 수를 버리고, 열린 창과 입력을 닫는다. */
@@ -199,7 +200,7 @@ export function CategoryCard({
       if (removal) {
         closedForLeave.current = true
         setRemoval(null)
-        return focusElement({ id: removal.item.id, control: 'delete' })
+        return () => focusElement(afterLeaveRemoval.current ?? { id: removal.item.id, control: 'delete' })
       }
       if (switching) {
         closedForLeave.current = true
@@ -390,7 +391,11 @@ export function CategoryCard({
     setRemovalError('')
     const done = () => {
       if (draft?.id === item.id) setDraft(null)
-      if (!closedForLeave.current) closeRemoval(afterRemoval(item.id, position))
+      const target = afterRemoval(item.id, position)
+      if (closedForLeave.current) {
+        afterLeaveRemoval.current = target
+        pendingFocus.current = target
+      } else closeRemoval(target)
     }
     try {
       const result = await deleteCategory(projectId, item.id, {
@@ -551,6 +556,7 @@ export function CategoryCard({
           <CatalogRefusalNotice error={listRefused ? list.error : refusal} />
         </div>
       )}
+      {!removal && !listRefused && removalError && <p role="alert">{removalError}</p>}
       {listRefused ? null : !list.data ? (
         list.isError && !list.isFetching ? (
           <div className="flex flex-wrap items-center gap-2">
@@ -622,6 +628,7 @@ export function CategoryCard({
                                   if (busy.current) return
                                   setRefusal(null)
                                   closedForLeave.current = false
+                                  afterLeaveRemoval.current = null
                                   setRemovalError('')
                                   setRemoval({ item, position: items.indexOf(item) })
                                 }}

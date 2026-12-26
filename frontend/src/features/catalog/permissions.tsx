@@ -107,7 +107,8 @@ function PermissionEditor({
     if (!missing && latest && document.activeElement === retryButton) {
       const needsSave =
         latest.role !== 'admin' &&
-        [...projectChanges].some(([id, checked]) => checked !== latest.projectIds.includes(id))
+        (accessError === accessConflict ||
+          [...projectChanges].some(([id, checked]) => checked !== latest.projectIds.includes(id)))
       const target = needsSave ? accessSave.current : heading.current
       target?.focus({ preventScroll: true })
     }

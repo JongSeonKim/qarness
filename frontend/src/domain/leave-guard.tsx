@@ -13,10 +13,10 @@ export function LeaveGuard({
   onStay,
 }: {
   dirty: boolean
-  onBlock?: () => HTMLElement | null
+  onBlock?: () => HTMLElement | (() => HTMLElement | null) | null
   onStay?: () => void
 }) {
-  const previous = useRef<HTMLElement | null>(null)
+  const previous = useRef<HTMLElement | (() => HTMLElement | null) | null>(null)
   const staying = useRef(false)
   useLayoutEffect(() => (dirty ? protectInput() : undefined), [dirty])
   const blocker = useBlocker({
@@ -49,7 +49,9 @@ export function LeaveGuard({
       <DialogContent
         onCloseAutoFocus={(event) => {
           event.preventDefault()
-          if (staying.current) returnFocus(previous.current)
+          const target = previous.current
+          if (staying.current) returnFocus(typeof target === 'function' ? target() : target)
+          else if (target instanceof HTMLElement && target.isConnected) target.focus({ preventScroll: true })
         }}
       >
         <DialogHeader>

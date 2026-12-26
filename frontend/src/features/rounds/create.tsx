@@ -357,7 +357,14 @@ function RoundForm({
           e.preventDefault()
       }}
     >
-      <LeaveGuard dirty={dirty} />
+      <LeaveGuard
+        dirty={dirty}
+        onBlock={() => {
+          if (!confirming) return null
+          setConfirming(false)
+          return runButton.current
+        }}
+      />
       <StickyFormHeader className="grid gap-2 py-1.5">
         <div className="flex flex-wrap items-center gap-2">
           <h1 ref={heading} tabIndex={-1} className="mr-auto min-w-0 text-lg leading-7 font-semibold outline-none">
