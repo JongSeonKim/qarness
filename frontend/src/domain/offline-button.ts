@@ -6,21 +6,22 @@ const still = {
   default: 'aria-disabled:hover:bg-primary',
   outline: 'aria-disabled:hover:bg-background',
   ghost: 'aria-disabled:hover:bg-transparent',
+  destructive: 'aria-disabled:hover:bg-destructive dark:aria-disabled:hover:bg-destructive/20',
 }
 
 /**
  * 서버 연결이 끊긴 것만으로 막힌 버튼이다. hover에 반응하지 않고, 누르면 끊김 띠로 초점이 간다.
  * 다른 사유로도 막힌 버튼에는 쓰지 않는다.
  */
-export function offlineButton(variant: keyof typeof still = 'default') {
+export function offlineButton(variant: keyof typeof still = 'default', noticeId = connectionNoticeId) {
   return {
     'aria-disabled': true,
-    'aria-describedby': connectionNoticeId,
+    'aria-describedby': noticeId,
     className: `cursor-default aria-disabled:opacity-50 aria-disabled:active:translate-y-0 ${still[variant]}`,
     onClick: (event: MouseEvent) => {
       // 버튼 모양의 링크도 옮겨 가지 않는다.
       event.preventDefault()
-      document.getElementById(connectionNoticeId)?.focus()
+      document.getElementById(noticeId)?.focus()
     },
   }
 }

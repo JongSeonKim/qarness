@@ -2,12 +2,15 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
-import { withAccessBlocked } from '@/api/access-blocked'
-import { AccountError, createUser, disableUser, reactivateUser, reissuePassword, users } from '@/api/accounts'
+import { AccountError, createUser, disableUser, reactivateUser, reissuePassword } from '@/api/accounts'
 import { projectList } from '@/api/catalog'
 import type { TemporaryPassword, User } from '@/api/schema.gen'
+import { userRoster } from '@/api/user-roster'
 import { useAccessBlocked } from '@/domain/access-blocked'
+import { ConnectionNotice } from '@/domain/connection-notice'
 import { useEnvironment } from '@/domain/environment-context'
+import { offlineButton } from '@/domain/offline-button'
+import { retryRead } from '@/domain/retry-read'
 import { roleLabel } from '@/domain/role-label'
 import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
@@ -106,8 +109,9 @@ const rosterReadFailure = '사용자 목록을 불러오지 못했습니다.'
 
 export function Users({ userId, refreshSession }: { userId: string; refreshSession: () => Promise<void> }) {
   const queryClient = useQueryClient()
-  const queryKey = ['users', userId] as const
-  const roster = useQuery({ queryKey, queryFn: withAccessBlocked(({ signal }) => users(signal)), retry: false })
+  const rosterOptions = userRoster(userId)
+  const { queryKey } = rosterOptions
+  const roster = useQuery(rosterOptions)
   const { blocked, refusal } = useAccessBlocked(queryKey, roster)
   const { disconnected } = useEnvironment()
   const [intent, setIntent] = useState<Intent | null>(null)
@@ -126,6 +130,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   const heading = useRef<HTMLHeadingElement>(null)
   const emailInput = useRef<HTMLInputElement>(null)
   const emailErrorId = useId()
+  const dialogNoticeId = useId()
   const { resetResult, allowClose, onInteractOutside, result } = useSecretResult(intent?.type === 'result', pendingRef)
   const projectPrefix = useId()
 
@@ -236,6 +241,10 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!intent || intent.type === 'result' || pendingRef.current) return
+    if (disconnected) {
+      document.getElementById(dialogNoticeId)?.focus()
+      return
+    }
     const current = intent
     if (current.type === 'confirm' && current.rejection) setIntent({ ...current, rejection: null })
     pendingRef.current = true
@@ -282,7 +291,11 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
           사용자
         </h1>
         {rows && (
-          <Button data-focus="create" onClick={() => openFrom('create', { type: 'create' })}>
+          <Button
+            data-focus="create"
+            onClick={() => openFrom('create', { type: 'create' })}
+            {...(disconnected ? offlineButton() : undefined)}
+          >
             사용자 만들기
           </Button>
         )}
@@ -298,7 +311,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
         <RetryError
           message={rosterReadFailure}
           busy={roster.isFetching}
-          onRetry={() => void roster.refetch({ cancelRefetch: false })}
+          onRetry={({ currentTarget }) => void retryRead(currentTarget, heading.current, roster.refetch)}
         />
       ) : null}
       {rows && (
@@ -357,6 +370,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                                 rejection: null,
                               })
                             }
+                            {...(disconnected ? offlineButton('outline') : undefined)}
                           >
                             암호 재설정
                           </Button>
@@ -375,6 +389,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                               rejection: null,
                             })
                           }
+                          {...(disconnected ? offlineButton('outline') : undefined)}
                         >
                           {user.status === 'active' ? '비활성화' : '재활성화'}
                         </Button>
@@ -423,6 +438,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                     이메일을 입력하면 첫 로그인용 임시 암호가 발급됩니다.
                   </DialogDescription>
                 </DialogHeader>
+                <ConnectionNotice id={dialogNoticeId} />
                 <form onSubmit={submit}>
                   <DialogBody>
                     <div className="grid gap-2">
@@ -473,7 +489,12 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                     <p className="text-muted-foreground text-xs leading-4">사용자 역할로 생성합니다.</p>
                     {error && <p role="alert">{error}</p>}
                   </DialogBody>
-                  <ConfirmFooter pending={pending} pendingRef={pendingRef} label="만들기" />
+                  <ConfirmFooter
+                    pending={pending}
+                    pendingRef={pendingRef}
+                    label="만들기"
+                    offlineNoticeId={disconnected ? dialogNoticeId : undefined}
+                  />
                 </form>
               </>
             ) : (
@@ -487,6 +508,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                         : confirmMeta[intent.action].title}
                   </DialogTitle>
                 </DialogHeader>
+                <ConnectionNotice id={dialogNoticeId} />
                 <form onSubmit={submit}>
                   <DialogBody className="[overflow-wrap:anywhere]">
                     <ConfirmDescription intent={intent} />
@@ -505,6 +527,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                     label={final ? undefined : confirmMeta[intent.action].submit}
                     destructive={intent.action !== 'reactivate'}
                     disabled={rejection === 'targetDisabled'}
+                    offlineNoticeId={disconnected ? dialogNoticeId : undefined}
                   />
                 </form>
               </>

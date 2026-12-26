@@ -1,4 +1,5 @@
 import { Clock, InboxIcon, TriangleAlert } from 'lucide-react'
+import type { MouseEventHandler } from 'react'
 
 import { AccountError } from '@/api/accounts'
 import type { ProjectView } from '@/api/schema.gen'
@@ -30,7 +31,15 @@ const failureTitles = {
   projects: '프로젝트 목록을 불러오지 못했습니다.',
 }
 
-export function RefreshFailure({ area, busy, retry }: { area: 'list' | 'detail'; busy: boolean; retry: () => void }) {
+export function RefreshFailure({
+  area,
+  busy,
+  retry,
+}: {
+  area: 'list' | 'detail'
+  busy: boolean
+  retry: MouseEventHandler<HTMLButtonElement>
+}) {
   return <RetryError message={failureTitles[area]} busy={busy} onRetry={retry} />
 }
 

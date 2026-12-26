@@ -11,6 +11,7 @@ import { verdictLabels } from '@/domain/attempt-state'
 import { useEnvironment } from '@/domain/environment-context'
 import { useFollowProject } from '@/domain/live-context'
 import { PreviousPcNotice } from '@/domain/previous-pc-notice'
+import { retryRead } from '@/domain/retry-read'
 import { Button } from '@/ui/button'
 import { formatDateTime, formatLongDate } from '@/ui/date-time'
 import { EmptyNotice } from '@/ui/empty-notice'
@@ -240,7 +241,7 @@ export function HomeDashboard({ user, project }: Scope) {
             <RetryError
               message={readFailure}
               busy={query.isFetching}
-              onRetry={() => void query.refetch({ cancelRefetch: false })}
+              onRetry={({ currentTarget }) => void retryRead(currentTarget, title.current, query.refetch)}
             />
           )}
           {view.inbox && <ActionCard inbox={view.inbox} />}

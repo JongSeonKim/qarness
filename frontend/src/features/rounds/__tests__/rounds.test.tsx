@@ -442,6 +442,11 @@ test.each(['/rounds', '/rounds/12'])('%s 재조회가 실패하면 기존 결과
   await screen.findByText('프로젝트 또는 회차를 찾을 수 없습니다.')
   expect(screen.queryByText(content)).toBeNull()
   expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull()
+
+  server.use(http.get(path + '/execution-view', () => refusal('UNAVAILABLE', 503)))
+  await act(() => queryClient.invalidateQueries({ queryKey: ['rounds'] }))
+  expect(screen.getByText('프로젝트 또는 회차를 찾을 수 없습니다.')).toBeVisible()
+  expect(screen.queryByText(content)).toBeNull()
 })
 
 test.each([

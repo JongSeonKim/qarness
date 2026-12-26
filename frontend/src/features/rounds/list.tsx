@@ -10,6 +10,7 @@ import { useEnvironment } from '@/domain/environment-context'
 import { useListFocus } from '@/domain/list-focus'
 import { useFollowProject } from '@/domain/live-context'
 import { offlineButton } from '@/domain/offline-button'
+import { retryRead } from '@/domain/retry-read'
 import { noWrite } from '@/domain/round-messages'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
@@ -133,13 +134,13 @@ export function RoundList({
   }
   const config = roundList(user, project.id, q, filter)
   const query = useQuery(config)
-  const { blocked } = useAccessBlocked(config.queryKey, query)
+  const { blocked, refusal } = useAccessBlocked(config.queryKey, query)
   useFollowProject(blocked ? null : project.id, query.data, query.isFetchedAfterMount)
   const { linkRefs, searchInputRef, rememberClicked } = useListFocus(query.data, query.isSuccess && !query.isFetching)
   const held = useHeldRow(user, project.id, q, filter, query.data?.rounds, query.dataUpdatedAt)
   const search = { project: project.key, q: q || undefined, filter }
   const { disconnected } = useEnvironment()
-  if (blocked) return <Refusal error={query.error} />
+  if (blocked) return <Refusal error={refusal} />
   const rows = held.shown
   return (
     <>
@@ -203,7 +204,9 @@ export function RoundList({
             <RefreshFailure
               area="list"
               busy={query.isFetching}
-              retry={() => void query.refetch({ cancelRefetch: false })}
+              retry={({ currentTarget }) =>
+                void retryRead(currentTarget, currentTarget.closest<HTMLElement>('[data-round-screen]'), query.refetch)
+              }
             />
           )
         ))}
@@ -400,7 +403,7 @@ export function RoundDetail({ user, project, no, id, run }: Scope & { no: string
                 <RefreshFailure
                   area="detail"
                   busy={query.isFetching}
-                  retry={() => void query.refetch({ cancelRefetch: false })}
+                  retry={({ currentTarget }) => void retryRead(currentTarget, heading.current, query.refetch)}
                 />
               )}
             </>
