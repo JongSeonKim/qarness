@@ -105,6 +105,7 @@ class Attempt(WireOutput):
     requester_name: EmailOutput
     step_done: int
     step_total: int
+    requested_at: UtcOutput
     started_at: UtcOutput | None
     version: int
     wait_reason: TcWaitReason | SkipJsonSchema[None] = None
