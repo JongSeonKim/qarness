@@ -229,7 +229,7 @@ export const StepEditor = forwardRef<StepEditorHandle, StepEditorProps>(function
           local
           undo={(button) => {
             if (undoToast.current !== id) return
-            // 토스트가 기억한 자리로 초점을 돌리기 전에 버튼에서 초점을 뺀다.
+            // 토스트가 기억한 위치로 초점을 복원할 수 있도록 먼저 버튼에서 초점을 뺀다.
             button.blur()
             dismissUndo()
             resetDrag()

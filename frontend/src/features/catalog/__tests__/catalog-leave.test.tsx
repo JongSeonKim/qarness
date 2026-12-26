@@ -141,7 +141,6 @@ test.each([
   server.use(http.get(endpoint('/projects'), () => HttpResponse.json([project, projectB])))
   const { input, router } = show(`${route}?project=${project.key}`)
   await input.type(await screen.findByLabelText('이름'), '새 이름')
-  // 뒤로·앞으로 가기처럼 같은 화면의 주소만 바뀐다.
   act(() => {
     void router.navigate({ to: route, search: { project: projectB.key } })
   })

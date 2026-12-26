@@ -1,4 +1,3 @@
-// S6·S7·S8이 같이 쓰는 상태·판정 표시다. 진행 중인 것은 아이콘과 글자로, 끝난 결과는 배지로 보인다.
 import { CircleCheck, Clock, Play, Square, TriangleAlert } from 'lucide-react'
 
 import type { Attempt, VerdictCode } from '@/api/schema.gen'
@@ -40,7 +39,6 @@ export function StatusMark({ attempt }: { attempt: Attempt }) {
   return <StateMark state={attemptState(attempt)} />
 }
 
-/** 사람이 확인해야 하는 것을 알리는 줄이다. */
 export function ActionLine({ text, silent }: { text: string; silent?: boolean }) {
   return (
     <p className="text-warning-foreground flex items-center gap-1 text-xs leading-4 font-medium">

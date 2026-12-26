@@ -1,4 +1,3 @@
-// 증거 탭과 단계 탭의 펼친 단계가 함께 쓰는 파일 목록이다.
 import { Fragment } from 'react'
 
 import type { Step } from '@/api/schema.gen'
@@ -13,7 +12,6 @@ export function EvidenceList({
   open,
 }: {
   steps: Step[]
-  /** 여러 단계를 한 목록에 보일 때 줄마다 「{n}단계」를 둔다. */
   numbered?: boolean
   open: (evidenceId: string) => void
 }) {

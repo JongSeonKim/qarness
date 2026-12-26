@@ -24,6 +24,5 @@ export function isCatalogAccessDenied(error: unknown) {
 
 export function isMissingCatalogItem(error: unknown, revision?: number) {
   if (!(error instanceof AccountError)) return false
-  // 저장 버전 조회의 404는 저장 버전 안내를 사용한다.
   return error.status === 422 || (error.status === 404 && revision === undefined)
 }

@@ -1,4 +1,3 @@
-// 종료를 확인하지 못한 실행의 「PC 확인 필요」 상자와, 기록만 중단으로 바꾼 뒤의 안내다.
 import type { ReactNode } from 'react'
 
 import type { Cleanup, RunDetail } from '@/api/schema.gen'
@@ -31,9 +30,7 @@ export function ExitBox({
   action,
 }: {
   notice: ExitNotice
-  /** 기록만 바꿀 수 없는 사유다. 바꿀 수 있으면 null이다. */
   deniedReason: string | null
-  /** 「기록만 중단으로 바꾸기」 버튼이다. */
   action: ReactNode
 }) {
   return (
@@ -54,7 +51,6 @@ export function ExitBox({
   )
 }
 
-/** 기록만 중단으로 바꾼 시도의 안내다. PC에서 종료를 확인하기 전에는 경고다. */
 export function CleanedBox({ detail, record }: { detail: RunDetail; record: Cleanup }) {
   const pc = detail.deviceName ?? 'PC'
   const { preservedCount, exitConfirmedAt } = record

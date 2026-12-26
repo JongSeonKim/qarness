@@ -13,7 +13,6 @@ import type { RevisionSearch, ToolListSearch } from './revision-search'
 
 export const catalogListTitleId = 'catalog-list-title'
 
-/** 본인이 바꾼 값을 가려내는 TC와 최근 실행의 ID다. */
 function latestIds(runs: LatestRuns, tcId: string) {
   const run = typeof runs === 'string' ? undefined : runs.get(tcId)
   return run ? [tcId, run.runId] : [tcId]

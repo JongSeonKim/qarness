@@ -1,4 +1,3 @@
-// S6 선택 실행의 확인 창이다. 창을 열 때 읽은 회차와 프로필을 보이고, 그 값을 요청에 실어 보낸다.
 import { useQueryClient } from '@tanstack/react-query'
 import { cn } from 'cn'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -38,7 +37,6 @@ import {
 } from './run-rules'
 import { Loading, type Scope } from './screen'
 
-/** 창을 연 때 읽은 값이다. 프로필이 바뀌어 다시 읽어도 `row`는 그대로다. */
 interface Snapshot {
   row: RoundDetailRow
   view: EnvironmentView
@@ -65,11 +63,10 @@ export function RunDialog({
 }: Scope & {
   row: RoundDetailRow
   selected: string[]
-  /** 선택 도구줄의 「실행」이다. 한 건 실행은 다른 TC의 선택을 바꾸지 않는다. */
   fromSelection: boolean
   refresh: () => Promise<{ data?: RoundDetailRow; isError: boolean }>
   close: () => void
-  /** 대기열에 들어간 시도다. 창을 닫기 전에 알린다. */
+  // 확인 창을 닫으면 초점이 돌아가므로 그 전에 접수된 시도를 알려야 한다.
   accept: (items: BatchResultItem[]) => void
   restore: () => void
 }) {
@@ -115,7 +112,7 @@ export function RunDialog({
   const cases = (snapshot?.row.cases ?? []).filter((tc) => targets.includes(tc.tcId))
   const ready = cases.filter((tc) => !inFlight(tc))
   const narrows = ready.some(hasFailed) && ready.some((tc) => !hasFailed(tc))
-  // 접수 순서는 회차 순서다. 창의 목록만 FAIL, 나머지 실행할 TC, 대기·실행 중인 TC 순서다.
+  // 접수 순서는 회차 순서이므로 확인 창에 표시할 목록만 정렬한다.
   const included = failedOnly ? ready.filter(hasFailed) : ready
   const rank = (tc: (typeof cases)[number]) => (inFlight(tc) ? 2 : hasFailed(tc) ? 0 : 1)
   const rows = cases
@@ -140,7 +137,6 @@ export function RunDialog({
   const wait = snapshot && !block ? waitSentence(snapshot.view, snapshot.choice) : null
   const writable = row.canWriteRounds
   const disabled = failed || !snapshot?.seen || !!block || !included.length || disconnected || !writable
-  // 거절 안내가 같은 사유를 말하면 한 번만 적는다.
   const repeated = !!block && block.text === refusal?.text
   const blockId = repeated ? 'run-dialog-refusal' : 'run-dialog-block'
 
@@ -168,7 +164,6 @@ export function RunDialog({
       if (outcome.kind === 'left' || tabUser() !== user) return
       if (outcome.kind === 'settled') {
         const codes = outcome.items.map((item) => item.error?.code)
-        // PC나 서버 상태 때문에 하나도 받지 않았으면 창에 남긴다.
         if (activeRef.current && codes.every((code) => code && environmentRefusals.has(code))) {
           const current = await freshEnvironment(client, user)
           const reason = itemReason(

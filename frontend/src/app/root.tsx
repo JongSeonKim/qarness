@@ -33,12 +33,11 @@ const unsentNotices: Record<UnsentAction, string> = {
   create: '만들지 못했습니다. 다시 시도하세요.',
 }
 
-/** 만료로 보내지 못한 쓰기를 알린다. */
 function notifyUnsent() {
   takeUnsent()?.forEach((action, id) => toast(unsentNotices[action], { id }))
 }
 
-/** 덮은 화면 밖에서 마지막으로 초점을 받은 자리다. 저장하며 잠긴 칸은 초점을 잃으므로 받을 때마다 기억한다. */
+// 저장 중 잠긴 칸은 초점을 잃을 수 있어 화면을 덮기 전에 마지막 위치를 기억한다.
 function useLastFocused() {
   const last = useRef<HTMLElement>(null)
   useEffect(() => {
@@ -119,7 +118,6 @@ export function Root() {
     session.data?.state === 'full' &&
     (!!session.data.ended || isUnreachable(session.error) || session.error instanceof SessionErrorDuringEdit)
   const current = !session.isPending && (!session.isError || keepScreen) ? session.data : undefined
-  // 세션의 계정이 이 탭의 계정과 다르면 비공개 화면을 열지 않는다.
   const cover = current?.state === 'full' ? current.ended : undefined
   const ended = cover !== undefined
   const user = current?.state === 'full' && (cover === 'expired' || tabUser() === current.user.id) ? current.user : null
@@ -151,7 +149,6 @@ export function Root() {
       setAccessUnread(false)
     }
   }, [confirming])
-  // 로그인은 됐지만 세션이나 권한을 읽지 못했다.
   const unread = confirming ? accessUnread : session.isError && !!user && tabUser() === user.id
   const covered = useRef(false)
   useEffect(() => {

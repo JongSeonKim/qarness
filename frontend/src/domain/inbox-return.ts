@@ -1,8 +1,7 @@
-// 받은 일에서 연 실행 상세가 돌아갈 곳이다. 방문 기록에만 담아, 새 탭이나 주소로 바로 연 상세에는 없다.
+// 새 탭이나 직접 연 상세에서 받은 일로 돌아가지 않도록 방문 기록에만 담는다.
 export interface InboxOrigin {
   tab?: 'snoozed' | 'done'
   item: string
-  /** 그 항목이 가리키는 TC다. */
   tcKey: string
 }
 

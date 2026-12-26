@@ -48,7 +48,6 @@ function Profiles({ view, selected }: { view: EnvironmentView; selected?: string
     .sort((left, right) => order[left.kind] - order[right.kind])
   const showUsage = visible.some((profile) => profile.kind !== 'custom' || profile.value.memo.trim())
 
-  // 끊긴 동안에는 편집으로 가는 바로가기를 막는다.
   function guard(event: MouseEvent) {
     if (blockWrite()) event.preventDefault()
   }
@@ -150,7 +149,6 @@ function Profiles({ view, selected }: { view: EnvironmentView; selected?: string
 
 function ProfileSheet({ view, selected }: { view: EnvironmentView; selected?: string }) {
   const route = useSheetRoute('/environment/profiles')
-  // 닫히는 동안에도 마지막으로 연 내용을 둔다.
   const [shown, setShown] = useState(selected)
   if (selected && selected !== shown) setShown(selected)
   const found = view.profiles.find((profile) => profile.profileId === shown)
@@ -161,7 +159,7 @@ function ProfileSheet({ view, selected }: { view: EnvironmentView; selected?: st
   // 저장 시각은 응답에 없어 이 화면에서 저장한 때를 적는다.
   const [savedAt, setSavedAt] = useState<Record<string, string>>({})
   const [created, setCreated] = useState<string | null>(null)
-  // 새로 만든 직후의 초점은 한 번만 옮긴다. 닫았다가 다시 열면 시트 제목에 둔다.
+  // 생성 직후의 초점 이동을 반복하면 다시 연 시트의 제목에서 초점을 빼앗는다.
   if (!selected && created !== null) setCreated(null)
   const sending = useRef(false)
 

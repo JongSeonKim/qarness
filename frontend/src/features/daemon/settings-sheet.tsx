@@ -1,4 +1,3 @@
-// 프로바이더 상세와 프로필 편집이 함께 쓰는 오른쪽 시트다.
 import { type LucideIcon, XIcon } from 'lucide-react'
 import { type ReactNode, useRef } from 'react'
 
@@ -18,7 +17,6 @@ export function SettingsSheet({
 }: {
   open: boolean
   onClose: () => void
-  /** 닫은 뒤 초점을 둘 연 항목이다. 없어졌으면 `fallbackFocusId`에 둔다. */
   returnFocusId: string
   fallbackFocusId: string
   children: ReactNode
@@ -39,8 +37,7 @@ export function SettingsSheet({
           const target = document.getElementById(returnFocusId) ?? document.getElementById(fallbackFocusId)
           target?.focus()
         }}
-        // Esc는 맨 위 창 하나만 닫는다. 확인 창이 위에 있으면 시트는 그대로 둔다.
-        // 한글을 조합하는 중의 Esc는 조합을 거두는 키다.
+        // 한글 조합 중 Esc는 조합을 취소한다. 확인 창이 열려 있을 때는 뒤의 시트까지 닫히면 안 된다.
         onEscapeKeyDown={(event) => {
           if (event.isComposing || document.querySelector('[data-slot="dialog-content"][data-state="open"]'))
             event.preventDefault()
@@ -61,9 +58,7 @@ export function SheetHead({
 }: {
   icon: LucideIcon
   title: string
-  /** 저장 중이라 닫지 않는다. */
   locked?: boolean
-  /** 위에 확인 창이 있다. 끊김은 그 창의 안내만 읽힌다. */
   covered?: boolean
   onClose: () => void
 }) {

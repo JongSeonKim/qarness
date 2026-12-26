@@ -7,12 +7,10 @@ import { Button } from '@/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/ui/tooltip'
 
 const GAP = 4
-/** 한 줄 밖을 자르면서도 3px 초점 테두리는 남기는 여백. 같은 크기의 음수 여백으로 자리는 그대로 둔다. */
+// 한 줄 밖을 잘라도 초점 테두리가 보이도록 여백을 남긴다.
 const RING = 3
-/** 목록·선택 표·상세의 분류 태그. 공용 Badge 기본값과 달리 투명 바탕과 22px 높이를 쓴다. */
 const TAG =
   'h-[22px] min-w-0 max-w-full shrink border-border bg-transparent px-2 py-0.5 text-xs leading-4 font-medium text-foreground'
-/** +N은 24px 높이의 ghost 버튼이고 좌우 여백만 5px로 둔다. */
 const MORE = 'px-[5px] tabular-nums'
 
 function CategoryTag({
@@ -27,7 +25,7 @@ function CategoryTag({
   )
 }
 
-/** 화면의 확대·축소 변환(창 열림)에 영향받지 않는 소수점 배치 폭. `getBoundingClientRect`는 변환한 값을 준다. */
+// 창이 열리는 동안 getBoundingClientRect는 축소된 폭을 돌려주므로 변환 전의 배치 폭을 잰다.
 function layoutWidth(element: Element) {
   return parseFloat(getComputedStyle(element).width) || 0
 }
@@ -49,7 +47,6 @@ function Tag({ name, truncated }: { name: string; truncated: boolean }) {
   )
 }
 
-/** 목록 칸 한 줄에 들어가는 만큼만 분류를 보이고, 나머지는 +N과 전체 이름 툴팁으로 알린다. */
 export function CategoryTags({ categories }: { categories: readonly { id: string; name: string }[] }) {
   const names = sortCategories(categories).map((item) => ({ id: item.id, name: categoryLabel(item.name) }))
   const line = useRef<HTMLDivElement>(null)
@@ -66,7 +63,6 @@ export function CategoryTags({ categories }: { categories: readonly { id: string
       const width = Math.max(0, (container ? layoutWidth(container) : 0) - RING * 2)
       const items = [...(sizes.current?.children ?? [])].map(layoutWidth)
       const more = items.pop() ?? 0
-      // 폭을 잴 수 없는 곳에서는 모두 보인다.
       if (!width || !items.length) return
       let used = 0
       let shown = 0
@@ -127,7 +123,6 @@ export function CategoryTags({ categories }: { categories: readonly { id: string
   )
 }
 
-/** 상세처럼 모든 분류를 줄바꿈해 보이는 자리. */
 export function CategoryBadges({ categories }: { categories: readonly { id: string; name: string }[] }) {
   return (
     <div className="flex min-w-0 flex-col gap-2">

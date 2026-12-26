@@ -1,5 +1,4 @@
-// 일괄 실행 접수를 보내고 결과를 안내로 바꾼다. 화면을 옮겨도 결과를 잃지 않게 계정·회차별로 쿼리 캐시에 둔다.
-// 계정이 바뀌면 캐시와 함께 사라진다.
+// 이동 후에도 접수 결과를 확인하고 계정을 바꾸면 함께 지울 수 있도록 계정과 회차별로 캐시에 둔다.
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
@@ -29,7 +28,6 @@ export interface RunRequest {
   tcKeys: Record<string, string>
   profile: RejectedProfile
   accountTargets: string[]
-  /** 선택 실행이 접수되면 거절된 것을 빼고 선택을 풀 TC다. 보내지 않은 TC도 든다. */
   release?: string[]
 }
 
@@ -40,7 +38,6 @@ export interface RejectedGroup {
   code: string
 }
 
-/** 표 위에 사용자가 닫을 때까지 남는 안내다. */
 export interface RunNotice {
   title: string
   groups: RejectedGroup[]
@@ -48,9 +45,7 @@ export interface RunNotice {
 
 export interface RunState {
   selected: string[]
-  /** 마지막으로 결과를 선택에 반영한 요청의 키다. 바뀌면 범위 선택의 기준을 지운다. */
   settledKey: string | null
-  /** 접수 결과를 아직 모르는 요청이다. */
   pending: RunRequest | null
   sending: boolean
   notice: RunNotice | null
@@ -60,7 +55,7 @@ export type RunOutcome =
   | { kind: 'settled'; items: BatchResultItem[] }
   | { kind: 'unknown' }
   | { kind: 'refused'; code: string; status: number }
-  /** 계정이 바뀌었거나 세션이 끝났다. 받은 쪽은 아무것도 읽거나 알리지 않는다. */
+  // 이전 계정의 결과로 새 계정의 화면을 갱신하거나 알림을 띄우면 안 된다.
   | { kind: 'left' }
 
 const empty: RunState = { selected: [], settledKey: null, pending: null, sending: false, notice: null }
@@ -87,7 +82,6 @@ export function useRunState(user: string, round: string) {
   }
 }
 
-/** 확인 창에서 본 프로필로 새 접수 요청을 만든다. 요청 키와 TC별 키는 여기서 한 번 정한다. */
 export function newRunRequest({
   seen,
   items,
@@ -111,7 +105,6 @@ function settled(items: BatchResultItem[]) {
   return items.every((item) => item.state !== 'pending')
 }
 
-/** 남아 있는 결과만 돌려준다. 읽지 못하거나 미결이 있으면 결과를 모르는 것이다. */
 async function recorded(key: string) {
   try {
     const result = await requestResult(key)
@@ -121,10 +114,7 @@ async function recorded(key: string) {
   }
 }
 
-/**
- * 요청을 보낸다. `resend`는 결과를 모르는 요청을 같은 키와 본문으로 다시 보내는 것이다.
- * 결과를 모르면 처리한 결과를 한 번 묻고, 그래도 모르면 `pending`에 남긴다. 새 키로는 다시 보내지 않는다.
- */
+// 첫 접수가 처리됐을 수 있어 결과를 모를 때도 요청 키와 TC별 키를 포함한 본문을 그대로 재사용한다.
 export async function sendRun(
   client: QueryClient,
   user: string,
@@ -164,7 +154,6 @@ export function rereadEnvironment(client: QueryClient, user: string) {
   if (tabUser() === user) void client.invalidateQueries({ queryKey: environmentQuery(user).queryKey })
 }
 
-/** 거절을 받은 뒤의 PC 상태다. 읽지 못하면 없다. */
 export async function freshEnvironment(client: QueryClient, user: string) {
   try {
     return await client.fetchQuery({ ...environmentQuery(user), staleTime: 0 })
@@ -173,13 +162,11 @@ export async function freshEnvironment(client: QueryClient, user: string) {
   }
 }
 
-/** 지금 선택에 `ids`를 더한다. 거절된 TC는 선택해 둔다. */
 function keptSelection(client: QueryClient, user: string, round: string, ids: string[]) {
   const current = client.getQueryData<RunState>(runKey(user, round))?.selected ?? []
   return [...new Set([...current, ...ids])]
 }
 
-/** 접수한 TC와 `release`는 선택에서 빼고, 추가하지 못한 TC는 선택해 둔 채 사유를 안내한다. */
 export async function presentResult(client: QueryClient, user: string, request: RunRequest, items: BatchResultItem[]) {
   const accepted = items.filter((item) => item.state === 'accepted')
   const rejected = items.filter((item) => item.state === 'rejected')
@@ -215,7 +202,6 @@ export async function presentResult(client: QueryClient, user: string, request: 
   updateRunState(client, user, request.roundId, { selected, notice: { title, groups }, settledKey: request.key })
 }
 
-/** 확인 창 없이 실행하지 못한 경우다. 보내기 전에 막혔으면 거절 코드가 없다. */
 export function presentRefusal(client: QueryClient, user: string, request: RunRequest, code?: string) {
   const title =
     code === 'PROFILE_CHANGED' || code === 'PROFILE_REQUIRED'
@@ -239,7 +225,6 @@ export function presentRefusal(client: QueryClient, user: string, request: RunRe
   })
 }
 
-/** 확인 창이 아닌 곳에서 보낸 요청의 결과를 알린다. */
 export async function sendAndPresent(
   client: QueryClient,
   user: string,
@@ -247,7 +232,7 @@ export async function sendAndPresent(
   reloadSession: () => Promise<string | null>,
   resend = false,
 ): Promise<BatchResultItem[] | undefined> {
-  // 화면이 다시 그려지기 전의 두 번째 누름은 캐시의 값으로 거른다.
+  // 다시 그리기 전에 두 번 누를 수 있어 캐시에서 전송 중인지 확인한다.
   if (resend && client.getQueryData<RunState>(runKey(user, request.roundId))?.sending) return undefined
   const outcome = await sendRun(client, user, request, reloadSession, resend)
   if (outcome.kind === 'settled') {

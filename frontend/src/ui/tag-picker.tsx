@@ -16,7 +16,6 @@ import {
 import { Button } from '@/ui/button'
 import { mainScrollSelector, revealErrorInMain, scrollPaddingTopOf } from '@/ui/main-scroll'
 
-/** 태그의 ×와 화살표. 잠긴 동안에는 누를 수 있다는 바탕, 커서, 눌림을 보이지 않는다. */
 const lockable =
   'cursor-pointer aria-disabled:cursor-default aria-disabled:hover:bg-transparent aria-disabled:active:not-aria-[haspopup]:translate-y-0'
 
@@ -29,7 +28,6 @@ export interface TagOption {
 export interface Tag {
   id: string
   label: string
-  /** 선택을 유지할 수 없는 이유. 태그에 함께 적고 오류 색으로 표시한다. */
   note?: string
 }
 
@@ -41,7 +39,6 @@ function composing(event: KeyboardEvent<HTMLInputElement>) {
   return event.nativeEvent.isComposing || event.keyCode === 229
 }
 
-/** 다음 줄이 일부 보이도록 줄 높이의 배수에 반 줄을 더한 높이로 맞춘다. */
 function listHeight(available: number) {
   const rows = Math.floor((Math.min(available, LIST_HEIGHT) - ROW_HEIGHT / 2) / ROW_HEIGHT)
   return Math.max(1, rows) * ROW_HEIGHT + ROW_HEIGHT / 2
@@ -118,7 +115,6 @@ export function TagPicker({
     setActiveId(null)
   }, [])
 
-  // 저장이 거절되면 목록을 닫고 오류와 함께 입력으로 돌아온다.
   useImperativeHandle(
     inputRef,
     () => ({
@@ -337,7 +333,6 @@ export function TagPicker({
                 </span>
               )
             })}
-            {/* 검색어 너비만큼만 자리를 차지해, 남은 폭을 넘을 때 다음 줄로 넘어간다. */}
             <span className="grid h-6 max-w-full min-w-1 flex-[1_0_auto]">
               <span aria-hidden="true" className="invisible overflow-hidden text-sm whitespace-pre [grid-area:1/1]">
                 {query || (tags.length ? '' : placeholder)}
@@ -397,7 +392,6 @@ export function TagPicker({
               place.up ? 'bottom-full mb-1' : 'top-full mt-1',
             )}
             onPointerDown={(event) => {
-              // 후보와 빈 곳을 눌러도 초점은 입력에 남는다. 링크는 눌러서 옮겨 갈 수 있다.
               if (!(event.target as Element).closest('a')) event.preventDefault()
             }}
           >

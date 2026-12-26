@@ -3,10 +3,8 @@ import { ActionLine } from '@/domain/attempt-marks'
 import { attemptState, checkPcLabel, stateLabels } from '@/domain/attempt-state'
 import { formatDate, formatDateTime } from '@/ui/date-time'
 
-/** 목록이 읽어 둔 TC별 최근 실행이다. 읽은 값이 없으면 읽는 중이거나 읽지 못한 것이다. */
 export type LatestRuns = Map<string, LatestRun> | 'loading' | 'failed'
 
-/** 판정이 있는 실행은 날짜만 둔다. 중단을 요청한 뒤의 단계는 목록에서 나누지 않는다. */
 function mark(run: LatestRun) {
   if (run.status === 'recorded') return null
   if (run.stopping) {

@@ -40,17 +40,12 @@ function Phase({ row }: { row: RoundView }) {
 }
 const filterLabels: Record<RoundFilter, string> = { in_progress: '진행 중', awaiting_review: '실행 끝남' }
 
-/** 초점이 있는 행을 마지막으로 본 값이다. */
 interface Held {
-  /** 그 행을 본 검색과 필터다. */
   conditions: string
   row: RoundView
 }
 
-/**
- * 상태 필터에서 벗어난 행도 초점이 있으면 초점이 나갈 때까지 남긴다.
- * 필터한 응답에는 그 행이 없어, 남긴 동안에는 필터 없는 목록에서 새 값을 읽는다.
- */
+// 필터에서 벗어난 행에 초점이 남아 있으면 필터 응답만으로는 그 행의 상태를 갱신할 수 없다.
 function useHeldRow(
   user: string,
   project: string,
@@ -71,11 +66,9 @@ function useHeldRow(
     // 지금의 필터 응답보다 먼저 읽어 둔 값은 마지막으로 본 값보다 옛것일 수 있다.
     const read = all.dataUpdatedAt >= readAt ? all.data?.rounds : undefined
     const row = read?.find((item) => item.roundId === held.row.roundId) ?? held.row
-    // 서버는 회차 번호가 큰 것부터 보낸다.
     shown = [...rows, row].sort((a, b) => b.roundNo - a.roundNo)
   }
 
-  /** 초점이 실제로 있는 행만 지금 보이는 값으로 잡는다. */
   function keep() {
     if (pressing.current) return
     const id = document.activeElement?.getAttribute('data-round')
@@ -104,7 +97,7 @@ function useHeldRow(
         const events = ['pointerup', 'pointercancel']
         const up = () => {
           release.current?.()
-          // 누름의 `click`까지 지난 뒤에 정한다.
+          // pointerup에서 행을 빼면 뒤따르는 click이 원래 대상에 닿지 않는다.
           window.setTimeout(() => {
             pressing.current = false
             latest.current()
@@ -312,7 +305,6 @@ export function RoundDetail({ user, project, no, id, run }: Scope & { no: string
   const refusal = useRef<HTMLDivElement>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const lockFocus = useLockFocus(`${row?.phase}/${row?.canWriteRounds}`, heading)
-  // 실행 상세의 주소로 바로 열었으면 초점은 상세 제목이 받는다.
   const [openedRun] = useState(run)
   useEffect(() => {
     if (row?.roundId && !openedRun) heading.current?.focus()

@@ -303,7 +303,6 @@ test('참조 Tool이 없는 TC와 여러 도구를 쓴 TC, 다른 해 수정일�
 
   const bareRow = (await screen.findByRole('link', { name: bareItem.name })).closest('tr')
   expect(bareRow).not.toBeNull()
-  // 참조 Tool과 최근 실행이 모두 없다.
   expect(within(bareRow!).getAllByText('—')).toHaveLength(2)
   expect(within(bareRow!).getByText(`${year - 1}. 12. 14.`)).toBeVisible()
 

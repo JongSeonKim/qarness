@@ -294,7 +294,6 @@ test('조회에 실패한 뒤 재시도하면 읽기 전용 목록과 생성 제
   expect(create).toHaveAccessibleDescription('회차를 만들 권한이 없습니다.')
 })
 
-/** 상단 경로의 「회차」에서 회차 목록으로 돌아간다. */
 async function backToList(input: ReturnType<typeof show>['input']) {
   await input.click(await screen.findByRole('button', { name: '현재 위치 회차 · 화면 전환' }))
   await input.click(await screen.findByRole('menuitem', { name: '회차' }))
@@ -515,7 +514,6 @@ test.each([
   failing = { status, code }
   roundChanged(project.id, row.roundId)
   expect(await screen.findByText(message)).toBeVisible()
-  // 거절되면 그 프로젝트의 신호를 더 받지 않는다. 다시 읽지 못한 것뿐이면 계속 받는다.
   await waitFor(() => expect(streams.current()?.url.searchParams.get('projectId')).toBe(continues ? project.id : null))
   // 구독을 바꿔 다시 연 연결의 읽기가 끝난 뒤부터 탭 복귀의 읽기를 센다.
   await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
@@ -553,7 +551,6 @@ test.each([
   returnToTab()
   expect(await screen.findByText(message)).toBeVisible()
 
-  // 목록의 답이 오기 전에도 읽어 둔 행을 보이지 않는다.
   held = holdRequest()
   act(() => router.history.back())
   await held.started
@@ -897,7 +894,6 @@ test('전체 선택은 보이는 TC만 고르고 풀며 숨은 선택을 두고 
   await input.clear(search)
   expect(box('QA-008 결제')).toBeChecked()
 
-  // 일부만 골랐을 때 누르면 보이는 TC를 모두 고른다.
   await input.click(all())
   expect(box('QA-009 검색')).toBeChecked()
   expect(dialog.getByText('TC 2개 선택')).toBeVisible()
@@ -937,7 +933,6 @@ test('TC 목록의 범위 선택은 가려진 TC와 추가됨 TC를 두고, 검�
   await input.clear(search)
   expect(box('QA-008 검색')).not.toBeChecked()
 
-  // 검색이 바뀌어 기준이 없으므로 누른 것만 푼다.
   await shiftClick('QA-007 결제 승인')
   expect(box('QA-009 결제 취소')).toBeChecked()
   expect(dialog.getByText('TC 1개 선택')).toBeVisible()

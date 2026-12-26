@@ -16,7 +16,6 @@ const messages: Record<string, string> = {
   UNAVAILABLE: '서버가 지금 저장할 수 없습니다. 잠시 뒤 다시 시도하세요.',
 }
 
-/** 서버가 답한 거절의 코드다. 답을 잃었으면 null이다. */
 export function refusalCode(error: unknown) {
   return error instanceof AccountError && !isUnreachable(error) ? error.code : null
 }
@@ -26,7 +25,6 @@ export function writeProblem(code: string | null) {
   return messages[code] ?? '요청을 완료하지 못했습니다. 최신 상태를 확인한 뒤 다시 시도하세요.'
 }
 
-/** 프로필과 프로바이더 저장이 함께 쓰는 요청 키와 다시 읽기다. */
 export function useSettingsWrite() {
   const { userId, reloadSession } = useEnvironment()
   const client = useQueryClient()
@@ -34,7 +32,7 @@ export function useSettingsWrite() {
   // 저장하는 사이 다른 탭에서 계정이 바뀌었다. 그 계정의 값을 이 계정의 조회에 읽어 오지 않는다.
   const switched = useRef(false)
 
-  /** 같은 내용을 다시 보내면 같은 키를 쓰고, 내용이 바뀌면 새 키를 쓴다. */
+  // 응답을 잃은 저장을 중복 처리하지 않도록 같은 내용으로 재시도할 때만 요청 키를 재사용한다.
   async function send<T>(content: unknown, write: (key: string) => Promise<T>) {
     const fingerprint = JSON.stringify(content)
     if (attempt.current?.fingerprint !== fingerprint) attempt.current = { fingerprint, key: crypto.randomUUID() }
@@ -53,7 +51,6 @@ export function useSettingsWrite() {
     }
   }
 
-  /** 칩, 현황, 홈이 함께 쓰는 조회를 다시 읽는다. 새로 읽지 못했으면 undefined다. */
   async function reread() {
     if (stale()) return undefined
     const { queryKey } = environmentQuery(userId)
@@ -63,7 +60,6 @@ export function useSettingsWrite() {
     return state && state.dataUpdateCount > before ? state.data : undefined
   }
 
-  /** 그사이 이 탭의 계정이 바뀌었으면 결과를 알리지 않는다. */
   const stale = () => switched.current || (tabUser() !== null && tabUser() !== userId)
 
   return { send, reread, stale }

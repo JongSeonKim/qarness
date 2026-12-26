@@ -19,7 +19,6 @@ function write(key: string, value: string | null) {
   }
 }
 
-/** 묻지 않고 다시 로그인하는 PC의 이름이다. 연결 알림에 적는다. null이면 지운다. */
 export function noteAutoSignIn(userId: string, name: string | null) {
   write(signInKey(userId), name)
 }
@@ -39,10 +38,8 @@ export function clearPcMarks(userId: string) {
   write(signInKey(userId), null)
 }
 
-// 요청마다의 기록이다. 새로 고치거나 주소를 다시 열어도 탭에 남는다.
 const requestKey = (userId: string, request: string) => `qarness-web:pairing:${userId}:${request}`
 
-/** `sent`는 이 탭이 승인을 보낸 요청, `left`는 결과를 읽고 연결 화면을 떠난 요청이다. */
 export function readRequestMark(userId: string, request: string) {
   return read(requestKey(userId, request)) as 'sent' | 'left' | null
 }

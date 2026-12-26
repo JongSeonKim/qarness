@@ -182,7 +182,6 @@ async function chooseProject(input: ReturnType<typeof userEvent.setup>, currentL
   await input.click(within(menu).getByRole('menuitemradio', { name: next.name }))
 }
 
-/** 읽어 둔 값이 1분 넘게 지난 것으로 본다. */
 function passOneMinute() {
   const later = Date.now() + 60_000
   vi.spyOn(Date, 'now').mockReturnValue(later)

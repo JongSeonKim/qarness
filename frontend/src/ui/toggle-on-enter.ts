@@ -1,6 +1,6 @@
 import type { KeyboardEvent } from 'react'
 
-/** Radix 체크칸이 무시하는 Enter도 Space처럼 선택을 켜고 끈다. 폼은 제출하지 않는다. */
+// Radix 체크박스는 Enter를 무시하므로 폼을 제출하지 않고 선택을 바꾸도록 직접 처리한다.
 export function toggleOnEnter(event: KeyboardEvent<HTMLButtonElement>) {
   if (event.key !== 'Enter') return
   event.preventDefault()

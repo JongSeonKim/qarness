@@ -24,7 +24,6 @@ export function HelpLink({ hash, label = '도움말 보기' }: { hash: string; l
   )
 }
 
-/** 지금 세션을 끝낸다. 주소는 그대로라 로그인하면 같은 연결 화면으로 돌아온다. */
 export function SwitchAccountLink({ signOut }: { signOut: () => Promise<void> }) {
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)

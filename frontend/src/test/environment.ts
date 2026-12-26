@@ -14,7 +14,6 @@ const provider: ProviderView = {
   checkedAt: null,
 }
 
-/** 연결한 PC가 없는 계정의 실행 환경이다. */
 export const noEnvironment: EnvironmentView = {
   connection: 'none',
   deviceId: null,
@@ -34,7 +33,6 @@ export const noEnvironment: EnvironmentView = {
   profiles: [],
 }
 
-/** 점검까지 마치고 연결된 PC다. 슬롯, 기기 기록, 프로바이더, 프로필은 시험이 정한다. */
 export const connectedEnvironment: EnvironmentView = {
   ...noEnvironment,
   connection: 'connected',
@@ -52,7 +50,6 @@ export const connectedEnvironment: EnvironmentView = {
 // 상단 칩이 모든 화면에서 읽으므로 화면을 그리는 시험은 이 응답을 둔다.
 export const environmentHandler = http.get('*/api/v1/console/me/daemon', () => HttpResponse.json(noEnvironment))
 
-/** 진행 중이거나 대기 중인 작업이 없는 합계다. */
 export const noWorkload: Workload = {
   view: 'summary',
   asOf: '2026-12-25T00:00:00Z',
@@ -67,5 +64,4 @@ export const noWorkload: Workload = {
   reserved: 0,
 }
 
-// 상단 칩이 모든 화면에서 읽는다.
 export const workloadHandler = http.get('*/api/v1/console/me/workload', () => HttpResponse.json(noWorkload))

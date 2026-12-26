@@ -1,17 +1,14 @@
-// `workload.changed`를 모아 지금 보이는 뷰 하나만 다시 읽는다.
 import type { Query, QueryClient } from '@tanstack/react-query'
 
 import type { WorkloadView } from '@/api/schema.gen'
 import type { StreamChange } from '@/api/stream'
 import { requireWorkload, restartWorkloadList, workloadKey, type WorkloadList } from '@/api/workload'
 
-/** 첫 신호부터 모으는 시간이다. 그래서 자동 읽기는 이 간격보다 잦지 않다. */
+// 신호가 계속 와도 조회가 밀리지 않도록 첫 신호부터 시간을 잰다.
 const gatherTime = 1_000
 
 interface Options {
-  /** 지금 읽을 수 있는지다. 끊겨서 다시 읽는 동안에는 미룬다. */
   ready: () => boolean
-  /** 조회를 다시 읽는다. 이미 읽는 중이면 그 답을 기다린다. */
   reread: (query: Query) => Promise<void>
 }
 
@@ -20,9 +17,8 @@ export function createWorkloadRefresh(client: QueryClient, user: string, { ready
   let reading = false
   let generation = 0
   let seq = 0
-  /** 합계가 달라지는 신호가 있었다. */
   let summary = false
-  /** 그 신호를 처음 받은 때 담고 있던 쪽 수다. */
+  // 신호를 모으는 동안 사용자가 페이지를 더 펼쳤는지 구분할 기준이다.
   let shownPages = 1
 
   const find = (view: WorkloadView) => client.getQueryCache().find({ queryKey: workloadKey(user, view), exact: true })
@@ -42,11 +38,9 @@ export function createWorkloadRefresh(client: QueryClient, user: string, { ready
     }
     const list = find('jobs')
     const shown = list?.isActive() ? list : find('summary')
-    // 모으거나 기다리는 사이에 읽은 값이 이미 이 신호를 담았으면 읽지 않는다.
     if (!shown?.isActive() || covers(shown, need)) return
     if (shown === list) {
-      // 작업의 구성이나 순서가 바뀌면 첫 페이지부터, 그 밖의 변경은 불러온 페이지를 그대로 읽는다.
-      // 신호 뒤에 「다음 작업 보기」를 눌렀으면 늘린 쪽까지 읽는다.
+      // 신호가 온 뒤 사용자가 더 펼친 페이지까지 초기화하면 방금 요청한 작업이 사라진다.
       if (totals && (held()?.pages ?? 1) <= shownPages) restartWorkloadList(client, user)
       return reread(shown)
     }
@@ -59,7 +53,7 @@ export function createWorkloadRefresh(client: QueryClient, user: string, { ready
     if (!ready()) return schedule()
     const current = generation
     reading = true
-    // 돌던 읽기는 끊지 않는다. 끝난 뒤 그 답이 담지 못한 신호를 한 번에 읽는다.
+    // 진행 중인 조회가 반영한 신호까지 다시 읽지 않도록 응답을 기다린 뒤 순번을 비교한다.
     await client.refetchQueries({ queryKey: ['workload', user], fetchStatus: 'fetching' }, { cancelRefetch: false })
     if (current !== generation) return
     const need = seq

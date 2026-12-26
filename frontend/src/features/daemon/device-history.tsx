@@ -32,11 +32,9 @@ export function DeviceHistory({
   onReopen,
 }: {
   view: EnvironmentView
-  /** 해제 창을 연 채 세션이 끝났다가 로그인하고 돌아왔다. */
   returned: boolean
   onReopen: () => void
 }) {
-  // 연결 상태 카드가 말하는 세대의 PC는 해제해도 윗줄에 남는다.
   const current = view.history.find((device) => device.generation === view.generation)
   const previous = view.history
     .filter((device) => device !== current && device.revokedAt !== null)
@@ -109,7 +107,6 @@ export function DeviceHistory({
   )
 }
 
-/** 지금 PC의 연결 해제 버튼, 확인 창, 결과 안내다. */
 function Disconnect({
   view,
   device,
@@ -121,13 +118,12 @@ function Disconnect({
   device: Device | undefined
   returned: boolean
   onReopen: () => void
-  /** 창을 닫은 뒤 버튼도 결과 안내도 없으면 초점을 둔다. */
   fallback: RefObject<HTMLHeadingElement | null>
 }) {
   const { userId, reloadSession, blockWrite } = useEnvironment()
   const { disconnected: showNotice, describedBy } = useServerConnection()
   const { send, reread, stale } = useSettingsWrite()
-  // 창에 보이는 PC다. 열어 둔 사이 조회가 바뀌어도 사용자가 확인한 PC와 세대로 보낸다.
+  // 창을 연 뒤 PC가 바뀌어도 사용자가 확인하지 않은 PC를 해제하면 안 된다.
   const [target, setTarget] = useState<Device | null>(null)
   const [problem, setProblem] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
@@ -143,12 +139,11 @@ function Disconnect({
   const disconnected = view.connection === 'disconnected' || revoked === device?.generation
   const canDisconnect = !disconnected && device?.canDisconnect === true
 
-  // 대신 해제하지 않고 다시 누르게 한다.
   useEffect(() => {
     if (returned) trigger.current?.focus()
   }, [returned])
 
-  // 창이 열린 채 화면이 내려갔고 서버가 이 탭의 세션을 끝냈다고 답한 뒤면, 로그인하고 돌아온 화면이 알린다.
+  // 해제 중 세션 만료로 화면이 사라지면 로그인 후 돌아온 화면에서만 알릴 수 있다.
   useEffect(
     () => () => {
       if (openRef.current && tabUser() === null) noteInterruptedDisconnect(userId)
@@ -180,7 +175,6 @@ function Disconnect({
     const { deviceId, generation } = target
     try {
       await send(['revoke', deviceId, generation], () => revokeDevice({ deviceId, expectedGeneration: generation }))
-      // 해제했으므로 다시 누를 것이 없다.
       openRef.current = false
       await reread()
       if (stale()) return close()
@@ -189,7 +183,6 @@ function Disconnect({
     } catch (error) {
       if (stale()) return close()
       if (isSessionExpired(error)) {
-        // 로그인 화면으로 바뀌지 않으면 창에 남는다.
         setProblem(loginLostMessage)
         await reloadSession().catch(() => null)
         return

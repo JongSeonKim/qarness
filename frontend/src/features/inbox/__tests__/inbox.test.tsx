@@ -39,14 +39,11 @@ function item(n: number, over: Partial<InboxItem> = {}): InboxItem {
 const stalled = (n: number, over: Partial<InboxItem> = {}) =>
   item(n, { kind: 'wait_stalled', abortCause: undefined, waitingCount: 2, ...over })
 
-/** 항목을 바꾸면 다음 조회부터 새 값을 보낸다. 쪽은 50건이다. */
 function serve(items: InboxItem[], forProject = project) {
   const state = {
     items,
     changes: [] as [string, InboxChange][],
-    /** 다음 조회를 실패시킨다. */
     failing: null as null | 'all' | 'next-page',
-    /** 다음 변경의 답이다. 없으면 바꾼다. */
     answer: null as null | 'resolved' | 404 | 500,
   }
   server.use(
@@ -347,7 +344,6 @@ test('받은 일에서 연 실행 상세는 닫으면 원래 탭과 항목으로
   }
 })
 
-/** 연 항목을 미루고, 목록에서 빠질 때까지 기다린다. */
 async function snooze(input: ReturnType<typeof show>['input'], name: string) {
   await input.click(await row(name))
   await input.click(await screen.findByRole('button', { name: '미루기' }))
@@ -388,7 +384,6 @@ test('키보드로 누른 되돌리기가 실패하면 다시 보인 「되돌�
   await waitFor(() => expect(screen.getByRole('button', { name: '되돌리기' })).toHaveFocus())
 })
 
-/** 되돌리기의 답을 붙잡아 둔다. 돌려받은 함수를 부르면 답한다. */
 function holdUndo() {
   const held = holdResponse()
   server.use(
@@ -508,7 +503,6 @@ test.each([
   )
   await input.click(await screen.findByRole('button', { name: '미루기' }))
   expect(await screen.findByText(title)).toBeVisible()
-  // 토스트는 조금 뒤에 그려진다.
   await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
   expect(screen.queryByText(/검사 1/)).not.toBeInTheDocument()
   expect(badge()).not.toBeInTheDocument()
@@ -516,7 +510,6 @@ test.each([
   expect(screen.queryByText('더 이상 볼 수 없는 항목입니다.')).not.toBeInTheDocument()
 })
 
-/** `/me`를 다시 읽은 횟수를 센다. */
 function countSessionReads(expired = false) {
   const reads = { count: 0 }
   server.use(
@@ -541,13 +534,11 @@ test.each([
     http.patch(endpoint(`/projects/${project.id}/inbox/:itemId`), () => HttpResponse.json({ code }, { status })),
   )
   await input.click(await screen.findByRole('button', { name: '미루기' }))
-  // 세션이 끝났으면 안내를 둔 화면 대신 로그인 화면이 보인다.
   if (code === 'SESSION_EXPIRED') expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
   else expect(await screen.findByText(loginLost)).toBeVisible()
   await waitFor(() => expect(reads.count).toBeGreaterThan(0))
 })
 
-/** 변경을 FORBIDDEN으로 거절하고, 그 뒤 `/me`를 다시 읽으면 `me`로 답한다. */
 async function refuseChange(me: () => Response | Promise<Response>) {
   const state = serve([item(1)])
   const { input } = show('/inbox')

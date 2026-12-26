@@ -7,10 +7,6 @@ const still = {
 
 export type OfflineButtonVariant = keyof typeof still
 
-/**
- * 서버 연결이 끊긴 것만으로 막힌 버튼이다. hover에 반응하지 않는다.
- * 다른 사유로도 막힌 버튼에는 쓰지 않는다.
- */
 export function offlineButtonStyle(variant: OfflineButtonVariant, noticeId: string, className = '') {
   return {
     'aria-disabled': true,

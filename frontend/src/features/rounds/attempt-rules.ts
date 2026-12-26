@@ -1,5 +1,3 @@
-// 시도의 대기 사유와 판정 없이 끝난 사유를 문장으로 옮긴다.
-// 서버가 보낸 값을 그대로 옮기며 다시 판정하지 않는다. 표에 없는 값이 와도 문장을 비울 뿐이다.
 import type { Attempt, DaemonConnection, RunAbortCause, RunDetail, Step, TcWaitReason } from '@/api/schema.gen'
 import { attemptState, neverStartedCauses } from '@/domain/attempt-state'
 import {
@@ -14,7 +12,6 @@ import { objectParticle, pcObjectParticle } from '@/domain/korean-particle'
 
 export type StepOutcome = NonNullable<Step['outcome']>
 
-/** 단계 결과의 화면 문구다. */
 export const stepOutcomeLabels: Record<StepOutcome, string> = {
   passed: '통과',
   failed: '실패',
@@ -24,7 +21,6 @@ export const stepOutcomeLabels: Record<StepOutcome, string> = {
 
 const stepOutcomeOrder: StepOutcome[] = ['passed', 'failed', 'blocked', 'not_run']
 
-/** 끝난 실행의 머리에 쓰는 단계 결과별 건수다. 0건인 결과는 적지 않는다. */
 export function stepCounts(steps: Step[]) {
   return stepOutcomeOrder
     .map((outcome) => [stepOutcomeLabels[outcome], steps.filter((step) => step.outcome === outcome).length] as const)
@@ -41,10 +37,8 @@ const providers = (profile: Profile) => providersLink(profile.provider)
 const profiles = (profile: Profile) => profilesLink(profile.profileId)
 
 interface Cause {
-  /** 끝났지만 판정이 없다. */
   noVerdict?: boolean
   what: (profile: Profile) => string
-  /** 실행자 본인이 다시 실행하기 전에 할 일이다. */
   first?: (profile: Profile) => string
   link?: (profile: Profile) => EnvironmentLink
 }
@@ -90,7 +84,6 @@ const causes: Partial<Record<RunAbortCause, Cause>> = {
 
 const causeOf = (code: RunAbortCause | null | undefined) => (code ? causes[code] : undefined)
 
-/** 취소했거나 시작하지 못한 시도다. 단계 기록과 증거가 없다. */
 export function neverStarted(attempt: Attempt) {
   const state = attemptState(attempt)
   return state === 'not_started' || state === 'cancelled'
@@ -99,9 +92,7 @@ export function neverStarted(attempt: Attempt) {
 export interface EndNotice {
   title?: string
   action?: '취소했습니다.' | '중단했습니다.'
-  /** 사람이 취소·중단한 시도의 행위자다. */
   actor?: string | null
-  /** 시도가 끝난 시각이다. */
   at?: string | null
   reason?: string | null
   what?: string | null
@@ -112,7 +103,7 @@ export interface EndNotice {
 
 export const checkBeforeRerun = '이번 실행으로 바뀐 내용이 테스트 대상에 남아 있는지 확인한 뒤 다시 실행하세요.'
 
-/** 판정 없이 끝난 시도의 안내다. 다시 실행하면 누른 사람의 PC에서 돌므로 남에게는 실행자의 할 일을 적지 않는다. */
+// 다시 실행하면 누른 사람의 PC에서 돌기 때문에 다른 사람에게 실행자의 할 일을 안내하지 않는다.
 export function endNotice(detail: RunDetail, mine: boolean): EndNotice {
   const code = detail.abortCause ?? detail.attempt.abortCause
   if (code === 'waiting_cancelled') {
@@ -174,10 +165,8 @@ const shortWaits: Partial<Record<Exclude<TcWaitReason, 'login'>, { text: string;
   cleanup: { text: '이전 실행 종료 대기', act: true },
 }
 
-/** 다른 사람의 실행은 로그인하거나 PC를 확인할 사람이 실행자임을 이름에 밝힌다. */
 export const actorName = (name: string, mine: boolean) => (mine ? name : `실행자 ${name}`)
 
-/** 표의 대기 사유다. `act`는 기다려도 시작되지 않는 사유다. */
 export function shortWait({ waitReason, waitProvider }: Pick<Attempt, 'waitReason' | 'waitProvider'>, mine: boolean) {
   if (waitReason === 'login') return { text: actorName('로그인 필요', mine), act: true }
   if (waitReason === 'not_ready') {
@@ -187,16 +176,11 @@ export function shortWait({ waitReason, waitProvider }: Pick<Attempt, 'waitReaso
 }
 
 interface Wait {
-  /** 일어난 일이다. */
   what?: string
-  /** 요청할 때 고정해 바꿀 수 없는 것이다. */
   note?: string
-  /** 본인이 할 일과 언제 시작하는지다. */
   start: string
   link?: EnvironmentLink
-  /** 기다리면 풀려 남이 봐도 같은 문장이다. */
   everyone?: boolean
-  /** 남의 실행에도 링크를 둔다. */
   linkAll?: boolean
 }
 
@@ -204,7 +188,6 @@ function wait(reason: TcWaitReason, profile: Profile, mine: boolean, previousPc:
   const provider = providerLabels[profile.provider]
   const model = profile.requestedModel
   const effort = effortName(profile.reasoningEffort)
-  // 문제가 있는 쪽을 밝힌다.
   const thisPc = mine ? '이 PC' : '실행자의 PC'
   const pc = mine ? 'PC' : '실행자의 PC'
   const environmentOf = mine ? 'PC의 실행 환경' : '실행자 PC의 실행 환경'
@@ -289,7 +272,6 @@ export interface WaitNotice {
   link: EnvironmentLink | null
 }
 
-/** 실행 대기의 안내다. 남의 실행에는 할 일과 링크 대신 실행자가 해결해야 한다고 적는다. */
 export function waitNotice(detail: RunDetail, mine: boolean): WaitNotice | null {
   const reason = detail.attempt.waitReason
   if (!reason) {
@@ -309,7 +291,6 @@ export function waitNotice(detail: RunDetail, mine: boolean): WaitNotice | null 
   }
 }
 
-/** 실행이 끝났다는 신호가 없으면 undefined, 올리는 파일 수를 모르면 null이다. */
 export function runEvidenceUpload({ attempt, pendingEvidence, steps }: RunDetail): number | null | undefined {
   if (attempt.stop?.phase === 'evidence_pending') return attempt.stop.pendingEvidence ?? pendingEvidence
   if (pendingEvidence !== null && pendingEvidence > 0) return pendingEvidence
@@ -332,20 +313,15 @@ export function connectionLostText(detail: RunDetail, mine: boolean) {
   return `실행은 PC에서 계속되고 있을 수 있습니다. ${todo} ${next}`
 }
 
-/** 이 연결 상태면 PC와 끊긴 것이다. 계약의 `pc_cut`이다. */
 const pcCut = new Set<DaemonConnection>(['offline', 'reconnect_required', 'disconnected'])
 
 export interface ExitNotice {
   title: string
-  /** 연결이 끊긴 PC와 마지막으로 상태를 확인한 시각이다. */
   lastContact: { since: string | null; pc: string } | null
-  /** 원인과 할 일이다. */
   text: string
-  /** 「기록만 중단으로 바꾸기」를 언제 누르는지다. 권한이 없으면 숨긴다. */
   ask: string
 }
 
-/** 「PC 확인 필요」 상자다. 연결 끊김과 종료 미확인이 겹치면 연결 끊김을 보인다. */
 export function exitNotice(detail: RunDetail, mine: boolean): ExitNotice | null {
   if (detail.attempt.status !== 'running') return null
   const cut = pcCut.has(detail.daemonConnection)
@@ -368,14 +344,12 @@ export function exitNotice(detail: RunDetail, mine: boolean): ExitNotice | null 
   }
 }
 
-/** 시작한 뒤의 경과 시간이고, 끝난 시도는 걸린 시간이다. */
 export function elapsedLabel(startedAt: string | null, endedAt: string | undefined, now: number) {
   if (!startedAt) return null
   const minutes = Math.floor(((endedAt ? Date.parse(endedAt) : now) - Date.parse(startedAt)) / 60_000)
   return minutes < 1 ? '1분 미만' : endedAt ? `${minutes}분` : `${minutes}분 경과`
 }
 
-/** 결과를 받기 전의 단계 옆 글자다. 시작하지 않은 시도에는 단계 기록이 없다. */
 export function stepMark(attempt: Attempt) {
   switch (attempt.status) {
     case 'waiting':

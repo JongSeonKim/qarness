@@ -7,7 +7,7 @@ export function noteInterruptedDisconnect(userId: string) {
   interrupted = userId
 }
 
-/** 로그인하고 돌아온 실행 환경 화면이 한 번 읽고 지운다. 다른 계정으로 들어와도 지운다. */
+// 다른 계정으로 돌아온 경우에도 기록을 지워야 다음 로그인 때 지난 안내가 나타나지 않는다.
 export function useInterruptedDisconnect(userId: string) {
   const [returned, setReturned] = useState(() => interrupted === userId)
   useEffect(() => {

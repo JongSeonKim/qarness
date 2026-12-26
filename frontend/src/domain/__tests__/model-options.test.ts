@@ -32,7 +32,6 @@ describe('모델 후보', () => {
   test('프로바이더가 지원하지 않는 역할은 모델이 보고해도 뺀다', () => {
     const view: ProviderView = { ...provider, roles: { tc: 'ready', review: 'unsupported' } }
     expect(ids(view, ['review'])).toEqual([])
-    // 추가 프로필은 남은 역할 하나라도 지원하면 고른다.
     expect(ids(view, ['tc', 'review'])).toEqual(['both'])
   })
 

@@ -34,7 +34,6 @@ const startedAt = '2026-12-21T06:00:00Z'
 const denied = () => HttpResponse.json({ code: 'FORBIDDEN' }, { status: 403 })
 const failed = () => HttpResponse.json({ code: 'RETRY_LATER' }, { status: 503 })
 
-/** 놓아줄 때까지 답을 붙들어 둔다. */
 function held(answer: () => Response) {
   const { pending, release } = holdResponse()
   return {
@@ -66,7 +65,6 @@ const cases = Array.from({ length: 11 }, (_, index) => ({
 }))
 
 const row = (name: string) => screen.getByRole('link', { name }).closest('tr')!
-/** 「최근 실행」 칸이다. 마지막 열은 「수정」이다. */
 const runCell = (name: string) => within(row(name)).getAllByRole('cell').at(-2)!
 
 async function openList() {
@@ -102,7 +100,6 @@ test('목록의 최근 실행은 날짜와 상태를 보이고, 중단 요청 �
     const at = over.startedAt === null ? requestedAt : startedAt
     expect(runCell(`검사 ${index + 1}`).textContent).toBe(formatDate(at) + label)
   })
-  // 실행한 적이 없는 TC다.
   expect(runCell('검사 11').textContent).toBe('—')
 })
 
@@ -146,7 +143,6 @@ test('접근을 잃으면 받은 최근 실행을 지운다', async () => {
 
 type Item = RunHistory['items'][number]
 
-/** 접수 번호가 클수록 새 실행이다. */
 function entry(number: number, over: Partial<Item> = {}): Item {
   return {
     roundId: project.id,
@@ -214,7 +210,6 @@ test('실행 이력은 회차·저장 버전·Tool을 당시 값으로 연결하
         },
       ],
     }),
-    // 끝났지만 실제 모델을 확인하지 못한 실행이다.
     entry(0, {
       attempt: runAttempt({ runId: id(0), status: 'aborted', abortCause: 'timeout', startedAt }),
       observations: [
@@ -252,7 +247,6 @@ test('실행 이력은 회차·저장 버전·Tool을 당시 값으로 연결하
     '중단',
   ])
   const [asked, started] = [formatShortDateTime(requestedAt), formatShortDateTime(startedAt)]
-  // 시작하지 않은 시도는 요청한 날을 보인다. 모델은 끝난 실행에만 적는다.
   const times = historyRows().map((tableRow) => within(tableRow).getAllByRole('cell')[4]!.textContent)
   expect(times).toEqual([
     asked,
@@ -293,19 +287,15 @@ test('실행한 적이 없으면 이력이 없다고 알린다', async () => {
   expect(screen.queryByRole('button', { name: '더 보기' })).not.toBeInTheDocument()
 })
 
-/** 서버처럼 접수 순서로 50건씩 답한다. 커서는 마지막으로 준 실행의 번호다. */
 function historyServer() {
   const state = {
     last: 53,
     seq: 0,
     reads: [] as (string | null)[],
     failNext: false,
-    /** 다음 쪽의 커서를 거절할 횟수다. */
     rejectKeys: 0,
-    /** 다음 쪽을 접근 거절하고, 그 뒤로는 첫 쪽도 읽지 못한다. */
     deny: false,
     denied: false,
-    /** 접근을 거둔 동안에는 모든 읽기를 거절한다. */
     revoked: false,
     running: new Set<number>(),
     /** 이 커서의 답은 읽을 때의 값을 담은 채 놓아줄 때까지 붙든다. */
@@ -379,7 +369,6 @@ test('새 실행이 생겨 다시 읽어도 보던 행이 사라지거나 겹치
   const { input } = await openHistory()
   await screen.findByRole('button', { name: '더 보기' })
 
-  // 보던 마지막 행이 다음 쪽으로 밀려도 남는다.
   state.last = 54
   state.seq = 1
   runChanged(1)
@@ -398,7 +387,7 @@ test('새 실행이 생겨 다시 읽어도 보던 행이 사라지거나 겹치
   expect(state.reads).toEqual([null, '7'])
 })
 
-/** 다음 쪽을 붙든 채 「더 보기」를 누르고, 신호로 다시 읽을 간격을 넘긴 뒤 놓고, 한 번 더 읽을 1초를 흘린다. 이어지는 확인에는 `afterOneSecond`를 쓴다. */
+// 신호로 예약된 조회가 진행 중인 요청과 겹치도록 응답을 조회 간격보다 오래 붙잡는다.
 async function changeWhileReadingOlder(
   state: ReturnType<typeof historyServer>,
   input: Awaited<ReturnType<typeof openHistory>>['input'],

@@ -3,7 +3,6 @@ import { useNavigate, useSearch } from '@tanstack/react-router'
 import type { RoundPhase } from '@/api/schema.gen'
 import { normalizeCategoryFilter } from '@/domain/category'
 
-/** 회차 목록의 상태 필터다. 고르지 않으면 전체다. */
 export type RoundFilter = Exclude<RoundPhase, 'finalized'>
 
 export function roundSearch(input: Record<string, unknown>): {
@@ -19,7 +18,6 @@ export function roundSearch(input: Record<string, unknown>): {
     category: normalizeCategoryFilter(input.category),
   }
 }
-/** 회차 화면의 분류 조건은 주소에 둔다. 조건을 바꿔도 입력 중인 내용과 선택은 그대로다. */
 export function useCategorySearch() {
   const category = useSearch({ strict: false, select: (search) => search.category })
   const navigate = useNavigate()

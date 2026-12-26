@@ -49,7 +49,6 @@ import { ProjectAccessCard } from './project-access-card'
 
 const targetsChanged = '다른 곳에서 테스트 대상 목록을 바꿨습니다.'
 
-/** 세션을 확인하지 못한 경우에는 권한 안내 대신 저장 실패를 보인다. */
 function projectFailure(userId: string, reloadSession: () => Promise<string | null>) {
   return async (error: Error): Promise<never> => {
     const session = await confirmSession(error, userId, reloadSession)
@@ -254,7 +253,7 @@ export function NewProject({ userId }: { userId: string }) {
       let id = created
       let lostDuringCreate = false
       if (id === null) {
-        // 생성 응답이 복구 뒤에 와도 이 제출에서 테스트 대상 요청은 이어 보내지 않는다.
+        // 생성 응답 전에 연결이 복구되면 현재 상태만으로는 중간에 끊겼는지 알 수 없다.
         const unsubscribe = live.subscribe(() => {
           lostDuringCreate ||= live.state().lost
         })
@@ -270,7 +269,7 @@ export function NewProject({ userId }: { userId: string }) {
       }
       const url = formText(form, 'url').trim()
       if (url) {
-        // 만드는 사이 계정이 바뀌었거나 화면이 덮였으면 이어 보내지 않는다.
+        // 프로젝트를 만드는 동안 탭의 계정이 바뀌면 다른 계정으로 테스트 대상을 저장할 수 있다.
         if (!mayFollowUp(userId)) throw new AccountError('SESSION_EXPIRED', 0, 401)
         if (lostDuringCreate || live.state().lost) return null
         await saveTargets(id, {
@@ -297,7 +296,6 @@ export function NewProject({ userId }: { userId: string }) {
   const targetsDeferred = action.isSuccess && action.data === null
   const targetsConflict =
     created !== null && action.error instanceof AccountError && action.error.code === 'STALE_REVISION'
-  // 만료로 거절된 쓰기는 다시 로그인한 뒤에 알린다.
   const failure = isSessionExpired(action.error) ? '' : catalogError(action.error)
   const keyError =
     created === null && action.error instanceof AccountError && action.error.code === 'PROJECT_KEY_TAKEN' ? failure : ''
@@ -309,9 +307,7 @@ export function NewProject({ userId }: { userId: string }) {
   const refusal = catalogRefusalCode(access.error) === 'FORBIDDEN'
   const accessError = access.isError && !refusal
   const showForm = !blocked && access.data !== undefined
-  // 폼이 사라지면 입력도 없다.
   if (!showForm && dirty) setDirty(false)
-  /** 만든 뒤에는 테스트 대상만 남는다. 주소 없는 대상 이름은 저장하지 않는다. */
   function hasInput(form: FormData) {
     const url = formText(form, 'url') !== ''
     if (created !== null) return url
@@ -429,7 +425,6 @@ export function NewProject({ userId }: { userId: string }) {
 interface TargetsDraft {
   version: number
   targets: TargetInput[]
-  /** 고치기 시작한 때의 목록. */
   base?: TargetInput[]
 }
 
@@ -534,7 +529,7 @@ function Targets({
   })
   const pending = action.isPending
   const locked = pending || conflictLocked
-  // 덮개가 사라질 때까지 알림을 이 화면에만 둔다. 계정이나 접근 권한이 바뀌어 화면이 내려가면 함께 버린다.
+  // 계정이나 권한이 바뀌면 알림도 화면과 함께 사라지도록 덮개가 있는 동안에는 여기에만 둔다.
   useEffect(() => {
     if (!action.isSuccess || !savedNotice.current || covered || isCovered()) return
     savedNotice.current = false
@@ -569,7 +564,6 @@ function Targets({
     setDraft((old) => {
       const current = old ?? { version: savedVersion, targets: savedTargets, base: savedTargets }
       const next = update(current.targets)
-      // 원래대로 되돌리면 초안을 비워 다시 읽은 목록을 따른다.
       if (sameTargets(next, savedTargets) || (current.base && sameTargets(next, current.base))) return null
       return { ...current, targets: next }
     })
@@ -791,14 +785,13 @@ export function ProjectEditor({
   const { container, retry } = useProjectRetry(query)
   const saveName = useRef<HTMLButtonElement>(null)
   const submitting = useRef(false)
-  // 고치지 않은 칸은 `null`이라 다시 읽은 이름을 따른다.
   const [nameDraft, setNameDraft] = useState<string | null>(null)
   const mutation = useMutation({
     mutationFn: (name: string) => renameProject(projectId, name).catch(projectFailure(userId, reloadSession)),
     onSuccess: (result, name) => {
       if (!keepsAccount(userId)) return
       unsent.dismiss()
-      // 서버가 다듬은 이름을 보인다. 보낸 뒤 더 고친 입력은 둔다.
+      // 저장 응답으로 그사이 사용자가 더 입력한 이름을 덮어쓰면 안 된다.
       setNameDraft((current) => (current === name ? result.name : current))
       const detailKey = projectDetail(userId, projectId).queryKey
       client.setQueryData<ProjectDetail>(detailKey, (current) => {

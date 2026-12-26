@@ -41,10 +41,8 @@ import {
 import { Failure, Loading, Refusal, type Scope } from './screen'
 import { type RoundFilter, toggle } from './search'
 
-/** `q`와 `filter`는 돌아갈 목록의 조건이다. */
 type Props = Scope & { q?: string; filter?: RoundFilter }
 
-/** 회차를 만든 뒤에 보낼 실행이다. */
 interface RunIntent {
   tcIds: string[]
   seen: SeenProfile
@@ -123,7 +121,6 @@ function RoundForm({
   const [customTargets, setCustomTargets] = useState<{ key: string; url: string; id: number }[] | null>(null)
   const targets =
     customTargets ?? Object.entries(snapshot ?? data.sutUrls ?? { '': '' }).map(([key, url], id) => ({ key, url, id }))
-  // 기본 주소의 배열 인덱스와 사용자가 추가한 행의 키를 구분한다.
   const nextId = useRef(-1)
   const names = useRef(new Map<number, HTMLInputElement>())
   const addTarget = useRef<HTMLButtonElement>(null)
@@ -152,7 +149,6 @@ function RoundForm({
     returnFocus.current = null
   }, [pending])
   useLayoutEffect(() => {
-    // 재조회 결과가 폼에 반영된 뒤 새로 표시한 안내를 한 번만 보인다.
     if (!failureView || failureView === revealedFailure.current) return
     if (failureView.canWrite !== canWrite || failureView.failed !== failed) return
     revealedFailure.current = failureView
@@ -206,7 +202,6 @@ function RoundForm({
       setMessage('프로젝트 기본 SUT가 변경되었습니다. 대상 이름과 주소를 다시 확인한 뒤 회차를 만들어 주세요.')
     }
   }
-  /** 입력이 모두 있으면 만들 회차다. 빠진 것이 있으면 안내를 켠다. */
   function newRound(): RoundCreate | null {
     setAttempts((count) => count + 1)
     if (!validTargets || !version.trim() || !users.length) return null
@@ -226,7 +221,7 @@ function RoundForm({
     e.preventDefault()
     if (blockWrite() || !writable()) return
     const createOnly = (e.nativeEvent as SubmitEvent).submitter === createButton.current
-    // 자동 재조회로 바뀐 양식과 무관하게 결과가 불확실한 요청은 그대로 재생한다.
+    // 첫 요청이 이미 반영됐을 수 있어 자동 갱신된 폼 대신 같은 키와 본문으로 회차 생성을 재시도한다.
     let request: Create | null = retryWrite && { ...retryWrite, run: createOnly ? undefined : retryWrite.run }
     if (!request) {
       const body = newRound()
@@ -237,7 +232,7 @@ function RoundForm({
     returnFocus.current = focused instanceof HTMLInputElement && focused.form === e.currentTarget ? focused : null
     await send(request)
   }
-  /** 회차를 만든 화면에서 결과를 기다리지 않고 보낸다. 회차 상세가 결과를 이어받는다. */
+  // 회차 상세가 결과를 이어받으므로 실행 접수를 기다리느라 화면 이동을 늦출 필요가 없다.
   function requestRun(created: RoundCreated, run: RunIntent) {
     const request = newRunRequest({
       roundId: created.roundId,
@@ -247,12 +242,12 @@ function RoundForm({
       tcKeys: Object.fromEntries(data.cases.map((tc) => [tc.tcId, tc.tcKey])),
       accountTargets: data.accountTargets,
     })
-    // 생성 응답을 기다리는 사이 끊겼으면 실행은 보내지 않고 상세에서 다시 고를 수 있게 한다.
+    // 회차 생성이 끝났을 때 연결이 끊겨 있으면 상세에서 실행을 다시 선택할 수 있어야 한다.
     if (live.state().lost) return presentRefusal(client, user, request)
     updateRunState(client, user, created.roundId, { selected: run.tcIds })
     void sendAndPresent(client, user, request, reloadSession)
   }
-  /** 화면을 떠났거나 계정이 바뀌었다. 입력을 지키며 다시 로그인하기를 기다리는 동안은 아니다. */
+  // 재로그인을 기다리는 동안에는 탭 ID가 없어도 같은 계정의 입력을 보호 중일 수 있다.
   const gone = () => !active.current || !keepsAccount(user)
   async function send(request: Create) {
     setRetryWrite(null)
@@ -277,7 +272,7 @@ function RoundForm({
       })
     } catch (error) {
       if (gone()) return
-      // 앞서 보낸 요청의 결과를 모르면 아래에서 같은 요청을 다시 보내게 둔다.
+      // 재시도가 거절돼도 첫 요청의 결과는 여전히 알 수 없다.
       if (!retryWrite && unsent.note(error, 'create')) return
       const session = await confirmSession(error, user, reloadSession)
       if (session.state === 'left' || gone()) return
@@ -315,7 +310,6 @@ function RoundForm({
     }
   }
 
-  // 테스트 계정이 필요한 회차는 만들기만 할 수 있다.
   const needsAccount = data.accountTargets.length > 0
   const connection = view ? connectionBlock(view) : null
   const fault = view ? profileBlock(view, choice) : null

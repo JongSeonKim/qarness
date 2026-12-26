@@ -2,7 +2,6 @@ import type { Attempt, RoundView, RunDetail, SavedProfile } from '@/api/schema.g
 
 import { item, project, user } from './catalog-page'
 
-/** 진행 중 회차는 격자로 열린다. 표를 다루는 시험은 표를 고른 계정으로 연다. */
 export function chooseTableView() {
   localStorage.setItem(`qarness.round-view.${user.id}`, 'table')
 }

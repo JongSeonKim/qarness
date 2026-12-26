@@ -17,10 +17,8 @@ import type {
   UpdateProfile,
 } from './schema.gen'
 
-/** 이 시간 안에 답이 없으면 서버에 닿지 않는 것으로 본다. */
 const environmentTimeout = 10_000
 
-// 현황, 상단 칩, 홈이 이 조회 하나를 함께 쓴다.
 export const environmentQuery = (userId: string) =>
   queryOptions({
     queryKey: ['daemon-environment', userId],
@@ -40,7 +38,7 @@ export const environmentQuery = (userId: string) =>
     refetchOnReconnect: false,
   })
 
-// 네 저장 연산은 같은 Idempotency-Key와 본문이면 처음 응답을 돌려준다. 답이 없으면 같은 키로 다시 보낸다.
+// 응답을 잃었을 때 처음 결과를 받으려면 같은 키와 본문으로 다시 보내야 한다.
 function settingsWrite<T>(path: string, method: 'POST' | 'PUT', body: object, key: string) {
   return consoleWrite<T>(path, method, body, AbortSignal.timeout(environmentTimeout), key)
 }

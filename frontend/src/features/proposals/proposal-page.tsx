@@ -45,7 +45,6 @@ const blankUsageNoticeId = 'proposal-blank-usage-notice'
 const deletedCategoryNoticeId = 'proposal-deleted-category-notice'
 const categoryCheckNoticeId = 'proposal-category-check-notice'
 
-/** 제안이 고른 분류를 현재 분류 목록과 ID로 맞춰 본다. 목록을 읽지 못하면 삭제로 보지 않는다. */
 function categoryState(row: Proposal | undefined, active: { id: string; name: string }[] | undefined) {
   const submitted = row?.entity === 'tc' ? comparisonCategories(row.replacement.categories) : []
   const names = row?.state === 'pending' && active ? new Map(active.map((item) => [item.id, item.name])) : undefined
@@ -344,7 +343,6 @@ function DecisionCard({
   stale: boolean
   blankUsage: boolean
   deletedCategories: CategoryState['deleted']
-  /** 제안이 고른 분류를 아직 확인하지 못했으면 그 사정을 담는다. */
   categoryCheck: 'loading' | 'refreshing' | 'failed' | null
   onRetryCategories: () => void
   conflictPending: boolean
@@ -725,7 +723,6 @@ export function ProposalPage({
   const blankUsage = row ? hasBlankToolUsage(row) : false
   const categoryList = useTcCategories(userId, row?.projectId ?? '', row?.entity === 'tc')
   const categories = categoryState(row, categoryList.data)
-  // 제안이 고른 분류는 지금 목록에서 확인한 뒤에만 승인한다.
   const categoryCheck =
     !categories.submitted.length || (categoryList.isSuccess && !categoryList.isFetching)
       ? null
@@ -772,7 +769,7 @@ export function ProposalPage({
 
   useEffect(() => {
     if (!focusRequest) return
-    // 그사이 새로 들어온 요청은 지우지 않는다.
+    // 이전 초점 처리가 끝나기 전에 새 요청이 들어올 수 있다.
     const done = () => setFocusRequest((current) => (current === focusRequest ? null : current))
     if (focusRequest === 'result') {
       if (!row || row.state === 'pending') return

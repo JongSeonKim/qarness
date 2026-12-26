@@ -1,5 +1,3 @@
-// 탭 하나의 변경 신호 연결이다. 연결·다시 열기·신호에 맞춘 다시 읽기를 여기서 한다.
-// 화면은 어느 프로젝트를 보는지 알리고(`follow`), 상태를 구독한다.
 import { onlineManager, type Query, type QueryClient } from '@tanstack/react-query'
 
 import { isAccessBlockedQuery } from '@/api/access-blocked'
@@ -13,21 +11,15 @@ import { createWorkloadRefresh } from './workload-refresh'
 
 const tabReturnGrace = 3_000
 const silenceLimit = 10_000
-/** 다시 여는 간격(초)이다. 마지막 값을 되풀이한다. */
 const reopenSeconds = [1, 2, 4, 8, 16, 30]
-/** 한꺼번에 온 신호를 모으는 시간이다. */
 const gatherTime = 50
-/** 다시 읽기가 이보다 오래 걸리면 끊긴 것으로 본다. */
 const readLimit = 30_000
 
 export interface LiveState {
-  /** 끊겼거나, 다시 열어 읽는 중이다. */
   lost: boolean
-  /** 숨은 탭에서 새로 끊기거나 탭으로 돌아온 직후에는 쓰기만 막고 끊김을 표시하지 않는다. */
+  // 숨은 동안 끊겼다면 복귀 직후 안내가 잠깐 나타나지 않도록 쓰기만 먼저 막는다.
   quiet: boolean
-  /** 다시 연 뒤 열린 화면을 읽는 중이거나, 사람이 누른 다시 시도를 기다린다. */
   reconnecting: boolean
-  /** 끊긴 때 화면에 적용돼 있던 값의 시각이다. */
   lostAsOf: number
   /** 연결을 열었거나 열지 못했다. 커서를 주지 않는 조회는 이때부터 읽는다. */
   ready: boolean
@@ -35,38 +27,34 @@ export interface LiveState {
 
 export interface Followed {
   project: string
-  /** 조회가 준 이어받을 위치와 그 프로젝트·개인 순번이다. 없으면 지금부터 받는다. */
   cursor?: string
   seq?: number
   self?: number
-  /** 화면이 처음 읽기를 마쳤다. 그 전에는 새 연결을 열지 않는다. */
+  // 첫 조회가 끝나야 신호를 이어받을 위치를 알 수 있다.
   settled: boolean
 }
 
 interface Received {
   change: StreamChange
   cursor: string
-  /** 받을 때 읽는 중이던 조회다. */
   reading: Set<string>
 }
 
 type Phase = 'connecting' | 'live' | 'lost' | 'resyncing'
 type Need = Partial<Record<StreamChange['scope'], number>>
 
-/** 이 신호로 다시 읽어야 하는 조회인지다. `batch`는 함께 적용하는 신호다. */
 function matches(query: Query, user: string, { change, reading }: Received, batch: Received[]) {
   const [kind, owner, third, part, round, run] = query.queryKey as (string | undefined)[]
   if (owner !== user) return false
   if (change.scope === 'self') {
     if (kind === 'inbox') return change.type === 'inbox.changed'
-    // `workload.changed`는 따로 모아 읽는다.
-    // 홈은 받은 일의 건수를 회차와 한 번에 읽는다.
+    // 홈은 받은 일 건수도 함께 읽는다. workload.changed는 별도로 모아 처리한다.
     if (change.type === 'inbox.changed') return kind === 'rounds' && part === 'home'
     return kind === 'daemon-environment' && change.type.startsWith('daemon.')
   }
   const { type, entityId, projectId } = change
   if (kind !== 'rounds' || third !== projectId) return false
-  // S8의 최근 실행과 실행 이력은 여러 회차를 함께 읽는다.
+  // 최근 실행과 이력은 여러 회차에 걸쳐 있어 회차 ID로 거르면 변경을 놓친다.
   if (part === 'case-runs' || part === 'case-history') return type === 'run.changed'
   const ofRound = type === 'round.changed'
   if (!ofRound && type !== 'run.changed' && type !== 'review.changed') return false
@@ -77,8 +65,7 @@ function matches(query: Query, user: string, { change, reading }: Received, batc
   if (!data) return true
   if (ofRound) return data.roundId === entityId
   if (data.cases?.some((item) => item.attempts.some((attempt) => attempt.runId === entityId))) return true
-  // 목록에 없는 Run은 건너뛴다. 새 Run을 만들면 그 회차의 신호가 함께 온다.
-  // 다만 읽던 답이나 함께 온 회차 신호로 읽는 값은 이 Run을 담고도 이 순번보다 앞설 수 있다.
+  // 새 실행에는 회차 신호도 온다. 진행 중이거나 같은 묶음의 회차 신호로 시작한 조회에는 이 실행의 이전 상태가 담길 수 있다.
   return (
     reading.has(query.queryHash) ||
     query.state.fetchStatus !== 'idle' ||
@@ -86,7 +73,6 @@ function matches(query: Query, user: string, { change, reading }: Received, batc
   )
 }
 
-/** 읽어 둔 값이 이 순번까지 반영했는지다. 순번이 없는 조회는 알 수 없어 다시 읽는다. */
 function covers(query: Query, need: Need) {
   const data = query.state.data as { projectSeq?: number; selfSeq?: number } | undefined
   return (
@@ -112,26 +98,22 @@ export function createLiveConnection(client: QueryClient, user: string) {
   let phase: Phase = 'connecting'
   let state: LiveState = { lost: false, quiet: false, reconnecting: false, lostAsOf: 0, ready: false }
   let running = false
-  /** 다시 로그인하기를 기다린다. 신호 연결을 열지 않는다. */
   let paused = false
   /** 연 연결의 프로젝트다. 개인 신호만 받으면 null, 연 적이 없으면 undefined다. */
   let project: string | null | undefined
   let close: (() => void) | null = null
-  /** 연결을 새로 열거나 닫을 때마다 늘어난다. 앞 연결의 일은 버린다. */
+  // 끊은 연결에서 뒤늦게 끝난 작업이 새 연결에 영향을 주지 않도록 세대를 구분한다.
   let generation = 0
-  /** 화면에 적용한 마지막 위치다. */
   let applied: string | null = null
   /** 서버가 앞 위치를 받지 않아, 지금부터 받고 모두 다시 읽는다. */
   let fromHead = false
   let failures = 0
-  /** 마지막으로 끊긴 시각이다. */
   let lostAt = 0
   let pending: Received[] = []
   let pumping = false
   let silence: ReturnType<typeof setTimeout> | undefined
   let reopening: ReturnType<typeof setTimeout> | undefined
   let gathering: ReturnType<typeof setTimeout> | undefined
-  /** 간격을 두고 읽는 조회(`meta.liveEvery`)의 밀린 읽기다. */
   const held = new Map<string, { need: Need; timer?: ReturnType<typeof setTimeout> }>()
   let quietTimer: ReturnType<typeof setTimeout> | undefined
   let stopWatchingReads: (() => void) | undefined
@@ -142,14 +124,12 @@ export function createLiveConnection(client: QueryClient, user: string) {
   const workload = createWorkloadRefresh(client, user, {
     ready: () => phase === 'live',
     async reread(query) {
-      // 숨은 탭은 읽지 않는다. 돌아오면 연결을 다시 열며 모두 읽는다.
       if (hidden) return
       const current = generation
       if (!(await reachedAll([refetch(query)])) && current === generation) drop()
     },
   })
 
-  /** 연결을 열었거나 열지 못한 뒤에만 부른다. */
   function publish(next: Partial<Pick<LiveState, 'reconnecting' | 'lostAsOf' | 'quiet'>>) {
     const merged = { ...state, ...next, lost: isLost(), ready: true }
     if (
@@ -231,14 +211,14 @@ export function createLiveConnection(client: QueryClient, user: string) {
         }),
         heartbeat: mine(heard),
         reset: mine((reason: ResetReason) => {
-          // 지금부터 다시 여는 것까지 거절되면 간격을 두고 연다.
+          // 처음부터 다시 열어도 거절되면 즉시 재연결을 반복하지 않도록 간격을 둔다.
           const again = fromHead
           applied = null
           fromHead = true
           drop({ now: !again })
           if (reason === 'scope_changed') {
             if (project) discardRounds(client, user, project)
-            // 접근이 바뀌었으면 이전 합계와 목록을 지운 뒤 읽는다.
+            // 접근 범위가 줄면 이전 합계와 목록에 더 이상 볼 수 없는 작업이 포함될 수 있다.
             void client.resetQueries({ queryKey: ['workload', user] })
           }
           probe()
@@ -263,14 +243,12 @@ export function createLiveConnection(client: QueryClient, user: string) {
     void client.refetchQueries({ type: 'active', predicate: isLive }, { cancelRefetch: false })
   }
 
-  /** 읽고 서버에 닿았는지다. 이미 읽는 중이면 그 답을 기다린다. */
   function refetch(query: Query) {
     return client
       .refetchQueries({ queryKey: query.queryKey, exact: true }, { cancelRefetch: false })
       .then(() => !failedToReach(query))
   }
 
-  /** 읽는 중이면 그 답을 기다렸다가, 답이 `need`보다 앞선 값이면 한 번 더 읽는다. */
   async function reread(query: Query, need: Need) {
     if (query.state.fetchStatus !== 'idle') {
       await refetch(query)
@@ -279,17 +257,15 @@ export function createLiveConnection(client: QueryClient, user: string) {
     return refetch(query)
   }
 
-  /** 다시 읽기를 모두 마쳤는지다. 서버에 닿지 않았거나 너무 늦으면 false다. */
   async function reachedAll(work: Promise<boolean>[]) {
     const results = await within(readLimit, Promise.all(work)).catch(() => [false])
     return results.every(Boolean)
   }
 
-  /** 이어받은 연결에서 순번으로 가리는 조회인지다. 나머지는 연결을 열 때 모두 다시 읽는다. */
   function resumes(query: Query, { self }: Followed) {
     const [kind] = query.queryKey
     if (kind === 'rounds') return true
-    // `/me/daemon`에는 순번이 없다. 보이지 않는 조회는 이미 반영했을 때만 그대로 둔다.
+    // 실행 환경 조회에는 순번이 없어 신호를 어디까지 반영했는지 알 수 없다.
     if (self === undefined || (kind !== 'inbox' && kind !== 'workload')) return false
     return query.isActive() || covers(query, { self })
   }
@@ -343,16 +319,15 @@ export function createLiveConnection(client: QueryClient, user: string) {
     publish({ quiet: false })
   }
 
-  /** 지금 연결을 버리고 다시 연다. */
   function drop({ now = false, returning = false } = {}) {
     disconnect()
     const already = isLost()
-    // 숨은 동안 처음 끊겼으면 복귀 전부터 띠를 감춘다. 한 번 보인 띠는 복구할 때까지 둔다.
+    // 탭 복귀 첫 화면에 띠가 잠깐 나타나지 않도록 숨은 동안부터 감춘다. 이미 보인 띠는 복구까지 유지한다.
     const announced = already && !state.quiet
     const quiet = !announced && !paused && (hidden || (returning && onlineManager.isOnline() && navigator.onLine))
     if (!quiet || hidden) stopQuietTimer()
     else {
-      // 짧게 탭을 오가는 동안에는 기한을 연장하지 않는다.
+      // 탭을 오갈 때마다 기한을 연장하면 연결 실패가 계속 가려질 수 있다.
       quietTimer ??= setTimeout(() => {
         if (hidden) stopQuietTimer()
         else showDisconnect()
@@ -378,13 +353,12 @@ export function createLiveConnection(client: QueryClient, user: string) {
     if (state.quiet) query.setState({ status: 'success', error: null, isInvalidated: true })
   }
 
-  /** 다시 연 뒤 열린 화면을 모두 읽는다. 읽기를 마쳐야 끊김을 거둔다. */
   async function resync() {
     const current = generation
     const since = Date.now()
     phase = 'resyncing'
     publish({ reconnecting: true })
-    // 신호를 받는 조회는 연 뒤에 보낸 읽기로 채운다. 나머지는 끊긴 뒤 이미 새로 읽었으면 두 번 읽지 않는다.
+    // 신호를 받기 전에 보낸 조회는 그 사이의 변경을 놓칠 수 있다. 신호와 무관한 조회는 끊긴 뒤 읽었으면 충분하다.
     const reading = within(
       readLimit,
       Promise.all([
@@ -420,7 +394,6 @@ export function createLiveConnection(client: QueryClient, user: string) {
     pump()
   }
 
-  /** 앞 읽기에서 간격이 지나는 시각이다. */
   const readableAt = (query: Query) =>
     Math.max(query.state.dataUpdatedAt, query.state.errorUpdatedAt) + (query.meta!.liveEvery as number)
 
@@ -428,7 +401,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
     entry.timer = setTimeout(() => void readHeld(query, entry), Math.max(0, readableAt(query) - Date.now()))
   }
 
-  /** 간격을 두고 읽는 조회는 다른 신호의 적용을 막지 않고 따로 읽는다. */
+  // 조회 간격을 기다리느라 다른 신호의 적용까지 늦어지지 않도록 따로 예약한다.
   function later(query: Query, need: Need) {
     const waiting = held.get(query.queryHash)
     if (waiting) {
@@ -465,13 +438,12 @@ export function createLiveConnection(client: QueryClient, user: string) {
       highlights.reading()
       highlights.painting()
     }
-    // 읽는 동안 온 신호가 남았으면 간격 뒤에 한 번 더 읽는다. 읽지 못했으면 다음 신호를 기다린다.
+    // 같은 신호로 조회를 반복하지 않도록 읽는 동안 추가로 밀린 변경만 다시 예약한다.
     const newer = !asked || entry.need.project !== asked.project || entry.need.self !== asked.self
     if (query.state.status === 'error' || !newer || covers(query, entry.need)) held.delete(query.queryHash)
     else arm(query, entry)
   }
 
-  /** 신호가 가리키는 조회를 읽는다. 서버에 닿지 않았으면 false다. */
   async function apply(batch: Received[]) {
     const work = client
       .getQueryCache()
@@ -514,7 +486,6 @@ export function createLiveConnection(client: QueryClient, user: string) {
     })
   }
 
-  /** 구독하는 화면이 바뀌었다. 같은 범위면 연결을 둔다. */
   function reconcile() {
     if (!running || paused) return
     const follow = wanted()
@@ -530,7 +501,6 @@ export function createLiveConnection(client: QueryClient, user: string) {
     }
     applied = null
     if (isLost()) {
-      // 끊긴 채 화면을 옮겼다. 새 범위를 바로 열어 보고, 열리면 모두 다시 읽는다.
       phase = 'lost'
       project = next
       publish({ reconnecting: false })
@@ -556,7 +526,6 @@ export function createLiveConnection(client: QueryClient, user: string) {
     return () => void listeners.delete(listener)
   }
 
-  /** 끊긴 채 기다리는 연결을 지금 연다. */
   function retry() {
     if (phase !== 'lost') return
     publish({ reconnecting: true })
@@ -584,13 +553,11 @@ export function createLiveConnection(client: QueryClient, user: string) {
       if (!onlineManager.isOnline()) drop()
       queueMicrotask(reconcile)
     },
-    /** 세션이 끝난 동안 연결과 다시 열기를 멈춘다. */
     pause() {
       paused = true
       showDisconnect()
       disconnect()
     },
-    /** 다시 로그인했다. 바로 다시 열고 열린 화면을 모두 읽는다. */
     resume() {
       paused = false
       if (running) drop({ now: true })
@@ -613,7 +580,6 @@ export function createLiveConnection(client: QueryClient, user: string) {
         queueMicrotask(reconcile)
       }
     },
-    /** 화면의 조회가 서버에 닿지 않았다. */
     unreachable() {
       if (!running || paused) return
       if (!isLost()) drop()

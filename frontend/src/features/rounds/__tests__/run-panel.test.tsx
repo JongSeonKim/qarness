@@ -84,13 +84,11 @@ function detailOf(shown: Attempt, over: Partial<RunDetail> = {}): RunDetail {
 const round = (attempts: Attempt[], phase: RoundView['phase'] = 'in_progress'): RoundView =>
   runRound({ phase, cases: [{ ...tc, attempts }] })
 
-/** 서버의 값이 바뀌었다는 신호다. 회차 화면과 실행 환경을 다시 읽는다. */
 function changed() {
   roundChanged(project.id, project.id)
   environmentChanged(user.id)
 }
 
-/** 서버가 지금 답하는 시도들이다. 시험이 바꿔 가며 쓴다. */
 function serve(
   attempts: Attempt[],
   details: Partial<RunDetail> = {},
@@ -146,7 +144,6 @@ const attemptRow = (no: number) =>
   within(screen.getByRole('group', { name: '시도' })).getByRole('button', { name: new RegExp(`^#${no} `) })
 
 test('프로바이더 확인 대기에는 그 시도에 고정한 프로바이더를 적는다', async () => {
-  // 지금 고른 프로필은 Claude Code다.
   serve([attempt({ waitReason: 'not_ready', waitProvider: 'codex' })])
   const page = show('/rounds/12?project=QA')
   expect(await screen.findByRole('cell', { name: /Codex CLI 확인 대기/ })).toBeVisible()
@@ -174,7 +171,6 @@ test('TC 이름을 누르면 최신 시도를 열고 닫으면 그 이름으로 
   await waitFor(() => expect(title()).toHaveFocus())
   expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/2')
 
-  // Esc는 전체 화면을 나누어 보기로 돌리고, 그다음에 상세를 닫는다.
   await page.input.click(screen.getByRole('button', { name: '전체 화면' }))
   act(() => title().focus())
   await page.input.keyboard('{Escape}')
@@ -416,7 +412,6 @@ test('목록이 상세에 덮이면 접수 결과를 상세가 보이고, 나누
   const dialog = await screen.findByRole('dialog', { name: '선택한 TC 실행' })
   await page.input.click(await within(dialog).findByRole('button', { name: '1개 실행' }))
 
-  // 결과를 모르는 동안의 확인 동작은 덮인 목록이 아니라 상세에 하나만 있다.
   const recheck = await within(await panel()).findByRole('button', { name: '결과 다시 확인' })
   expect(screen.getAllByRole('button', { name: '결과 다시 확인' })).toHaveLength(1)
   await page.input.click(recheck)
@@ -512,7 +507,6 @@ test('실행 상세만 404면 회차를 한 번 다시 읽어 되살리고, 거�
   expect(screen.queryByRole('button', { name: '이 TC 실행' })).not.toBeInTheDocument()
   expect(document.getElementById('run-panel-block')).toBeNull()
 
-  // 다시 읽기가 되풀이되지 않고, 상세가 또 거절돼도 회차를 다시 가리지 않는다.
   const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 200)))
   await settle()
   const link = name()
@@ -895,13 +889,11 @@ const cleaned: Cleanup = {
 const alertOf = (inside: HTMLElement) => inside.closest<HTMLElement>('[data-slot="alert"]')!
 const dialogClosed = () => waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
 
-/** 상세의 버튼으로 확인 창을 연다. */
 async function openHalt(page: ReturnType<typeof show>, label: string) {
   await page.input.click(await screen.findByRole('button', { name: label }))
   return screen.findByRole('alertdialog')
 }
 
-/** 확인 창을 열고 같은 이름의 확인 버튼을 누른다. */
 async function requestHalt(page: ReturnType<typeof show>, label: string) {
   await page.input.click(within(await openHalt(page, label)).getByRole('button', { name: label }))
 }
@@ -1170,7 +1162,6 @@ test('서버 연결이 끊긴 동안 취소·중단 버튼과 확인을 막고 �
   expect(trigger).toBeEnabled()
 
   act(() => onlineManager.setOnline(false))
-  // 끊긴 것만으로 막힌 버튼은 초점을 받고, 누르면 끊김 띠로 간다.
   await waitFor(() => expect(trigger).toHaveAttribute('aria-disabled', 'true'))
   expect(trigger).toHaveAccessibleDescription(/^서버 연결 끊김/)
   await page.input.click(trigger)
@@ -1554,7 +1545,6 @@ test.each([
     http.post(`*/api/v1/console/runs/:runId/${action}`, () => {
       sent += 1
       failing = true
-      // 그사이 다른 시도가 생겼다.
       state.attempts = [open, second({ status: 'running', startedAt })]
       return HttpResponse.json({ runId: open.runId })
     }),
@@ -1565,7 +1555,6 @@ test.each([
   expect(await within(await panel()).findByText('불러오지 못했습니다.')).toBeVisible()
   expect(button()).toBeDisabled()
 
-  // 다른 시도의 버튼은 막지 않고, 닫았다가 돌아와도 접수한 시도는 막혀 있다.
   await page.input.click(screen.getByRole('button', { name: '닫기 · 회차 표로 돌아가기' }))
   await page.input.click(await screen.findByRole('link', { name: 'QA-001 로그인 검사' }))
   await waitFor(() => expect(screen.getByRole('button', { name: '실행 중단' })).toBeEnabled())
@@ -1650,7 +1639,6 @@ test('거절된 뒤 같은 시도에서 접수되면 이전 거절 안내를 지
   expect(screen.queryByText(/기록을 바꾸지 않았습니다/)).not.toBeInTheDocument()
 })
 
-/** 접수하기 전의 시도를 담은 상세 응답이다. 접수 전에 보낸 조회가 늦게 받는다. */
 const before = (shown: Attempt, details: Partial<RunDetail> = {}) =>
   HttpResponse.json<ExecutionView>({
     ...streamPosition,
@@ -1686,7 +1674,6 @@ test('실행 중단: 접수 전에 보낸 첫 상세가 늦게 와도 잠그고,
   expect(await within(region).findByText('첫 단계')).toBeVisible()
   expect(within(region).getByRole('button', { name: '실행 중단' })).toBeDisabled()
 
-  // 중단을 요청한 뒤 PC가 끊겼다.
   state.attempts = [{ ...cutRun, stop: { ...stopView('delivery_pending'), exitUnconfirmed: true } }]
   state.details = cutDetail
   changed()
@@ -1922,7 +1909,6 @@ test('실행 상세가 거절되면 회차를 다시 읽지 못하는 동안 회
   expect(await screen.findByRole('link', { name: 'QA-001 로그인 검사' })).toBeVisible()
 })
 
-/** 강조를 건 칸의 글이다. */
 function highlights(targets?: Element[]) {
   const shown: string[] = []
   // jsdom에는 animate가 없다.
@@ -1976,7 +1962,6 @@ test('움직임을 줄인 설정과 다시 연결해 읽은 값은 강조하지 
   show(address)
   await within(await panel()).findAllByText('실행 중')
 
-  // 열리기 전의 연결이 끊기면 권한을 확인하는 조회가 끊긴 동안 새 값을 읽는다.
   await waitFor(() => expect(streams.current()).toMatchObject({ opened: true }))
   expect(streams.current()!.url.searchParams.get('projectId')).toBe(project.id)
   state.attempts = [startedRun({ status: 'recorded', verdict: 'PASS' })]
@@ -1998,7 +1983,6 @@ test('본인이 취소해 바뀐 상태는 강조하지 않는다', async () => 
   server.use(
     http.post(endpoint('/runs/' + attempt().runId + '/cancel'), async () => {
       state.attempts = [aborted('waiting_cancelled')]
-      // 요청의 답보다 신호가 먼저 오고, 신호로 읽은 값이 먼저 그려진다.
       changed()
       await delay(300)
       return HttpResponse.json<WaitingCancelled>(

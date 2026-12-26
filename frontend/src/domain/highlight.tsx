@@ -5,9 +5,7 @@ import { TableCell } from '@/ui/table'
 import { useChangeHighlight } from './live-context'
 
 interface Target {
-  /** 화면에서 칸을 가리는 이름이다. 이름이 바뀌면 바뀐 값으로 보지 않는다. */
   cell: string
-  /** 본인이 바꾼 대상을 가려내는 TC·Run ID다. */
   ids: string[]
 }
 

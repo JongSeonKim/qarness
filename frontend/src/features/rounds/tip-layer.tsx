@@ -1,4 +1,4 @@
-// 격자와 표의 도움말 하나를 그린다. 뜨고 닫힐 때 격자와 표를 다시 그리지 않게 상태를 여기에 둔다.
+// 도움말을 열고 닫을 때마다 격자와 표 전체가 다시 그려지지 않도록 상태를 분리한다.
 import { type Ref, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 
@@ -11,12 +11,10 @@ export interface Point {
 }
 
 export interface Layer {
-  /** `pointer`는 마우스를 올린 자리다. 초점으로 띄울 때는 없다. */
   show: (anchor: HTMLElement, pointer?: Point) => void
   hide: () => void
 }
 
-/** 요소의 가운데 위에 두되 화면 끝에서도 잘리지 않게 한다. */
 function place(node: HTMLElement, anchor: HTMLElement) {
   const rect = anchor.getBoundingClientRect()
   const half = node.offsetWidth / 2
@@ -59,7 +57,6 @@ export function TipLayer({ ref }: { ref: Ref<Layer> }) {
     },
   }))
 
-  // 격자와 표를 다시 그릴 때마다 함께 그려져, 사라지거나 바뀐 기준 요소를 따라간다.
   useLayoutEffect(() => {
     const node = box.current
     if (!node || !tip) return

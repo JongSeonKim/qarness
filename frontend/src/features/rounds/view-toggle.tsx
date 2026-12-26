@@ -1,4 +1,3 @@
-// 「격자 보기」·「표 보기」 단추다.
 import { LayoutGrid, Table2 } from 'lucide-react'
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/ui/tooltip'

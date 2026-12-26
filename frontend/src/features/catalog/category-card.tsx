@@ -46,7 +46,6 @@ const takenMessage = '같은 이름의 분류가 이미 있습니다.'
 const failedMessage = '저장하지 못했습니다. 다시 시도하세요.'
 const deletedNotice = '다른 사람이 이 분류를 먼저 삭제했습니다.'
 
-/** 받침에 맞는 조사를 고른다. 「로」는 ㄹ 받침 뒤에도 그대로 쓴다. */
 function particle(name: string, kind: '을' | '로') {
   const code = Array.from(name).at(-1)?.codePointAt(0) ?? 0
   const final = code >= 0xac00 && code <= 0xd7a3 ? (code - 0xac00) % 28 : -1
@@ -57,9 +56,8 @@ function particle(name: string, kind: '을' | '로') {
 const quoted = (name: string) => `‘${categoryLabel(name)}’`
 
 interface Draft {
-  /** 새 분류면 없다. */
   id?: string
-  /** 편집을 시작할 때의 이름. 저장할 때 그사이 바뀌지 않았는지 확인한다. */
+  // 편집 중 다른 사람이 이름을 바꿀 수 있어 저장할 때 처음 이름과 대조한다.
   expectedName: string
   value: string
 }
@@ -105,7 +103,6 @@ export interface CategoryCardHandle {
   closeDialogForLeave: () => HTMLElement | (() => HTMLElement | null) | null
 }
 
-/** 관리자 프로젝트 상세의 TC 분류 관리. 프로젝트 이름과 테스트 대상의 입력은 건드리지 않는다. */
 export function CategoryCard({
   ref,
   userId,
@@ -117,7 +114,6 @@ export function CategoryCard({
   userId: string
   projectId: string
   reloadSession: () => Promise<string | null>
-  /** 화면을 떠날 때의 확인은 프로젝트 상세가 한 번에 묻는다. */
   onDirtyChange: (dirty: boolean) => void
 }) {
   const client = useQueryClient()
@@ -153,7 +149,6 @@ export function CategoryCard({
   const afterLeaveRemoval = useRef<FocusTarget | null>(null)
   const scrolled = useRef(false)
   const hash = useLocation({ select: (location) => location.hash })
-  /** 따로 들고 있던 이름과 사용 수를 버리고, 열린 창과 입력을 닫는다. */
   function discardOpen() {
     setDraft(null)
     setSwitching(null)
@@ -215,7 +210,6 @@ export function CategoryCard({
     element.focus()
   })
 
-  /** 분류를 바꾸면 같은 탭에서 열어 둔 TC와 제안, 회차 선택지가 새 값을 읽어야 한다. */
   function invalidate() {
     for (const key of [
       ['tc-categories', userId, projectId],
@@ -282,7 +276,6 @@ export function CategoryCard({
     invalidate()
   }
 
-  /** 쓰기 뒤에 시작한 조회가 성공했을 때의 목록만 돌려준다. */
   async function reload() {
     // 오프라인에서는 조회가 연결될 때까지 멈추므로 기다리지 않는다.
     if (!onlineManager.isOnline()) return
@@ -334,7 +327,6 @@ export function CategoryCard({
         invalidate()
         input.current?.focus()
       } else if (code === 'STALE_REVISION') {
-        // 다른 사람이 바꾼 이름을 알리고, 입력한 이름은 남겨 다시 저장하게 한다.
         const latest = (await reload())?.find((item) => item.id === draft.id)
         invalidate()
         if (!latest) {
@@ -352,7 +344,6 @@ export function CategoryCard({
       } else {
         // 결과를 알 수 없는 요청은 반영됐을 수 있다. 다시 보내지 않고 목록을 읽어 확인한다.
         const rows = uncertain(error) ? await reload() : undefined
-        // 쓰기가 거절되면 목록도 다시 읽어 접근을 확인한다.
         if (uncertain(error) || isAccessDenied(error)) invalidate()
         const applied = rows?.find((item) => item.name === name && (!draft.id || item.id === draft.id))
         if (applied) complete(applied)
@@ -368,7 +359,6 @@ export function CategoryCard({
     }
   }
 
-  /** 삭제한 자리의 다음 행, 마지막이었으면 앞 행으로 초점을 옮긴다. */
   function afterRemoval(removedId: string, position: number, categories = items): FocusTarget {
     const rest = categories.filter((item) => item.id !== removedId)
     const next = rest[Math.min(position, rest.length - 1)]
@@ -606,7 +596,6 @@ export function CategoryCard({
                       <TableCell className="[overflow-wrap:anywhere] whitespace-normal">
                         {renamingRow ? (
                           <div className="flex min-w-0 flex-col gap-1">
-                            {/* 입력의 글자 시작선을 다른 행의 이름에 맞춘다. */}
                             <div className="-ml-[11px]">{nameInput(`${label}의 새 이름`)}</div>
                             {messages(usage)}
                           </div>

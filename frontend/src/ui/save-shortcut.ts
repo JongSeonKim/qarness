@@ -1,6 +1,5 @@
 import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react'
 
-/** 저장 단축키를 받는 자리다. 글자 입력칸과 `data-save-shortcut` 안의 버튼이다. */
 const SHORTCUT_TARGETS = 'textarea, input:not([type]), input[type="text"], [data-save-shortcut] button'
 const MODIFIER_KEYS = ['Control', 'Meta', 'Shift', 'Alt']
 
@@ -12,10 +11,6 @@ function isSaveKey(
   return enter && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey
 }
 
-/**
- * 마지막 글자의 입력까지 반영한 뒤에 할 제출을 예약한다. 단축키를 누른 칸에 초점이 그대로 있고 그 사이 다른
- * 조작이 없을 때만 제출하고, 아니면 버린다. 조합이 끝나면 `submitSoon`을 스스로 부른다.
- */
 function reserveSubmit(form: HTMLFormElement, target: Element) {
   const listeners = new AbortController()
   const { signal } = listeners
@@ -29,7 +24,7 @@ function reserveSubmit(form: HTMLFormElement, target: Element) {
     if (event instanceof globalThis.KeyboardEvent && (MODIFIER_KEYS.includes(event.key) || isSaveKey(event))) return
     cancel()
   }
-  /** 지금 처리 중인 이벤트에 딸린 입력이 반영되도록 한 차례 미뤄 제출한다. 다시 부르면 더 미룬다. */
+  // 조합이 끝나도 마지막 글자의 입력 이벤트가 뒤따를 수 있어 제출을 한 차례 미룬다.
   function submitSoon() {
     window.clearTimeout(timer)
     timer = window.setTimeout(() => {
@@ -46,10 +41,6 @@ function reserveSubmit(form: HTMLFormElement, target: Element) {
   return { target, signal, cancel, submitSoon }
 }
 
-/**
- * 폼 안의 Ctrl/⌘+Enter를 한 곳에서 받아 제출을 요청한다. 저장할 수 없는 동안(`blocked`) 누른 것은 버리고,
- * 예약한 뒤 저장할 수 없게 되어도 버린다. 반환값은 `<form>`의 `onKeyDown`이다.
- */
 export function useSaveShortcut(blocked: boolean, onBlocked?: () => void) {
   const reservation = useRef<ReturnType<typeof reserveSubmit>>(undefined)
   useLayoutEffect(() => {
@@ -77,7 +68,7 @@ export function useSaveShortcut(blocked: boolean, onBlocked?: () => void) {
       return
     }
     reserved?.cancel()
-    // 229는 조합이 막 끝난 키다. 마지막 글자의 입력이 아직 반영되지 않았을 수 있다.
+    // 조합이 끝난 직후에도 키 코드가 229이면 마지막 글자가 아직 입력되지 않았을 수 있다.
     if (!composing && event.keyCode !== 229) {
       form.requestSubmit()
       return

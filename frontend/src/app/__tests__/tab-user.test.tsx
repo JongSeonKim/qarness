@@ -59,7 +59,6 @@ let meState: AccountKey | 'none' | 'restricted' = 'none'
 let loginKey: AccountKey = 'A'
 let readSession: AccountKey = 'A'
 
-/** 계약대로 `X-QA-User`가 세션의 계정과 다른 조회를 거절한다. */
 function refusedFor(request: Request, session: AccountKey) {
   const header = request.headers.get('X-QA-User')
   return header !== null && header !== ids[session] ? refusal('SESSION_EXPIRED', 401) : null
@@ -321,7 +320,6 @@ test.each([
 const slots = { A: { used: 1, total: 4 }, B: { used: 3, total: 9 } } as const
 const chipName = { A: '실행 환경 · 슬롯 1/4', B: '슬롯 3/9' } as const
 
-/** 쿠키의 계정을 시험이 바꿀 수 있는 서버다. 다른 탭의 로그인을 흉내 낸다. */
 function useSharedCookie() {
   const cookie: { account: AccountKey; reads: (string | null)[] } = { account: 'A', reads: [] }
   server.use(

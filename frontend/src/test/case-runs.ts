@@ -15,7 +15,6 @@ export const runHistoryBody = (over: Partial<RunHistory> = {}): RunHistory => ({
   ...over,
 })
 
-/** TC 화면이 함께 읽는 실행 값이다. 실행한 적이 없는 상태로 답한다. */
 export const caseRunHandlers = [
   http.get(caseRunsPath, () => HttpResponse.json(caseRunsBody())),
   http.get(runHistoryPath, () => HttpResponse.json(runHistoryBody())),

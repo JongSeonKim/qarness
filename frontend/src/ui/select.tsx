@@ -16,7 +16,6 @@ function SelectValue({ ...props }: React.ComponentProps<typeof SelectPrimitive.V
 }
 
 function SelectField({ children, onClick, className, ...props }: React.ComponentProps<'label'>) {
-  // 긴 값이 제안 목록의 flex 줄 너비를 밀어내지 않게 라벨도 줄어들 수 있게 둔다.
   return (
     <label
       {...props}
@@ -41,7 +40,7 @@ function SelectTrigger({
 }: React.ComponentProps<typeof SelectPrimitive.Trigger> & {
   size?: 'sm' | 'default'
 }) {
-  // 원본은 긴 값이 한 줄로 고정되어 부모 폭을 밀어내므로, 닫힌 상자는 부모 폭 안에서 말줄임한다.
+  // 기본 스타일은 긴 값을 한 줄에 표시해 부모 폭을 밀어낸다.
   return (
     <SelectPrimitive.Trigger
       data-slot="select-trigger"
@@ -124,7 +123,7 @@ function SelectItem({ className, children, ...props }: React.ComponentProps<type
           <CheckIcon className="pointer-events-none" />
         </SelectPrimitive.ItemIndicator>
       </span>
-      {/* 원본은 긴 항목을 줄바꿈하지 않아 목록을 넘치므로, className을 버리는 ItemText 대신 항목의 마지막 span을 줄바꿈시킨다. */}
+      {/* Radix의 ItemText는 className을 전달하지 않아 긴 항목의 줄바꿈을 마지막 span에 적용한다. */}
       <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
     </SelectPrimitive.Item>
   )

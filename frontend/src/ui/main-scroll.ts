@@ -41,7 +41,6 @@ export function revealErrorInMain(field: HTMLElement | null, error: HTMLElement 
   const rangeBottom = Math.max(...rects.map((rect) => rect.bottom))
   const top = bounds.top + scrollPaddingTopOf(scroller)
   const bottom = bounds.bottom - 8
-  // 입력 칸과 오류가 함께 들어가면 둘 다 온전히 보이게 하고, 너무 길어 함께 들어갈 수 없을 때만 아래쪽을 우선한다.
   if (rangeBottom - rangeTop > bottom - top) {
     const errorRect = error?.getBoundingClientRect()
     const errorVisible = errorRect
@@ -54,9 +53,6 @@ export function revealErrorInMain(field: HTMLElement | null, error: HTMLElement 
   else if (rangeBottom > bottom) scroller.scrollTop += rangeBottom - bottom
 }
 
-/**
- * `main` 안에 고정 줄을 두면 그 높이만큼 스크롤 여유를 둔다. 고정 줄이 사라지면 원래 값을 되돌린다.
- */
 export function useMainStickyHeading(ref: RefObject<HTMLElement | null>) {
   useLayoutEffect(() => {
     const heading = ref.current

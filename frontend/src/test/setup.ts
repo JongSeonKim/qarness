@@ -3,7 +3,7 @@ import { afterEach } from 'vitest'
 
 import { FakeEventSource, streams } from './event-source'
 
-// 전체 시험을 함께 돌리면 화면 하나를 그리는 데 기본값 1초를 넘기기도 한다. 시험 제한 시간(5초)보다는 짧게 둔다.
+// 여러 시험이 함께 돌면 렌더링에 기본 대기 시간인 1초 이상 걸릴 수 있다.
 configure({ asyncUtilTimeout: 3000 })
 
 type MediaListener = (event: MediaQueryListEvent) => void
@@ -99,7 +99,7 @@ if (!Element.prototype.scrollTo) {
 }
 
 if (!('showModal' in HTMLDialogElement.prototype)) {
-  // jsdom에는 모달이 없다. 아래 화면의 비활성과 초점은 실제 브라우저에서 확인한다.
+  // jsdom의 모달 대역은 아래 화면의 비활성화와 실제 브라우저의 초점 이동을 재현하지 못한다.
   Object.assign(HTMLDialogElement.prototype, {
     showModal(this: HTMLDialogElement) {
       this.open = true
@@ -123,5 +123,4 @@ if (!globalThis.ResizeObserver) {
 }
 
 window.EventSource = FakeEventSource as unknown as typeof EventSource
-// 화면을 내린 뒤에도 남은 연결과 설정은 다음 시험에 넘기지 않는다.
 afterEach(() => streams.reset())

@@ -6,7 +6,6 @@ import { Button } from '@/ui/button'
 
 import { forgetPreviousPc, readPreviousPc } from './previous-pc'
 
-/** 이전 PC를 끄라는 안내다. 닫을 때까지 남고, 닫으면 초점을 화면 제목으로 옮긴다. */
 export function PreviousPcNotice({ userId, title }: { userId: string; title: RefObject<HTMLHeadingElement | null> }) {
   const [name, setName] = useState(() => readPreviousPc(userId))
   if (!name) return null

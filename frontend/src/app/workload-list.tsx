@@ -1,4 +1,3 @@
-// 상단 칩 팝오버의 내 작업 목록이다. 모든 프로젝트의 진행 중인 작업과 대기 중인 작업을 보인다.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { cn } from 'cn'
@@ -15,7 +14,6 @@ import { useLive } from '@/domain/live-context'
 import { shortWait } from '@/features/rounds/attempt-rules'
 import { Button } from '@/ui/button'
 
-/** 묶음마다 접었을 때 보이는 줄 수다. */
 const shownFirst = 3
 
 type State = ListedJob['state']
@@ -25,7 +23,6 @@ const groups: { state: State; title: string }[] = [
   { state: 'waiting', title: '대기 중' },
 ]
 
-// 실행 상세의 상태 이름을 그대로 쓴다. 중단을 요청하지 않은 실행의 파일 정리는 아직 「실행 중」이다.
 const phaseLabels: Partial<Record<WorkloadPhase, string>> = {
   starting: stateLabels.starting,
   executing: stateLabels.running,
@@ -37,18 +34,14 @@ const phaseLabels: Partial<Record<WorkloadPhase, string>> = {
 function statusLabel(job: ListedJob) {
   if (job.state === 'running') return phaseLabels[job.phase]
   const waitReason = job.waitReason as Attempt['waitReason']
-  // 이 PC의 작업은 모두 내 실행이다.
   const wait = shortWait({ waitReason, waitProvider: job.waitProvider }, true)?.text
-  // 슬롯 대기는 어느 한도가 찼는지까지 적는다. 알 수 없으면 「대기 중」 묶음의 이름으로 충분하다.
   if (!job.slotWait) return wait
   const { provider, scope } = job.slotWait
   const limit = `${providerLabels[provider]} 동시 실행 한도 도달`
   return { pc: wait, provider: limit, both: `${wait} · ${limit}`, unknown: undefined }[scope]
 }
 
-/** 경과 시간만 1초마다 다시 그린다. `stopped`면 마지막으로 보인 값에서 멈춘다. */
 function Elapsed({ job, stopped }: { job: ListedJob; stopped: boolean }) {
-  // 종료를 확인하지 못한 실행은 읽은 때의 값에 머문다.
   const unconfirmed = job.phase === 'exit_unconfirmed'
   const running = !stopped && !unconfirmed
   const [now, setNow] = useState(() => (running ? performance.now() : job.readAt))
@@ -137,10 +130,9 @@ function Group({
       <h3 id={heading} className="text-xs leading-4 font-semibold">
         {title}
       </h3>
-      {/* 다시 읽어 줄이 접힌 자리를 넘나들어도 같은 줄로 남게 한 목록에 둔다. */}
+      {/* 접힌 경계를 넘는 작업도 같은 DOM 노드에 남아야 초점을 잃지 않는다. */}
       <ul className="flex flex-col gap-2">
         {jobs.slice(0, shownFirst).map(row)}
-        {/* 받은 줄이 이미 다 보이면 펼칠 것이 없다. 남은 작업은 다음 페이지로 읽는다. */}
         {jobs.length > shownFirst && (
           <li key="toggle">
             <button
@@ -161,7 +153,6 @@ function Group({
   )
 }
 
-/** 이미 받은 줄은 두고 다음 페이지를 이어 읽는 버튼이다. */
 function NextPage({ failed, loading, read }: { failed: boolean; loading: boolean; read: () => void }) {
   return (
     <div className="flex flex-col items-start gap-2">
@@ -173,10 +164,6 @@ function NextPage({ failed, loading, read }: { failed: boolean; loading: boolean
   )
 }
 
-/**
- * 목록을 다시 읽어도 초점을 둔 줄에 남긴다. 그 작업이 사라지면 같은 자리의 가까운 줄로 옮긴다.
- * `focusWhenShown`으로 받은 작업은 줄이 나타나는 대로 초점을 옮긴다.
- */
 function useRowFocus() {
   const area = useRef<HTMLDivElement>(null)
   const held = useRef<{ key: string; index: number; element: HTMLElement } | null>(null)
@@ -195,7 +182,7 @@ function useRowFocus() {
       last.index = rows().indexOf(last.element)
       return
     }
-    // 사용자가 다른 곳에 둔 초점은 가져오지 않는다.
+    // 행이 사라져 초점이 body로 빠진 경우에만 복원해야 사용자가 옮긴 초점을 빼앗지 않는다.
     if (document.activeElement && document.activeElement !== document.body) return
     const all = rows()
     const next = all.find((row) => row.dataset.workloadRow === last.key) ?? all[Math.min(last.index, all.length - 1)]
@@ -227,7 +214,6 @@ export function WorkloadJobs({ userId }: { userId: string }) {
   const list = query.data
   const { disconnected } = useEnvironment()
   const hidden = useSyncExternalStore(subscribeVisibility, tabHidden)
-  // 숨은 탭, 끊긴 서버, 다시 읽지 못한 목록에서는 마지막 확인에 머문다.
   const stopped = hidden || disconnected || query.isError
 
   async function readNext() {
@@ -265,7 +251,6 @@ export function WorkloadJobs({ userId }: { userId: string }) {
       .filter((group) => group.jobs.length > 0)
     return shown.map((group, index) => {
       const total = list[group.state]
-      // 다음 페이지는 마지막 묶음을 펼친 끝에서 읽는다.
       const folded = group.jobs.length > shownFirst && !open[group.state]
       const more = !!list.nextPage && index === shown.length - 1 && !folded
       return (

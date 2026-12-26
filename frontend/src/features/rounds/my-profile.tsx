@@ -1,4 +1,3 @@
-// S6의 「내 회차 프로필」 칸이다. 고르면 바로 저장한다.
 import { useEffect, useId, useRef } from 'react'
 
 import type { EnvironmentView } from '@/api/schema.gen'
@@ -25,9 +24,7 @@ export function MyProfileField({
   disconnected: boolean
   saving: boolean
   status: SaveState['status']
-  /** 고른 프로필을 쓸 수 없는 사유다. */
   block: RunBlock | null
-  /** 선택 도구줄이 같은 사유를 말하면 칸 옆에서는 되풀이하지 않는다. */
   spoken: boolean
   others: boolean
   change: (value: string | null) => void
@@ -35,7 +32,7 @@ export function MyProfileField({
   const id = useId()
   const noteId = useId()
   const trigger = useRef<HTMLButtonElement>(null)
-  // 칸이 꺼지면서 잃은 초점만 돌려준다. 저장 중에 다른 곳으로 옮겼으면 그대로 둔다.
+  // 저장 중 사용자가 옮긴 초점을 빼앗지 않도록 칸이 비활성화되며 잃은 초점만 돌린다.
   const reclaim = useRef(false)
   useEffect(() => {
     if (!saving) return

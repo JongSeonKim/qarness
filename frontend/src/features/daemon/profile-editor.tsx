@@ -38,12 +38,11 @@ interface Values {
   name: string
   provider: ProviderName | ''
   model: string
-  /** null은 「기본」, undefined는 아직 고르지 않은 것이다. */
   effort: Effort | null | undefined
   memo: string
 }
 
-/** 입력을 시작할 때의 저장값이다. 저장은 이 리비전과 PC를 보고 요청한다. */
+// 편집 중 PC나 리비전이 바뀌어도 사용자가 보지 못한 값으로 저장하지 않도록 처음 값을 기억한다.
 interface Base {
   revision: number
   values: Values
@@ -85,7 +84,6 @@ function helpLink(hash: string, label: string) {
 
 interface Failure {
   text: string
-  /** 다른 곳에서 먼저 저장해 최신 값을 함께 보인다. */
   conflict?: boolean
 }
 
@@ -107,11 +105,9 @@ export function ProfileEditor({
 }: {
   view: EnvironmentView
   profile: SavedProfile | UnsetProfile | undefined
-  /** 다른 곳에서 지워졌다. */
   gone: boolean
   savedAt: string | undefined
   focusStatus: boolean
-  /** 저장이나 삭제를 보내는 동안 시트를 닫지 않게 알린다. */
   onSending: (sending: boolean) => void
   route: ReturnType<typeof useSheetRoute>
   onSaved: (profileId: string) => void
@@ -130,7 +126,7 @@ export function ProfileEditor({
   const custom = kind === 'custom'
   const connected = view.connection === 'connected'
   const notOffered = kind === 'review_default' && view.reviewHeld
-  // 제공 전의 AI 검토 기본은 모델을 고르지 않았어도 할 일로 읽히지 않게 비워 둔다. 저장한 뒤 초점을 받을 자리는 남긴다.
+  // 모델 선택을 안내하지 않는 경우에도 저장 후 초점이 돌아올 자리가 필요하다.
   const quiet = notOffered && !profile?.value
 
   const server = profile?.value ? valuesOf(profile.value) : empty
@@ -142,7 +138,6 @@ export function ProfileEditor({
   }
   const [draft, setDraft] = useState<{ values: Values; base: Base } | null>(null)
   const dirty = draft !== null && !same(draft.values, draft.base.values)
-  // 손대지 않은 칸은 다시 읽은 값을 따르고, 고친 입력은 다시 읽어도 그대로 둔다.
   const held = draft !== null && (dirty || latest.revision < draft.base.revision)
   const values = held ? draft.values : server
   const base = held ? draft.base : latest
@@ -241,7 +236,6 @@ export function ProfileEditor({
     onSending(value)
   }
 
-  /** 거절을 사용자가 할 일로 바꾼다. 입력은 버리지 않는다. */
   async function refuse(error: unknown) {
     if (unsent.note(error, 'save')) return
     const code = refusalCode(error)
@@ -254,10 +248,9 @@ export function ProfileEditor({
       return
     }
     const current = next?.profiles.find((item) => item.profileId === profile?.profileId)
-    // PC가 바뀐 사이 다른 곳에서 저장도 했으면 리비전 충돌처럼 최신 값을 보인다.
     const overtaken = code === 'STALE_GENERATION' && (current?.revision ?? 0) > base.revision
     const conflict = code === 'STALE_REVISION' || overtaken
-    // 최신 값을 보인 뒤에 다시 누르면 지금 리비전과 PC를 보고 저장한다.
+    // 변경된 내용을 사용자가 확인한 뒤에만 새 리비전과 PC로 다시 보낼 수 있다.
     if (next && (conflict || code === 'STALE_GENERATION')) {
       setDraft({
         values,
@@ -372,7 +365,6 @@ export function ProfileEditor({
       route.close({ ignoreBlocker: true })
     } catch (error) {
       const code = refusalCode(error)
-      // 세션을 다시 확인하는 동안에는 편집 중인 시트와 삭제 확인 창을 그대로 둔다.
       if (code === 'SESSION_EXPIRED') return
       const next = code === 'STALE_REVISION' || code === 'STALE_GENERATION' ? await reread() : undefined
       if (!mounted.current || stale()) return
@@ -383,7 +375,6 @@ export function ProfileEditor({
       if (closedDeleteForLeave.current) {
         setFailure({ text: message })
       } else if (next && current) {
-        // 확인하는 사이 바뀌었으면 다시 읽은 값으로 다시 확인한다.
         setDeleting({
           revision: current.revision,
           deviceId: next.deviceId,
@@ -405,7 +396,6 @@ export function ProfileEditor({
   const title = profile ? profileEditLabel(profile) : 'Agent 프로필 추가'
   if (gone && !dirty && !saving) return missingProfileSheet(() => route.close())
 
-  // 후보에 없는 저장값은 바꾸지 않고 이유를 붙여 남긴다. 확인할 수 없으면 아무 말도 붙이지 않는다.
   const known = connected && provider !== null && provider.installation !== 'unknown' && provider.login !== 'unknown'
   const missingSuffix = !known
     ? ''
@@ -552,7 +542,6 @@ export function ProfileEditor({
               text={!values.model || values.effort === undefined ? '' : effortName(values.effort)}
               locked={saving || !chosen}
               describedBy={effortUnsupported ? effortNoteId : undefined}
-              // 좁은 화면에서는 단계마다 설명까지 한 줄로 줄인다.
               contentClassName="max-[641px]:w-(--radix-select-trigger-width)"
               onChange={(next) => edit({ effort: next === 'default' ? null : (next as Effort) })}
             >
@@ -738,7 +727,7 @@ function Choice({
           aria-describedby={describedBy}
           aria-disabled={locked || undefined}
           onKeyDown={(event) => {
-            // 잠긴 칸은 여는 키와 글자로 찾는 키만 막는다. 저장 단축키로는 목록을 열지 않는다.
+            // 잠겨 있어도 Tab으로 이동할 수 있어야 하며 저장 단축키가 목록을 열면 안 된다.
             const { key, ctrlKey, metaKey, altKey } = event
             const picks = key.length === 1 || key === 'Enter' || key === 'ArrowUp' || key === 'ArrowDown'
             const blocked = locked && picks && !ctrlKey && !metaKey && !altKey

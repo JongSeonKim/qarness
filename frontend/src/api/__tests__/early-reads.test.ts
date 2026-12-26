@@ -13,13 +13,11 @@ import { consoleRequest, login, me, resetTabUserPage, tabUser } from '../account
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const other = { ...owner, id: '8cb48973-03fd-46ba-a072-37c76f67d5cb', email: 'other@example.org' }
 const server = setupServer()
-/** 받은 요청이다. 프로젝트는 함께 보낸 계정을 적는다. */
 let sent: string[]
 let session = owner
 
 const readMe = () => me(new AbortController().signal)
 const readProjects = () => consoleRequest<ProjectView[]>('/projects', 'GET')
-/** 이미 로그인한 탭을 새로 고친 상태다. */
 function signedIn() {
   sessionStorage.setItem('qarness-web:tab-user', owner.id)
   localStorage.setItem('qarness-web:session-user', owner.id)
@@ -35,7 +33,6 @@ beforeEach(() => {
       sent.push('/me')
       return HttpResponse.json(session)
     }),
-    // 서버는 탭의 계정이 세션과 다른 조회를 거절한다.
     http.get(endpoint('/projects'), ({ request }) => {
       const user = request.headers.get('X-QA-User')
       sent.push(`/projects ${user}`)
@@ -213,7 +210,6 @@ test('답을 기다리다 시간이 지나면 새로 보내지 않고 끝낸다'
   held.release()
   expect(sent.filter((path) => path === '/me')).toEqual([])
 
-  // 다시 시도하면 세션도 프로젝트도 새로 읽는다.
   sent = []
   await readMe()
   await readProjects()

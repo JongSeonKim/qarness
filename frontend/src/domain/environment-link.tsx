@@ -4,7 +4,6 @@ import type { EnvironmentLink } from './environment'
 
 const linkClass = 'text-link text-sm leading-5 whitespace-nowrap underline underline-offset-4'
 
-/** 상태마다 하나인 해결 링크다. */
 export function EnvironmentLinkView({ link }: { link: EnvironmentLink }) {
   if (link.to === 'providers') {
     return (
