@@ -543,6 +543,7 @@ async def test_authorize_checks_expiry_after_waiting_for_locks(
         return await original_find_pairing(db, pairing_id, lock=lock)
 
     monkeypatch.setattr(user_daemon.daemon_crud, 'find_pairing', observed_find_pairing)
+    # Cross the five-minute request deadline only after authorize reaches the pairing lock.
     clock[0] = START + timedelta(seconds=299.5)
     async with client_for_console() as client, isolated_db.begin() as lock_db:
         await lock_db.scalar(select(DaemonPairing).where(DaemonPairing.id == UUID(request_id)).with_for_update())
@@ -584,6 +585,7 @@ async def test_token_exchange_checks_expiry_after_waiting_for_locks(
         return await original_lock(db, ids, nowait=nowait)
 
     monkeypatch.setattr(user_daemon.accounts_service, 'lock_accounts', observed_lock_accounts)
+    # Approval at +20 gives a deadline at +80. Advance past it while the account row is still locked.
     clock[0] = START + timedelta(seconds=78.5)
     async with client_for_console() as client, isolated_db.begin() as lock_db:
         await lock_db.scalar(select(Account.id).where(Account.id == administrator).with_for_update())
@@ -625,6 +627,7 @@ async def test_token_exchange_records_the_time_after_waiting_for_locks(
         return await original_lock(db, ids, nowait=nowait)
 
     monkeypatch.setattr(user_daemon.accounts_service, 'lock_accounts', observed_lock_accounts)
+    # Both times are valid. Moving the clock at the lock distinguishes the two possible timestamps.
     clock[0] = START + timedelta(seconds=50)
     async with client_for_console() as client, isolated_db.begin() as lock_db:
         await lock_db.scalar(select(Account.id).where(Account.id == administrator).with_for_update())
@@ -667,6 +670,7 @@ async def test_pairing_writes_check_expiry_after_waiting_for_locks(
         return await original_read_owner(db, owner_id, lock=lock)
 
     monkeypatch.setattr(user_daemon.daemon_crud, 'read_owner', observed_read_owner)
+    # Expire the request while the owner row is held so an earlier expiry check cannot decide the write.
     clock[0] = START + timedelta(seconds=299.5)
     async with client_for_console() as client, isolated_db.begin() as lock_db:
         await lock_db.scalar(select(DaemonOwner).where(DaemonOwner.owner_id == administrator).with_for_update())
@@ -707,6 +711,7 @@ async def test_approval_records_the_time_after_waiting_for_locks(
         return await original_read_owner(db, owner_id, lock=lock)
 
     monkeypatch.setattr(user_daemon.daemon_crud, 'read_owner', observed_read_owner)
+    # Move the clock before releasing the owner row to distinguish entry time from approval time.
     clock[0] = START + timedelta(seconds=20)
     async with client_for_console() as client, isolated_db.begin() as lock_db:
         await lock_db.scalar(select(DaemonOwner).where(DaemonOwner.owner_id == administrator).with_for_update())

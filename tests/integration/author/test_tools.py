@@ -711,6 +711,7 @@ async def test_tc_update_holds_exclusive_attachment_lock(
     original = proposal_crud.insert_submission
 
     async def check_before_commit(db: AsyncSession, proposal: Proposal) -> None:
+        # Probe from a different transaction while the submission still holds its lock.
         async with isolated_db.begin() as peer:
             for project_id, expected in [(workspace.project, False), (workspace.outside, True)]:
                 can_read = await peer.scalar(
@@ -964,6 +965,7 @@ async def test_author_body_limit_vectors(
 
 @pytest.fixture
 async def digest_headers(administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]) -> dict[str, str]:
+    # The digest vectors include literal IDs and step numbers, so use those same values in storage.
     headers = await _vector_headers(administrator, isolated_db)
     async with isolated_db.begin() as db:
         db.add(catalog_model.Project(id=_VECTOR_PROJECT, project_key='QA', name='Fixture'))

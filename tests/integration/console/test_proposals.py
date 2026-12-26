@@ -665,6 +665,7 @@ async def test_concurrent_approvals_have_one_winner(
     find = proposals_crud.find_proposal
 
     async def hold(db: AsyncSession, row: Proposal, actor_id: UUID) -> decisions.Applied:
+        # Hold the first decision open until the second reaches the same proposal lock.
         locked.set()
         await asyncio.wait_for(competing.wait(), timeout=5)
         return await apply(db, row, actor_id)

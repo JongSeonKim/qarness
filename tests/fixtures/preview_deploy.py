@@ -261,6 +261,7 @@ def preview_deployment(
             env = dict(os.environ) | {'GIT_CONFIG_NOSYSTEM': '1'}
         return real_command(*args, cwd=cwd, data=data, env=env, timeout=timeout, merge_output=merge_output)
 
+    # The bootstrap image tests exercise Docker and HTTP separately from the destructive target tests.
     monkeypatch.setattr(preview, 'check_local_docker', Mock(return_value='unix:///fixture/docker.sock'))
     monkeypatch.setattr(preview, 'pull_image', Mock(side_effect=lambda *_, **__: nullcontext()))
     monkeypatch.setattr(preview, 'LocalImage', Mock())
@@ -274,5 +275,6 @@ def preview_deployment(
     monkeypatch.setattr(
         preview_target, 'asyncpg', Mock(wraps=asyncpg, connect=connect, PostgresError=asyncpg.PostgresError)
     )
+    # Keep the fixture-owned client open so later invocations can inspect the same bucket.
     monkeypatch.setattr(preview, 'storage_client', lambda *_: Mock(wraps=s3, close=Mock()))
     return deployment

@@ -363,6 +363,7 @@ async def test_preview_install_child_checks_parent_lock(preview_deployment: Prev
         with pytest.raises(RuntimeError):
             await preview.migrate(parent, deployment.repo, deployment.target, INSTALLER_PASSWORD, sha)
         assert await deployment.scalar(f"SELECT to_regclass('{SCHEMA}.instance')") is None
+        # Retry the same subprocess and target with the lock restored to isolate the cause of refusal.
         assert await parent.fetchval(preview.LOCK_SQL)
         await preview.migrate(parent, deployment.repo, deployment.target, INSTALLER_PASSWORD, sha)
         assert await deployment.scalar(f'SELECT instance_id FROM {SCHEMA}.instance') == target.INSTANCE_ID
