@@ -80,12 +80,13 @@ async def _download_slot(request: Request) -> AsyncIterator[None]:
         yield
 
 
-async def _verified_chunks(content: bytes) -> AsyncIterator[memoryview]:
+async def _verified_chunks(content: bytes) -> AsyncIterator[bytes]:
     # Give the transport a chance to apply backpressure before buffering the whole file.
     view = memoryview(content)
     chunk_size = 64 * 1024
     for start in range(0, len(view), chunk_size):
-        yield view[start : start + chunk_size]
+        # Copy each chunk so a stalled transport cannot keep the entire original alive after timeout.
+        yield bytes(view[start : start + chunk_size])
         # ASGI send can return immediately. Let the loop process disconnects and drain writes.
         await asyncio.sleep(0)
 
@@ -101,7 +102,7 @@ class _EvidenceResponse(StreamingResponse):
             else:
                 await send(message)
 
-        # Leave the response incomplete so Uvicorn closes the connection without another status.
+        # Uvicorn requests a close on an incomplete response, but buffered writes can outlive it.
         with suppress(TimeoutError):
             await super().stream_response(send_chunk)
 
