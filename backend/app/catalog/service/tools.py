@@ -28,6 +28,10 @@ def _tool_view(head: catalog_model.Tool, revision: catalog_model.ToolRevision) -
     return ToolView(head.id, revision.name, revision.revision, content, revision.created_by, revision.created_at)
 
 
+async def tool_exists(db: AsyncSession, project_id: UUID, tool_id: UUID) -> bool:
+    return bool(await tools_crud.tool_revisions(db, project_id, (tool_id,)))
+
+
 async def read_tool(
     db: AsyncSession, project_id: UUID, tool_id: UUID, *, revision: int | None = None
 ) -> ToolView | None:

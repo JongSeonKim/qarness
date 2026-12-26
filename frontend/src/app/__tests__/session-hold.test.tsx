@@ -1405,7 +1405,7 @@ test('덮은 동안 저장 버전 충돌을 받으면 입력을 두고 로그인
   saved.release()
   await signInAgain(input)
   await waitFor(() => expect(queryCover()).not.toBeInTheDocument())
-  expect(await screen.findByText('편집하는 동안 이 Tool이 바뀌었습니다')).toBeVisible()
+  expect(await screen.findByRole('group', { name: /먼저 저장했습니다|바뀌었습니다/ })).toBeVisible()
   expect(screen.getByDisplayValue(new RegExp(typed))).toBeVisible()
 })
 

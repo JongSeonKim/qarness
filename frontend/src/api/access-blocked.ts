@@ -4,6 +4,7 @@ import { isAccessDenied } from './accounts'
 
 const deniedQueries = new WeakMap<object, unknown>()
 const accessReads = new WeakSet<object>()
+const refusedOutside = new WeakSet<object>()
 
 function findQuery(client: QueryClient, queryKey: QueryKey) {
   return client.getQueryCache().find({ queryKey, exact: true })
@@ -18,7 +19,10 @@ export function withAccessBlocked<TData, TQueryKey extends QueryKey>(
       const data = await queryFn(context)
       if (!context.signal.aborted) {
         const query = findQuery(context.client, context.queryKey)
-        if (query) deniedQueries.delete(query)
+        if (query) {
+          deniedQueries.delete(query)
+          refusedOutside.delete(query)
+        }
       }
       return data
     } catch (error) {
@@ -54,4 +58,17 @@ export function blockedQueryError(client: QueryClient, queryKey: QueryKey) {
 
 export function isAccessBlockedQuery(client: QueryClient, queryKey: QueryKey) {
   return blockedQueryError(client, queryKey) !== undefined
+}
+
+// 조회 밖의 요청이 받은 거절이다. 다시 읽기가 다른 까닭으로 실패해도 거절로 안내한다.
+export function refuseQuery(client: QueryClient, queryKey: QueryKey, error: unknown) {
+  const query = findQuery(client, queryKey)
+  if (!query) return
+  deniedQueries.set(query, error)
+  refusedOutside.add(query)
+}
+
+export function isRefusedOutside(client: QueryClient, queryKey: QueryKey) {
+  const query = findQuery(client, queryKey)
+  return !!query && refusedOutside.has(query)
 }

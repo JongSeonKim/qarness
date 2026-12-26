@@ -2,6 +2,7 @@ from typing import TYPE_CHECKING
 
 from backend.app.catalog.service import definitions, revisions, tools
 from backend.app.console.service import catalog_responses, project_access, write_access
+from backend.app.proposal.service import queries
 from backend.common.exception.contract_failure import ContractFailureError
 from backend.database.db import request_transaction
 
@@ -54,6 +55,10 @@ async def edit_tool(
     async with request_transaction(sessions) as db:
         actor = await write_access.recheck_write_permission(identity, db, 'console.qa.write')
         await project_access.project_for(db, actor, project_id, lock=True)
+        if not await tools.tool_exists(db, project_id, item_id):
+            raise ContractFailureError('NOT_FOUND')
+        if await queries.has_pending(db, project_id, 'tool', item_id):
+            raise ContractFailureError('PROPOSAL_PENDING')
         try:
             result = await tools.update_tool(
                 db,

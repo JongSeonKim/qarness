@@ -12,6 +12,7 @@ class ContractError(BaseModel):
     def validate_conflict(self) -> ContractError:
         if self.retryable and self.code in {
             'ALREADY_DECIDED',
+            'PROPOSAL_PENDING',
             'STALE_REVISION',
             'REQUEST_CHANGED',
             'TOOL_NAME_TAKEN',

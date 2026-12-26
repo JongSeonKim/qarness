@@ -732,7 +732,7 @@ test('TC 저장 실패와 저장 충돌 뒤에도 고른 참조 Tool이 남는�
   await input.click(screen.getByRole('button', { name: '저장' }))
   await waitFor(() => expect(savedCases).toHaveLength(2))
   expect(savedCases[1]?.toolIds).toEqual([tool.id, otherTool.id])
-  expect(await screen.findByText('편집하는 동안 이 TC가 바뀌었습니다')).toBeVisible()
+  expect(await screen.findByRole('group', { name: /먼저 저장했습니다/ })).toBeVisible()
   expect(screen.getByRole('button', { name: `${tool.name} 빼기` })).toBeVisible()
   expect(screen.getByRole('button', { name: `${otherTool.name} 빼기` })).toBeVisible()
 })

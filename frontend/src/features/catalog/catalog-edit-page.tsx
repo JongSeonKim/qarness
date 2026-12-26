@@ -1,6 +1,6 @@
 import { type QueryKey, useQueryClient } from '@tanstack/react-query'
 import { Clock, TriangleAlert } from 'lucide-react'
-import { type MouseEvent, type ReactNode, useRef } from 'react'
+import { type MouseEvent, type ReactNode, useEffect, useEffectEvent, useRef } from 'react'
 
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
@@ -61,7 +61,15 @@ export function CatalogEditLookup<T>({
   const client = useQueryClient()
   const container = useRef<HTMLDivElement>(null)
   const refusal = isCatalogAccessDenied(query.error)
-  const { blocked } = useAccessBlocked(queryKey, query)
+  const { blocked, refusal: recorded, refused } = useAccessBlocked(queryKey, query)
+  // TanStack Query의 초점 관리는 나란히 둔 창을 오가는 것을 듣지 않는다.
+  const reread = useEffectEvent(() => void query.refetch())
+  useEffect(() => {
+    if (!refused) return
+    const returned = () => reread()
+    window.addEventListener('focus', returned)
+    return () => window.removeEventListener('focus', returned)
+  }, [refused])
 
   function retry(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
@@ -77,6 +85,7 @@ export function CatalogEditLookup<T>({
 
   let notice = renderMissing?.(query.error) ?? null
   if (!notice && refusal) notice = <CatalogRefusalNotice error={query.error} />
+  if (!notice && refused) notice = <CatalogRefusalNotice error={recorded} />
   if (!notice && blocked)
     notice = query.isError && !query.isFetching ? <EditFailureNotice onRetry={retry} /> : <EditLoadingNotice />
 

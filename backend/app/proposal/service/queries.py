@@ -35,6 +35,10 @@ def _summary(proposal: proposal_model.Proposal, *, can_write: bool) -> ProposalS
     )
 
 
+async def has_pending(db: AsyncSession, project_id: UUID, entity: Entity, target_id: UUID) -> bool:
+    return await proposals_crud.has_pending(db, project_id, entity, target_id)
+
+
 async def list_proposals(
     db: AsyncSession,
     project_id: UUID,

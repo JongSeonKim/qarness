@@ -12,22 +12,24 @@ export interface ProposalFilters {
   targetId?: string
 }
 
+export function readProposals(project: string, filters: ProposalFilters, signal: AbortSignal) {
+  const query = new URLSearchParams()
+  if (filters.tab) query.set('tab', filters.tab)
+  if (filters.entity) query.set('entity', filters.entity)
+  if (filters.submitterKind) query.set('submitterKind', filters.submitterKind)
+  if (filters.targetId) query.set('targetId', filters.targetId)
+  return consoleRequest<ProposalList>(
+    `/projects/${encodeURIComponent(project)}/proposals?${query}`,
+    'GET',
+    undefined,
+    signal,
+  )
+}
+
 export const proposalList = (user: string, project: string, filters: ProposalFilters) =>
   queryOptions({
     queryKey: ['proposals', user, project, filters],
-    queryFn: ({ signal }) => {
-      const query = new URLSearchParams()
-      if (filters.tab) query.set('tab', filters.tab)
-      if (filters.entity) query.set('entity', filters.entity)
-      if (filters.submitterKind) query.set('submitterKind', filters.submitterKind)
-      if (filters.targetId) query.set('targetId', filters.targetId)
-      return consoleRequest<ProposalList>(
-        `/projects/${encodeURIComponent(project)}/proposals?${query}`,
-        'GET',
-        undefined,
-        signal,
-      )
-    },
+    queryFn: ({ signal }) => readProposals(project, filters, signal),
   })
 
 export const proposalDetail = (user: string, id: string) =>

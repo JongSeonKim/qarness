@@ -1,3 +1,4 @@
+# Pending proposal vectors: qarness-bmad ce4e876
 # TC category vectors: qarness-bmad 59376b1
 # Project assignment, role race and TC creation replay vectors: qarness-bmad 8354dad
 # qarness-bmad 46ca4f9 Project/initiative-qarness-web-daemon/tickets/epic-new-repos-launch-and-sunset/arch-epic-new-repos-launch-and-sunset/contract-tests.yaml
@@ -18,11 +19,11 @@ catalog_routes:
   - ['GET C/projects/{projectId}/test-cases', console.qa.read, null, 200, CaseList, []]
   - ['GET C/projects/{projectId}/test-cases/{id}', console.qa.read, null, 200, CaseDetail, []]
   - ['POST C/projects/{projectId}/test-cases', console.qa.write, CaseInput, 201, CaseDetail, [REQUEST_CHANGED, CATEGORY_DELETED]]
-  - ['PUT C/projects/{projectId}/test-cases/{id}', console.qa.write, CaseChange, 200, CaseDetail, [STALE_REVISION, CATEGORY_DELETED]]
+  - ['PUT C/projects/{projectId}/test-cases/{id}', console.qa.write, CaseChange, 200, CaseDetail, [PROPOSAL_PENDING, STALE_REVISION, CATEGORY_DELETED]]
   - ['GET C/projects/{projectId}/tools', console.qa.read, null, 200, ToolList, []]
   - ['GET C/projects/{projectId}/tools/{id}', console.qa.read, null, 200, ToolDetail, []]
   - ['POST C/projects/{projectId}/tools', console.qa.write, ToolInput, 201, ToolDetail, []]
-  - ['PUT C/projects/{projectId}/tools/{id}', console.qa.write, ToolChange, 200, ToolDetail, [STALE_REVISION, TOOL_NAME_TAKEN]]
+  - ['PUT C/projects/{projectId}/tools/{id}', console.qa.write, ToolChange, 200, ToolDetail, [PROPOSAL_PENDING, STALE_REVISION, TOOL_NAME_TAKEN]]
 
 catalog_rejections:
   - [POST C/projects, active_key, 409, PROJECT_KEY_TAKEN]
@@ -42,6 +43,8 @@ catalog_rejections:
   - ['PUT C/projects/{projectId}/test-cases/{id}', deleted_category, 409, CATEGORY_DELETED]
   - ['POST C/projects/{projectId}/tools', duplicate_tool_name, 409, TOOL_NAME_TAKEN]
   - ['PUT C/projects/{projectId}/tools/{id}', duplicate_tool_name, 409, TOOL_NAME_TAKEN]
+  - ['PUT C/projects/{projectId}/test-cases/{id}', pending_proposal, 409, PROPOSAL_PENDING]
+  - ['PUT C/projects/{projectId}/tools/{id}', pending_proposal, 409, PROPOSAL_PENDING]
 
 project_access:
   - [user, [console.qa.read], false, 0, 403, 404, false]
@@ -61,6 +64,37 @@ catalog_versions:
   - [tools, 1, 1, false, 200, 1]
   - [tools, 1, 1, true, 200, 2]
   - [tools, 2, 1, true, 409, 2]
+
+# 직접 저장과 대기 제안
+# [저장할 대상, 제안들, 현재 버전, 보낸 버전, 내용, HTTP, 코드, 저장 뒤 버전]
+# 제안은 [대상 종류, 연산, 대상, 상태, 제출 주체, 제출자]다. other는 같은 프로젝트의 다른 대상, self는 저장하는 사람의 작성 키다.
+pending_proposal_saves:
+  - [tc, [], 3, 3, changed, 200, null, 4]
+  - [tool, [], 3, 3, changed, 200, null, 4]
+  - [tc, [[tc, update, same, pending, author_agent, member]], 3, 3, changed, 409, PROPOSAL_PENDING, 3]
+  - [tool, [[tool, update, same, pending, author_agent, member]], 3, 3, changed, 409, PROPOSAL_PENDING, 3]
+  - [tc, [[tc, update, same, pending, author_agent, self]], 3, 3, changed, 409, PROPOSAL_PENDING, 3]
+  - [tc, [[tc, update, same, pending, review_agent, member]], 3, 3, changed, 409, PROPOSAL_PENDING, 3]
+  - [tc, [[tc, update, same, pending, author_agent, member]], 3, 3, unchanged, 409, PROPOSAL_PENDING, 3]
+  - [tc, [[tc, update, same, pending, author_agent, member]], 3, 3, categories_only, 409, PROPOSAL_PENDING, 3]
+  - [tc, [[tc, update, same, pending, author_agent, member]], 3, 2, changed, 409, PROPOSAL_PENDING, 3]
+  - [tc, [[tc, update, same, pending, author_agent, member]], 3, 3, deleted_category, 409, PROPOSAL_PENDING, 3]
+  - [tool, [[tool, update, same, pending, author_agent, member]], 3, 3, taken_name, 409, PROPOSAL_PENDING, 3]
+  - [tc, [[tc, update, same, rejected, author_agent, member], [tc, update, same, pending, author_agent, member]], 3, 3, changed, 409, PROPOSAL_PENDING, 3]
+  - [tc, [[tc, update, same, rejected, author_agent, member]], 3, 3, changed, 200, null, 4]
+  - [tc, [[tc, update, same, approved, author_agent, member]], 3, 2, changed, 409, STALE_REVISION, 3]
+  - [tc, [[tc, update, other, pending, author_agent, member]], 3, 3, changed, 200, null, 4]
+  - [tc, [[tc, create, null, pending, author_agent, member]], 3, 3, changed, 200, null, 4]
+  - [tc, [[tool, update, other, pending, author_agent, member]], 3, 3, changed, 200, null, 4]  # TC가 참조하는 Tool의 제안
+  - [tool, [[tc, update, other, pending, author_agent, member]], 3, 3, changed, 200, null, 4]  # 이 Tool을 참조하는 TC의 제안
+# [먼저 잠근 쪽, 나중 쪽, 처음 제안, 먼저 쪽 결과, 나중 쪽 결과, 저장 뒤 버전]. 버전 3에서 시작하고 교착은 0건이다.
+pending_proposal_races:
+  - [save, submit, null, saved, STALE_REVISION, 4]
+  - [submit, save, null, submitted, PROPOSAL_PENDING, 3]
+  - [save, approve, pending, PROPOSAL_PENDING, approved, 4]
+  - [approve_before_project_lock, save, pending, approved, PROPOSAL_PENDING, 4]
+  - [approve_after_project_lock, save, pending, approved, STALE_REVISION, 4]
+  - [reject, save, pending, rejected, PROPOSAL_PENDING, 3]
 
 catalog_steps:
   - [[1, 3], 3, [3, null, 1], 200, [3, 4, 1]]

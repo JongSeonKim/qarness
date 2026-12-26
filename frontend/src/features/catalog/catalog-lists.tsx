@@ -36,7 +36,7 @@ export function CaseListTable({
   onOpen: (id: string) => void
 }) {
   return (
-    <div className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
+    <div className="bg-card @min-[694px]/catalog:catalog-sticky-table min-w-0 overflow-hidden rounded-[14px] border">
       <Table
         ref={tableRef}
         tabIndex={-1}
@@ -133,7 +133,7 @@ export function ToolListTable({
   onOpen: (id: string) => void
 }) {
   return (
-    <div className="bg-card min-w-0 overflow-hidden rounded-[14px] border">
+    <div className="bg-card @min-[602px]/catalog:catalog-sticky-table min-w-0 overflow-hidden rounded-[14px] border">
       <Table aria-labelledby={catalogListTitleId} className="min-w-[600px] table-fixed">
         <colgroup>
           <col className="w-[320px]" />

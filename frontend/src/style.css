@@ -6,6 +6,34 @@
 
 @custom-variant dark (&:is(.dark *));
 
+@utility catalog-sticky-table {
+  overflow: clip;
+
+  & > [data-slot='table-container'] {
+    overflow: visible;
+  }
+
+  & thead {
+    position: sticky;
+    /* 본문의 위쪽 패딩만큼 당겨 상단 막대 바로 아래에 붙인다. */
+    top: --spacing(-6);
+    z-index: 2;
+    background: var(--card);
+  }
+
+  & thead th {
+    box-shadow: inset 0 -1px var(--border);
+  }
+
+  & thead tr {
+    border-bottom-color: transparent;
+  }
+
+  & tbody :focus-visible {
+    scroll-margin-top: --spacing(11);
+  }
+}
+
 @theme inline {
   --font-sans:
     'Pretendard Variable', Pretendard, -apple-system, 'Apple SD Gothic Neo', 'Noto Sans KR Variable', sans-serif;
