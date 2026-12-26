@@ -14,7 +14,7 @@ behavior. Keep shared test setup and helpers under `frontend/src/test/`.
 - Use jsdom for component and route tests. Check layout, scrolling and native
   event order separately in a real Chromium browser. Reproduce gaps such as
   `focusout` with a null `relatedTarget` during removal or a microtask
-  between Space `keyup` and `click`. Confirm the test fails with the old bug.
+  between Space `keyup` and `click`.
 - Use the real router with fresh memory history and a new QueryClient per
   route test. Keep the app's retry policy. Shortening `retryDelay` can hide
   extra retries unless you assert the request count after the query settles.
@@ -23,6 +23,14 @@ behavior. Keep shared test setup and helpers under `frontend/src/test/`.
   scenario-specific responses typed from generated OpenAPI.
 - Control SSE event order, gaps and disconnects at the transport boundary.
   Keep the real subscription and query updates active.
+
+## Tests worth writing
+
+Follow the test rules in [AGENTS.md](../../../AGENTS.md#개발-규칙). Before adding
+a test, name the realistic defect that only this test would catch. Add it only
+if you can name one. Skip tests that check a mock's configured return value or
+exercise the framework or library alone. Extend an existing test when the setup
+is the same. For a bug fix, confirm the test fails without the fix.
 
 ## Behavior to prove
 

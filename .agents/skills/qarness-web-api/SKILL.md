@@ -15,5 +15,5 @@ description: FastAPI 경로, 서버 기능 계층, DB, 마이그레이션, 작�
 | 콘솔 조합, 설정 게이트, SPA, SSE | [콘솔 API](references/web.md) |
 | TypeScript에 영향을 주는 콘솔 OpenAPI 변경 | [프런트엔드 API 경계](../qarness-web-frontend/references/api-boundary.md) |
 
-Python 주석과 docstring은 영어로 쓴다. FastAPI가 검사하는 타입은 런타임에서 참조할 수 있게 둔다.
+Python 주석과 docstring을 남길 때는 영어로 쓴다. FastAPI가 검사하는 타입은 런타임에서 참조할 수 있게 둔다.
 pytest는 [API 테스트 스킬](../qarness-web-api-test/SKILL.md)을 따른다.
