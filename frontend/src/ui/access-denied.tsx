@@ -1,8 +1,12 @@
 import { Inbox } from 'lucide-react'
 
-export function AccessDenied() {
+export function AccessDenied({ focusable }: { focusable?: boolean }) {
   return (
-    <div role="alert" className="text-foreground flex h-48 flex-col items-center justify-center gap-2 text-center">
+    <div
+      role="alert"
+      tabIndex={focusable ? -1 : undefined}
+      className="text-foreground flex h-48 flex-col items-center justify-center gap-2 text-center"
+    >
       <span className="flex size-6 items-center justify-center">
         <Inbox aria-hidden="true" className="size-4" />
       </span>

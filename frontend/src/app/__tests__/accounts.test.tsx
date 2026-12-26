@@ -23,6 +23,7 @@ import type {
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { clickTwiceBeforeRender } from '@/test/click-twice-before-render'
+import { refusal } from '@/test/contract-error'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
@@ -645,6 +646,40 @@ test('감사 기록에서 사용자 조회가 거절되면 사용자 화면의 �
 })
 
 const staleNotice = '사용자 정보가 바뀌었습니다. 최신 목록에서 다시 확인하세요.'
+
+test.each([403, 503])('사용자는 다시 시도에 %i 뒤 버튼이 사라지면 화면으로 초점을 옮긴다', async (status) => {
+  let failure = 0
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), () =>
+      failure ? refusal(failure === 403 ? 'FORBIDDEN' : 'UNAVAILABLE', failure) : HttpResponse.json(roster),
+    ),
+  )
+  const input = showRoute('/admin/users', client)
+  await screen.findByRole('table', { name: '사용자' })
+
+  failure = 503
+  const reread = () => act(() => client.invalidateQueries({ queryKey: ['users'] }))
+  await reread()
+  const button = await screen.findByRole('button', { name: '다시 시도' })
+  button.focus()
+
+  failure = status
+  await input.keyboard('{Enter}')
+  if (status === 403) {
+    const notice = await screen.findByRole('alert')
+    expect(notice).toHaveTextContent('접근 권한이 없습니다.')
+    expect(notice).toHaveFocus()
+  } else {
+    await waitFor(() => expect(client.isFetching()).toBe(0))
+    expect(button).toHaveFocus()
+    failure = 0
+    await reread()
+    await waitFor(() => expect(button).not.toBeInTheDocument())
+    expect(screen.getByRole('heading', { name: '사용자', level: 1 })).toHaveFocus()
+  }
+})
 
 test('사용자 만들기 요청은 이메일과 고른 프로젝트를 보내고 중복 오류를 입력에 연결한다', async () => {
   const issued: TemporaryPassword = {

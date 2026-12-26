@@ -10,7 +10,6 @@ import { useAccessBlocked } from '@/domain/access-blocked'
 import { ConnectionNotice } from '@/domain/connection-notice'
 import { useEnvironment } from '@/domain/environment-context'
 import { offlineButton } from '@/domain/offline-button'
-import { retryRead } from '@/domain/retry-read'
 import { roleLabel } from '@/domain/role-label'
 import { AccessDenied } from '@/ui/access-denied'
 import { Button } from '@/ui/button'
@@ -301,7 +300,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
       </div>
       {notice && !forbidden && <p role="status">{notice}</p>}
       {forbidden ? (
-        <AccessDenied />
+        <AccessDenied focusable />
       ) : roster.isPending ? (
         <p role="status">사용자 목록을 불러오는 중</p>
       ) : roster.isError && !rows ? (
@@ -310,7 +309,8 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
         <RetryError
           message={rosterReadFailure}
           busy={roster.isFetching}
-          onRetry={({ currentTarget }) => void retryRead(currentTarget, heading.current, roster.refetch)}
+          onRetry={() => void roster.refetch({ cancelRefetch: false })}
+          restoreFocusWithin="section"
         />
       ) : null}
       {rows && (

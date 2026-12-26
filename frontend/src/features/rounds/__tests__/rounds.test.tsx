@@ -450,6 +450,53 @@ test.each(['/rounds', '/rounds/12'])('%s 재조회가 실패하면 기존 결과
 })
 
 test.each([
+  { url: '/rounds', view: 'S4', status: 403 },
+  { url: '/rounds', view: 'S4', status: 503 },
+  { url: '/rounds/12', view: 'S6', status: 503 },
+])('$url 다시 시도에 $status 뒤 버튼이 사라지면 화면으로 초점을 옮긴다', async ({ url, view, status }) => {
+  let failure = 0
+  const retry = holdRequest()
+  let holding = false
+  server.use(
+    http.get(path + '/execution-view', async ({ request }) => {
+      if (!failure || new URL(request.url).searchParams.get('screen') !== view) return
+      if (holding) await retry.waitForRelease()
+      return refusal(failure === 403 ? 'FORBIDDEN' : 'UNAVAILABLE', failure)
+    }),
+    views(),
+  )
+  const { input, queryClient } = show(url)
+  const content = view === 'S4' ? row.name! : tc.name
+  await screen.findByText(content)
+  const screenRegion = screen.getByText(content).closest('[data-round-screen]')!
+
+  failure = 503
+  await act(() => queryClient.invalidateQueries({ queryKey: ['rounds'] }))
+  const button = await screen.findByRole('button', { name: '다시 시도' })
+  button.focus()
+
+  failure = status
+  holding = true
+  await input.keyboard('{Enter}')
+  await retry.started
+  expect(button).toHaveFocus()
+  retry.release()
+
+  if (status === 403) {
+    const notice = await screen.findByText('접근 권한이 없습니다.')
+    expect(notice.closest('[role="alert"]')).toHaveFocus()
+  } else {
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'false'))
+    expect(button).toHaveFocus()
+    failure = 0
+    await act(() => queryClient.invalidateQueries({ queryKey: ['rounds'] }))
+    await waitFor(() => expect(button).not.toBeInTheDocument())
+    const target = view === 'S4' ? screenRegion : screen.getByRole('heading', { name: row.name! })
+    expect(target).toHaveFocus()
+  }
+})
+
+test.each([
   ['접근이 거절되면', 403, 'FORBIDDEN', '접근 권한이 없습니다.', false],
   ['찾을 수 없으면', 404, 'NOT_FOUND', '프로젝트 또는 회차를 찾을 수 없습니다.', false],
   ['일시 오류면', 503, 'UNAVAILABLE', '회차 상세를 불러오지 못했습니다.', true],

@@ -1,11 +1,12 @@
 import '@testing-library/jest-dom/vitest'
 
-import { screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { expect, test } from 'vitest'
 
 import type { ExecutionView, InboxItem, RoundView } from '@/api/schema.gen'
 import { endpoint, project, setupCatalogServer, show } from '@/test/catalog-page'
+import { refusal } from '@/test/contract-error'
 import { connectedEnvironment } from '@/test/environment'
 import { streamPosition } from '@/test/event-source'
 import { holdResponse } from '@/test/hold-response'
@@ -156,4 +157,32 @@ test('홈을 읽지 못하면 카드를 두지 않고, 다시 시도해 읽는�
   await input.click(screen.getByRole('button', { name: '다시 시도' }))
   expect(await card('내 처리할 일 0건')).toBeVisible()
   expect(screen.getByRole('heading', { level: 1, name: '홈' })).toHaveFocus()
+})
+
+test.each([403, 503])('홈은 다시 시도에 %i 뒤 버튼이 사라지면 화면으로 초점을 옮긴다', async (status) => {
+  let failure = 0
+  ready(() => (failure ? refusal(failure === 403 ? 'FORBIDDEN' : 'UNAVAILABLE', failure) : {}))
+  const { input, queryClient } = show('/')
+  await card('내 처리할 일 0건')
+
+  failure = 503
+  const reread = () => act(() => queryClient.invalidateQueries({ queryKey: ['rounds'] }))
+  await reread()
+  const button = await screen.findByRole('button', { name: '다시 시도' })
+  button.focus()
+
+  failure = status
+  await input.keyboard('{Enter}')
+  if (status === 403) {
+    const notice = await screen.findByRole('alert')
+    expect(notice).toHaveTextContent('접근 권한이 없습니다.')
+    expect(notice).toHaveFocus()
+  } else {
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+    expect(button).toHaveFocus()
+    failure = 0
+    await reread()
+    await waitFor(() => expect(button).not.toBeInTheDocument())
+    expect(screen.getByRole('heading', { name: '홈', level: 1 })).toHaveFocus()
+  }
 })

@@ -10,7 +10,6 @@ import { useEnvironment } from '@/domain/environment-context'
 import { useListFocus } from '@/domain/list-focus'
 import { useFollowProject } from '@/domain/live-context'
 import { offlineButton } from '@/domain/offline-button'
-import { retryRead } from '@/domain/retry-read'
 import { noWrite } from '@/domain/round-messages'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
@@ -140,7 +139,7 @@ export function RoundList({
   const held = useHeldRow(user, project.id, q, filter, query.data?.rounds, query.dataUpdatedAt)
   const search = { project: project.key, q: q || undefined, filter }
   const { disconnected } = useEnvironment()
-  if (blocked) return <Refusal error={refusal} />
+  if (blocked) return <Refusal error={refusal} focusable />
   const rows = held.shown
   return (
     <>
@@ -204,9 +203,7 @@ export function RoundList({
             <RefreshFailure
               area="list"
               busy={query.isFetching}
-              retry={({ currentTarget }) =>
-                void retryRead(currentTarget, currentTarget.closest<HTMLElement>('[data-round-screen]'), query.refetch)
-              }
+              retry={() => void query.refetch({ cancelRefetch: false })}
             />
           )
         ))}
@@ -403,7 +400,7 @@ export function RoundDetail({ user, project, no, id, run }: Scope & { no: string
                 <RefreshFailure
                   area="detail"
                   busy={query.isFetching}
-                  retry={({ currentTarget }) => void retryRead(currentTarget, heading.current, query.refetch)}
+                  retry={() => void query.refetch({ cancelRefetch: false })}
                 />
               )}
             </>

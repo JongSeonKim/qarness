@@ -1,5 +1,4 @@
 import { Clock, InboxIcon, TriangleAlert } from 'lucide-react'
-import type { MouseEventHandler } from 'react'
 
 import { AccountError } from '@/api/accounts'
 import type { ProjectView } from '@/api/schema.gen'
@@ -31,16 +30,10 @@ const failureTitles = {
   projects: '프로젝트 목록을 불러오지 못했습니다.',
 }
 
-export function RefreshFailure({
-  area,
-  busy,
-  retry,
-}: {
-  area: 'list' | 'detail'
-  busy: boolean
-  retry: MouseEventHandler<HTMLButtonElement>
-}) {
-  return <RetryError message={failureTitles[area]} busy={busy} onRetry={retry} />
+export function RefreshFailure({ area, busy, retry }: { area: 'list' | 'detail'; busy: boolean; retry: () => void }) {
+  return (
+    <RetryError message={failureTitles[area]} busy={busy} onRetry={retry} restoreFocusWithin="[data-round-screen]" />
+  )
 }
 
 export function Failure({ area, retry }: { area: Area; retry: () => void }) {
@@ -70,7 +63,7 @@ export function Failure({ area, retry }: { area: Area; retry: () => void }) {
   )
 }
 
-export function Refusal({ error }: { error?: unknown }) {
+export function Refusal({ error, focusable }: { error?: unknown; focusable?: boolean }) {
   const missing = !error || (error instanceof AccountError && error.code === 'NOT_FOUND')
   return (
     <EmptyNotice
@@ -78,6 +71,7 @@ export function Refusal({ error }: { error?: unknown }) {
       title={missing ? '프로젝트 또는 회차를 찾을 수 없습니다.' : '접근 권한이 없습니다.'}
       description="접근이 필요하면 관리자에게 문의하세요."
       role="alert"
+      focusable={focusable}
     />
   )
 }
