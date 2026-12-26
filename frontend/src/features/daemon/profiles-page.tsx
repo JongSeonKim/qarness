@@ -22,8 +22,8 @@ type Profile = SavedProfile | UnsetProfile
 
 const order = { tc_default: 0, review_default: 1, custom: 2 }
 const defaultUse = {
-  tc_default: '프로필을 따로 고르지 않은 TC 실행에 씁니다.',
-  review_default: '프로필을 따로 고르지 않은 AI 검토에 씁니다.',
+  tc_default: '프로필을 고르지 않은 TC 실행',
+  review_default: '프로필을 고르지 않은 AI 검토',
 }
 
 function matches(profile: Profile, query: string) {

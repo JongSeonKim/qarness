@@ -222,11 +222,10 @@ test('TC 표는 각 열의 값을 보이고 이름 링크는 같은 프로젝트
   expect(row).not.toBeNull()
   expect(link).toHaveAccessibleDescription(rowItem.key)
   const table = within(screen.getByRole('table', { name: 'TC 목록' }))
-  for (const name of ['TC', '저장 버전', '참조 Tool', '수정']) {
+  for (const name of ['TC', '분류', '참조 Tool', '최근 실행', '수정']) {
     expect(table.getByRole('columnheader', { name })).toBeVisible()
   }
   expect(within(row!).getByText(rowItem.key)).toBeVisible()
-  expect(within(row!).getByText('rev.1')).toBeVisible()
   const badge = within(row!).getByTitle('주문 API 응답 확인')
   expect(badge).toHaveTextContent('주문 API 응답 확인')
   expect(badge.closest('a')).toBeNull()
