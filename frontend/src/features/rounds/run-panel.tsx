@@ -1,7 +1,9 @@
 // 실행 상세(S7)다. 시도 한 건의 머리, 안내, 단계·증거·환경 탭을 보인다.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ChevronRight, Maximize2, Minimize2, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, Maximize2, Minimize2, X } from 'lucide-react'
 import {
+  type CSSProperties,
+  type KeyboardEvent,
   type MouseEventHandler,
   type ReactNode,
   type RefObject,
@@ -16,7 +18,7 @@ import { acceptedRun, type HaltKind, roundKey, runDetail } from '@/api/rounds'
 import type { Attempt, RoundViewCase, RunDetail, Step } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { StatusMark, VerdictMark } from '@/domain/attempt-marks'
-import { attemptState, stateLabels } from '@/domain/attempt-state'
+import { attemptState, stateLabels, verdictLabels } from '@/domain/attempt-state'
 import { effortName, helpLink, hostLabel } from '@/domain/environment'
 import { useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { Highlight } from '@/domain/highlight'
@@ -25,7 +27,9 @@ import { Alert, AlertTitle } from '@/ui/alert'
 import { Button } from '@/ui/button'
 import { ClockTime } from '@/ui/clock-time'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/collapsible'
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
+import { formatDateTime, formatMonthDayTime } from '@/ui/date-time'
+import { mainElementSelector } from '@/ui/main-scroll'
+import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/tooltip'
 
@@ -41,13 +45,11 @@ import { EndedBy, Reason } from './run-parts'
 import { type RunTab, runTabs } from './run-route'
 import { Refusal } from './screen'
 
-/** 시도가 이보다 많으면 선택 상자로 고른다. */
-const toggleLimit = 10
-
 export function RunPanel({
   user,
   project,
   roundId,
+  projectSeq,
   tc,
   attemptNo,
   tab,
@@ -67,6 +69,7 @@ export function RunPanel({
   user: string
   project: string
   roundId: string
+  projectSeq: number
   tc: RoundViewCase
   attemptNo: number
   tab: RunTab
@@ -96,11 +99,11 @@ export function RunPanel({
   const data = blocked ? undefined : query.data
   const detail = data?.detail
   const accepted = useQuery(acceptedRun(user, project, roundId, listed.runId)).data
-  // 상세를 읽은 뒤에는 한 응답의 시도 목록과 상태를 쓴다.
-  const attempts = data?.round.cases?.find((item) => item.tcId === tc.tcId)?.attempts ?? tc.attempts
-  const attempt = detail?.attempt ?? listed
+  const attempts = tc.attempts
+  const attempt = data && data.projectSeq >= projectSeq ? data.detail.attempt : listed
   const mine = attempt.requesterId === user
   const ended = attempt.status === 'recorded' || attempt.status === 'aborted'
+  const hideStatus = ended && (detail?.attempt.status === 'waiting' || detail?.attempt.status === 'running')
   // 접수한 요청이 읽은 내용에 아직 없다. 접수 전에 보낸 조회는 늦게 와도 옛 내용이라 시각으로 가르지 않는다.
   const unread =
     (accepted === 'cancel' && attempt.status === 'waiting') ||
@@ -130,8 +133,8 @@ export function RunPanel({
   const freshNotice = haltNotice?.runId === attempt.runId && query.dataUpdatedAt > haltNotice.since ? haltNotice : null
   const refused = freshNotice
     ? haltRefusal(freshNotice.kind, freshNotice.code, {
-        judged: detail?.attempt.verdict != null,
-        stopRequested: detail?.attempt.stop != null,
+        judged: attempt.verdict != null,
+        stopRequested: attempt.stop != null,
       })
     : null
   const noticeShown = !!refused
@@ -183,7 +186,7 @@ export function RunPanel({
       },
     })
   }
-  const cleanupHeld = !!detail && (unread || !detail.cleanupAllowed)
+  const cleanupHeld = !!detail && (ended || unread || !detail.cleanupAllowed)
   const cleanupButton = detail && (
     <ExecuteSlot fallback={title} className="justify-self-start">
       <Button
@@ -191,6 +194,7 @@ export function RunPanel({
         variant="outline"
         size="sm"
         disabled={cleanupHeld}
+        className={hideStatus ? 'transition-none' : undefined}
         aria-describedby={!detail.cleanupAllowed ? cleanupWhyId : undefined}
         onClick={(event) => openHalt('cleanup', event.currentTarget)}
         {...(!cleanupHeld ? offlineButton('outline') : undefined)}
@@ -207,7 +211,7 @@ export function RunPanel({
 
   return (
     <>
-      <header className="bg-card sticky top-0 z-10 flex flex-col gap-1.5 border-b px-4 py-3 [@media(height<600px)]:static">
+      <header className="bg-card @container sticky top-0 z-10 flex flex-col gap-1.5 border-b px-4 py-3 [@media(height<600px)]:static">
         <div className="flex items-start justify-between gap-2">
           <h2
             ref={title}
@@ -229,7 +233,7 @@ export function RunPanel({
             </IconButton>
           </div>
         </div>
-        {attempts.length > 1 && <AttemptPicker attempts={attempts} value={attemptNo} choose={choose} />}
+        {attempts.length > 1 && <AttemptPicker attempts={attempts} selected={attempt} choose={choose} />}
         <div className="text-muted-foreground flex flex-wrap items-center gap-x-3 gap-y-1 text-xs leading-4">
           <Highlight cell={`head:${attempt.runId}`} ids={[tc.tcId, attempt.runId]}>
             <StatusMark attempt={attempt} />
@@ -285,6 +289,7 @@ export function RunPanel({
               <Body
                 key={detail.attempt.runId}
                 detail={detail}
+                statusStyle={hideStatus ? { visibility: 'hidden' } : undefined}
                 mine={mine}
                 tab={tab}
                 changeTab={changeTab}
@@ -457,58 +462,195 @@ function IconButton({
   )
 }
 
-function AttemptMark({ attempt }: { attempt: Attempt }) {
-  if (attempt.verdict) return <VerdictMark verdict={attempt.verdict} />
-  return attempt.status === 'aborted' ? <span>{stateLabels[attemptState(attempt)]}</span> : null
+const attemptRow =
+  'grid h-8 w-full grid-cols-[2.5rem_8rem_minmax(0,1fr)_14px] items-center gap-3 px-2.5 text-left text-sm outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @max-[21rem]:grid-cols-[1.75rem_minmax(0,1fr)_5rem_14px] @max-[21rem]:gap-1.5'
+
+const attemptLabel = (attempt: Attempt) =>
+  attempt.verdict ? verdictLabels[attempt.verdict] : stateLabels[attemptState(attempt)]
+
+function AttemptColumns({ attempt }: { attempt: Attempt }) {
+  return (
+    <>
+      <span className="tabular-nums">#{attempt.attemptNo}</span>
+      <span
+        className="@max-[21rem]:truncate @max-[21rem]:[&_svg]:mr-1 @max-[21rem]:[&_svg]:inline @max-[21rem]:[&>span]:inline"
+        title={attemptLabel(attempt)}
+      >
+        {attempt.verdict ? <VerdictMark verdict={attempt.verdict} /> : <StatusMark attempt={attempt} />}
+      </span>
+      <time
+        className="text-muted-foreground text-xs leading-4 whitespace-nowrap tabular-nums"
+        dateTime={attempt.requestedAt}
+        title={formatDateTime(attempt.requestedAt)}
+      >
+        {formatMonthDayTime(attempt.requestedAt)}
+      </time>
+    </>
+  )
 }
 
 function AttemptPicker({
   attempts,
-  value,
+  selected,
   choose,
 }: {
   attempts: Attempt[]
-  value: number
+  selected: Attempt
   choose: (attemptNo: number) => void
 }) {
-  const item = (attempt: Attempt) => (
-    <>
-      #{attempt.attemptNo} <AttemptMark attempt={attempt} />
-    </>
-  )
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(selected.attemptNo)
+  const trigger = useRef<HTMLButtonElement>(null)
+  const list = useRef<HTMLDivElement>(null)
+  const newest = attempts.at(-1)!.attemptNo
+  const previousNewest = useRef(newest)
+
+  useLayoutEffect(() => {
+    const node = list.current
+    const previousTop = node?.querySelector<HTMLElement>(`button[value="${previousNewest.current}"]`)
+    // 새 시도가 위에 붙으면 맨 위를 보던 경우에만 새 행을 보여 준다.
+    if (node?.scrollTop && previousTop) node.scrollTop += previousTop.offsetTop
+    previousNewest.current = newest
+  }, [newest])
+
+  useLayoutEffect(() => {
+    const node = list.current
+    if (!open || !node) return
+    // Popover가 배치된 뒤 높이가 줄면 초점 행을 새 높이에 맞춰 보인다.
+    let height = node.clientHeight
+    const observer = new ResizeObserver(() => {
+      const active = document.activeElement
+      if (node.clientHeight < height && active instanceof HTMLButtonElement && node.contains(active)) {
+        revealAttemptRow(node, active)
+      }
+      height = node.clientHeight
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [open])
+
+  function focusRow(attemptNo: number) {
+    const node = list.current
+    const row = node?.querySelector<HTMLButtonElement>(`button[value="${attemptNo}"]`)
+    if (!row || !node) return
+    row.focus({ preventScroll: true })
+    revealAttemptRow(node, row)
+  }
+
+  function closeToTrigger() {
+    setOpen(false)
+    trigger.current?.focus({ preventScroll: true })
+  }
+
+  function move(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Tab') {
+      // Radix의 초점 순환을 건너뛰어 다음 조작으로 이동한다.
+      event.stopPropagation()
+      if (event.shiftKey) {
+        event.preventDefault()
+        closeToTrigger()
+      }
+      return
+    }
+    const index = attempts.findIndex((attempt) => attempt.attemptNo === active)
+    const destinations: Record<string, Attempt | undefined> = {
+      ArrowUp: attempts[index + 1],
+      ArrowDown: attempts[index - 1],
+      Home: attempts.at(-1),
+      End: attempts[0],
+    }
+    const next = destinations[event.key]
+    if (next || event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault()
+      if (next) focusRow(next.attemptNo)
+    }
+  }
+
   return (
-    <div role="group" aria-label="시도" className="flex flex-wrap items-center gap-1.5">
-      <span className="text-muted-foreground text-xs">시도</span>
-      {attempts.length > toggleLimit ? (
-        <Select value={String(value)} onValueChange={(next) => choose(Number(next))}>
-          <SelectTrigger size="sm" aria-label="시도">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {[...attempts].reverse().map((attempt) => (
-              <SelectItem key={attempt.attemptNo} value={String(attempt.attemptNo)}>
-                {item(attempt)}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-      ) : (
-        attempts.map((attempt) => (
-          <Button
-            key={attempt.attemptNo}
-            type="button"
-            variant="outline"
-            size="sm"
-            className="aria-pressed:bg-muted aria-pressed:border-foreground"
-            aria-pressed={attempt.attemptNo === value}
-            onClick={() => attempt.attemptNo !== value && choose(attempt.attemptNo)}
-          >
-            {item(attempt)}
-          </Button>
-        ))
-      )}
-    </div>
+    <Popover
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setActive(selected.attemptNo)
+        setOpen(next)
+      }}
+    >
+      <PopoverTrigger
+        ref={trigger}
+        type="button"
+        aria-haspopup={undefined}
+        aria-label={`시도 #${selected.attemptNo} ${attemptLabel(selected)} · 다른 시도 고르기`}
+        className={`${attemptRow} bg-card max-w-[22rem] rounded-md border`}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowDown' || open) return
+          event.preventDefault()
+          setActive(selected.attemptNo)
+          setOpen(true)
+        }}
+      >
+        <AttemptColumns attempt={selected} />
+        <ChevronDown aria-hidden="true" className={`size-3.5 ${open ? 'rotate-180' : ''}`} />
+      </PopoverTrigger>
+      <PopoverContent
+        inline
+        ref={list}
+        role="group"
+        aria-label="시도"
+        tabIndex={-1}
+        align="start"
+        avoidCollisions={false}
+        className="relative max-h-[min(274px,var(--radix-popover-content-available-height,274px))] w-(--radix-popover-trigger-width) overflow-y-auto overscroll-contain rounded-md p-0 shadow-[0_8px_24px_rgb(0_0_0/12%)] [overflow-anchor:none]"
+        onOpenAutoFocus={(event) => {
+          event.preventDefault()
+          const anchor = trigger.current
+          if (anchor) {
+            // 낮은 창에서 세 행을 펼칠 자리가 모자라면 먼저 바깥을 넘긴다.
+            const minimum = Math.min(attempts.length, 3) * anchor.offsetHeight + 2
+            for (const scroller of [anchor.closest(mainElementSelector), anchor.closest('section')]) {
+              const remaining = document.documentElement.clientHeight - anchor.getBoundingClientRect().bottom - 4
+              if (remaining < minimum && scroller) scroller.scrollTop += minimum - remaining
+            }
+          }
+          focusRow(selected.attemptNo)
+        }}
+        onCloseAutoFocus={(event) => event.preventDefault()}
+        onEscapeKeyDown={(event) => {
+          event.preventDefault()
+          closeToTrigger()
+        }}
+        onKeyDownCapture={move}
+      >
+        {[...attempts].reverse().map((listed) => {
+          const current = listed.attemptNo === selected.attemptNo
+          const attempt = current ? selected : listed
+          return (
+            <button
+              key={attempt.attemptNo}
+              type="button"
+              value={attempt.attemptNo}
+              tabIndex={attempt.attemptNo === active ? 0 : -1}
+              aria-pressed={current}
+              aria-label={`#${attempt.attemptNo} ${attemptLabel(attempt)} · ${formatMonthDayTime(attempt.requestedAt)}`}
+              className={`${attemptRow} aria-pressed:bg-muted hover:bg-accent aria-pressed:hover:bg-accent aria-pressed:font-semibold`}
+              onFocus={() => setActive(attempt.attemptNo)}
+              onClick={() => {
+                closeToTrigger()
+                if (!current) choose(attempt.attemptNo)
+              }}
+            >
+              <AttemptColumns attempt={attempt} />
+            </button>
+          )
+        })}
+      </PopoverContent>
+    </Popover>
   )
+}
+
+function revealAttemptRow(list: HTMLDivElement, row: HTMLButtonElement) {
+  const top = row.offsetTop
+  const bottom = top + row.offsetHeight
+  if (top < list.scrollTop) list.scrollTop = top
+  else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight
 }
 
 /** 분 단위로 갱신한다. 다시 읽은 값이 같으면 화면을 다시 그리지 않으므로 시계를 따로 둔다. */
@@ -549,6 +691,7 @@ function Announcement({ attempt, name }: { attempt: Attempt; name: string }) {
 
 function Body({
   detail,
+  statusStyle,
   mine,
   tab,
   changeTab,
@@ -558,6 +701,7 @@ function Body({
   cleanupButton,
 }: {
   detail: RunDetail
+  statusStyle: CSSProperties | undefined
   mine: boolean
   tab: RunTab
   changeTab: (tab: RunTab) => void
@@ -581,8 +725,11 @@ function Body({
   return (
     <>
       {haltNotice}
-      <Notice detail={detail} mine={mine} cleanupButton={cleanupButton} />
-      <Verdict detail={detail} />
+      {/* 안내가 사라졌다 다시 생기는 동안에도 아래 탭과 단계의 자리를 지킨다. */}
+      <div className="contents" style={statusStyle}>
+        <Notice detail={detail} mine={mine} cleanupButton={cleanupButton} />
+        <Verdict detail={detail} />
+      </div>
       <Tabs value={tab} onValueChange={(next) => changeTab(next as RunTab)}>
         <TabsList aria-label="실행 상세 보기">
           {runTabs.map((item) => (
@@ -592,10 +739,10 @@ function Body({
           ))}
         </TabsList>
         <TabsContent value="steps">
-          <Steps detail={detail} expanded={expanded} toggle={toggle} open={open} />
+          <Steps detail={detail} statusStyle={statusStyle} expanded={expanded} toggle={toggle} open={open} />
         </TabsContent>
         <TabsContent value="evidence">
-          <EvidenceTab detail={detail} open={open} />
+          <EvidenceTab detail={detail} statusStyle={statusStyle} open={open} />
         </TabsContent>
         <TabsContent value="environment">
           <Environment detail={detail} />
@@ -735,17 +882,23 @@ function Verdict({ detail }: { detail: RunDetail }) {
 
 function Steps({
   detail,
+  statusStyle,
   expanded,
   toggle,
   open,
 }: {
   detail: RunDetail
+  statusStyle: CSSProperties | undefined
   expanded: Set<string>
   toggle: (stepId: string, open: boolean) => void
   open: (evidenceId: string) => void
 }) {
   if (neverStarted(detail.attempt)) {
-    return <p className="text-muted-foreground">TC를 시작하지 않아 단계 기록이 없습니다.</p>
+    return (
+      <p className="text-muted-foreground" style={statusStyle}>
+        TC를 시작하지 않아 단계 기록이 없습니다.
+      </p>
+    )
   }
   const mark = stepMark(detail.attempt)
   const rowClass = 'flex min-h-9 w-full min-w-0 items-center gap-2 py-[7px] text-left'
@@ -759,7 +912,11 @@ function Steps({
                 <span className="text-muted-foreground font-mono">{step.position}</span>
                 <span className="min-w-0">{step.title}</span>
               </span>
-              {mark && <span className="text-muted-foreground shrink-0 text-xs leading-4">{mark}</span>}
+              {mark && (
+                <span className="text-muted-foreground shrink-0 text-xs leading-4" style={statusStyle}>
+                  {mark}
+                </span>
+              )}
             </li>
           )
         }
@@ -821,8 +978,20 @@ function StepHead({ step, outcome }: { step: Step; outcome: NonNullable<Step['ou
   )
 }
 
-function EvidenceTab({ detail, open }: { detail: RunDetail; open: (evidenceId: string) => void }) {
-  const note = (text: string) => <p className="text-muted-foreground">{text}</p>
+function EvidenceTab({
+  detail,
+  statusStyle,
+  open,
+}: {
+  detail: RunDetail
+  statusStyle: CSSProperties | undefined
+  open: (evidenceId: string) => void
+}) {
+  const note = (text: string) => (
+    <p className="text-muted-foreground" style={statusStyle}>
+      {text}
+    </p>
+  )
   if (neverStarted(detail.attempt)) return note('TC를 시작하지 않아 증거가 없습니다.')
   const { status } = detail.attempt
   // 결과를 받은 뒤에는 파일을 올리는 중이어도 올라온 파일을 보인다.

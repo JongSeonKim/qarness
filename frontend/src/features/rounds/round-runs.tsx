@@ -456,6 +456,7 @@ export function RoundRuns({
               user={user}
               project={project.id}
               roundId={row.roundId}
+              projectSeq={row.projectSeq}
               tc={shown}
               attemptNo={attemptNo}
               tab={tab}

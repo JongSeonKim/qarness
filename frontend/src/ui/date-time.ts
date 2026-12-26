@@ -42,3 +42,8 @@ export function formatShortDateTime(value: string, reference = new Date()) {
   const date = new Date(value)
   return `${shortDate(date, reference)} ${two(date.getHours())}:${two(date.getMinutes())}`
 }
+
+export function formatMonthDayTime(value: string) {
+  const date = new Date(value)
+  return `${two(date.getMonth() + 1)}. ${two(date.getDate())}. ${formatTime(value)}`
+}
