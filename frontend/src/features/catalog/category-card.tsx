@@ -574,19 +574,18 @@ export function CategoryCard({
           <CatalogRefusalNotice error={listRefused ? list.error : refusal} />
         </div>
       )}
+      {!listRefused && list.isError && !list.isFetching && !(loaded && writeBlocked) && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="alert" className="text-sm leading-5">
+            분류를 불러오지 못했습니다.
+          </p>
+          <Button type="button" variant="outline" onClick={() => void list.refetch()}>
+            다시 시도
+          </Button>
+        </div>
+      )}
       {listRefused ? null : !list.data ? (
-        list.isError && !list.isFetching ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <p role="alert" className="text-sm leading-5">
-              분류를 불러오지 못했습니다.
-            </p>
-            <Button type="button" variant="outline" onClick={() => void list.refetch()}>
-              다시 시도
-            </Button>
-          </div>
-        ) : (
-          <p role="status">분류를 불러오는 중</p>
-        )
+        (!list.isError || list.isFetching) && <p role="status">분류를 불러오는 중</p>
       ) : items.length === 0 ? (
         <div className="text-sm leading-5">
           <p>아직 분류가 없습니다.</p>

@@ -737,6 +737,26 @@ test.each(sessionsWithExpiry)('프로필 삭제가 거절되면 세션을 확인
   )
 })
 
+test('프로필을 닫으려다 만료되면 로그인한 뒤 다시 닫을 수 있다', async () => {
+  const { input, client } = show('/environment/profiles?profile=' + ids.custom)
+  const panel = await sheet('결제 재현 편집')
+  const memo = panel.getByRole('textbox', { name: /사용 시점/ })
+  await input.type(memo, ' 추가')
+  await input.keyboard('{Escape}')
+  await screen.findByRole('button', { name: '머무르기' })
+
+  server.use(http.get(endpoint('/me'), () => refusal('SESSION_EXPIRED', 401), { once: true }))
+  await act(() => client.refetchQueries({ queryKey: ['console-session'] }))
+  const cover = await sheet('로그인 세션이 만료되었습니다')
+  expect(cover.getByLabelText('암호')).toHaveFocus()
+  signedInElsewhere(user.id)
+  await waitFor(() => expect(screen.queryByText('로그인 세션이 만료되었습니다')).not.toBeInTheDocument())
+  expect(memo).toHaveValue('결제 오류 추가')
+  await input.click(panel.getByRole('button', { name: '취소' }))
+  await input.click(await screen.findByRole('button', { name: '떠나기' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+})
+
 test('편집 중 프로필 삭제가 만료로 거절되면 다시 로그인한 뒤 삭제 확인 창과 입력을 유지한다', async () => {
   let expired = false
   let writes = 0

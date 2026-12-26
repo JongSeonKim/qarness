@@ -10,13 +10,14 @@ import {
   onReadRefused,
   onUnsent,
   resetTabUserPage,
+  SessionErrorDuringEdit,
   tabUser,
   takeUnsent,
   type UnsentAction,
 } from '@/api/accounts'
 import { useBrowserTitle } from '@/app/browser-title'
 import { HelpPage, HelpProvider } from '@/app/help'
-import { clearAccountCaches, isScreenAccess, isSessionKey, SessionErrorDuringEdit, useSession } from '@/app/session'
+import { clearAccountCaches, isScreenAccess, isSessionKey, useSession } from '@/app/session'
 import { Shell } from '@/app/shell'
 import { SessionCovered } from '@/domain/unsent'
 import { PasswordForm } from '@/features/accounts/password-form'
@@ -34,8 +35,7 @@ const unsentNotices: Record<UnsentAction, string> = {
 
 /** 만료로 보내지 못한 쓰기를 알린다. */
 function notifyUnsent() {
-  const unsent = takeUnsent()
-  if (unsent) toast(unsentNotices[unsent.action], { id: unsent.id })
+  takeUnsent()?.forEach((action, id) => toast(unsentNotices[action], { id }))
 }
 
 /** 덮은 화면 밖에서 마지막으로 초점을 받은 자리다. 저장하며 잠긴 칸은 초점을 잃으므로 받을 때마다 기억한다. */

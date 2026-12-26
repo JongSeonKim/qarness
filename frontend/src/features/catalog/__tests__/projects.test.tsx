@@ -138,7 +138,7 @@ test('접근 목록을 다시 읽다가 오류가 나면 목록과 링크 초점
   server.use(
     http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json(detail())),
     http.get(endpoint('/permissions'), () =>
-      unavailable ? contractError('UNAVAILABLE', 503) : HttpResponse.json([adminAccess]),
+      unavailable ? new HttpResponse(null, { status: 502 }) : HttpResponse.json([adminAccess]),
     ),
   )
   const { input, queryClient } = show(`/admin/projects/${projectId}`)

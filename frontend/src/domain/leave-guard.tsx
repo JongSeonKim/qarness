@@ -1,10 +1,12 @@
 import { useBlocker } from '@tanstack/react-router'
-import { useLayoutEffect, useRef } from 'react'
+import { useContext, useLayoutEffect, useRef } from 'react'
 
 import { protectInput } from '@/api/accounts'
 import { Button } from '@/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
 import { returnFocus } from '@/ui/return-focus'
+
+import { SessionCovered } from './unsent'
 
 /** 저장하지 않은 입력이 있는 화면이다. 떠날 때 묻고, 로그인이 만료되면 입력을 지키게 한다. */
 export function LeaveGuard({
@@ -16,23 +18,33 @@ export function LeaveGuard({
   onBlock?: () => HTMLElement | (() => HTMLElement | null) | null
   onStay?: () => void
 }) {
+  const covered = useContext(SessionCovered)
   const previous = useRef<HTMLElement | (() => HTMLElement | null) | null>(null)
   const staying = useRef(false)
   useLayoutEffect(() => (dirty ? protectInput() : undefined), [dirty])
   const blocker = useBlocker({
-    withResolver: true,
+    // 덮은 동안에는 이동을 취소한다. 확인 창을 열면 로그인까지 낭독기에서 숨겨진다.
+    withResolver: !covered,
     disabled: !dirty,
     enableBeforeUnload: dirty,
     shouldBlockFn: ({ current, next }) => {
       if (current.pathname === next.pathname && JSON.stringify(current.search) === JSON.stringify(next.search))
         return false
+      if (covered) return true
       const focused = document.activeElement
       previous.current = onBlock?.() ?? (focused instanceof HTMLElement && focused !== document.body ? focused : null)
       staying.current = false
       return true
     },
   })
-  if (blocker.status !== 'blocked') return null
+  useLayoutEffect(() => {
+    if (!covered || blocker?.status !== 'blocked') return
+    // 덮기 전의 이동을 취소하고 시트의 닫기 잠금을 푼다. 초점은 로그인에 둔다.
+    previous.current = null
+    blocker.reset()
+    onStay?.()
+  }, [covered, blocker, onStay])
+  if (covered || blocker?.status !== 'blocked') return null
   const reset = blocker.reset
   function stay() {
     staying.current = true

@@ -331,6 +331,25 @@ const writes = [
   },
 ]
 
+test('추가한 분류를 다시 읽지 못하면 이전 목록과 함께 재시도를 보인다', async () => {
+  const { card, input } = await openCard(() => [order])
+  server.use(
+    http.post(endpoint(base), ({ request }) => {
+      expect(request.headers.get('X-QA-User')).toBe(admin.id)
+      server.use(http.get(endpoint(base), () => HttpResponse.error(), { once: true }))
+      return HttpResponse.json(payment, { status: 201 })
+    }),
+  )
+  await input.click(card.getByRole('button', { name: '분류 추가' }))
+  await input.type(card.getByLabelText('새 분류 이름'), payment.name)
+  await input.click(card.getByRole('button', { name: '저장' }))
+  expect(await card.findByText('분류를 불러오지 못했습니다.')).toBeVisible()
+  expect(card.getByRole('button', { name: '주문 삭제' })).toBeVisible()
+  server.use(http.get(endpoint(base), () => HttpResponse.json([order, payment])))
+  await input.click(card.getByRole('button', { name: '다시 시도' }))
+  expect(await card.findByRole('button', { name: '결제 삭제' })).toBeVisible()
+})
+
 test.each(
   writes.flatMap((write) => Object.entries(lost).map(([failure, respond]) => ({ ...write, failure, respond }))),
 )(
