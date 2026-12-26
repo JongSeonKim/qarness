@@ -22,8 +22,10 @@ const columnLine = "after:bg-border after:absolute after:inset-y-0 after:right-0
 const fixed = `sticky left-0 z-[1] bg-card group-hover:bg-muted group-data-[state=selected]:bg-muted ${columnLine}`
 // 세로로 넘겨도 열 이름이 남는다.
 const head = `sticky top-0 z-[2] bg-card border-b whitespace-normal`
-// 상세를 열어 목록이 좁으면(560px 미만) TC 이름을 말줄임한다. 다른 세 열은 머리에 정한 폭을 쓴다.
-const truncated = '@max-[560px]:block @max-[560px]:truncate'
+// 분할 화면의 좁은 목록에서는 말줄임하고, 휴대폰에서 목록만 보면 줄을 바꾼다.
+const caseLabel =
+  '@max-[560px]:block @max-[560px]:truncate @max-[448px]/round-table:overflow-visible @max-[448px]/round-table:whitespace-normal'
+const attemptCount = '@max-[448px]/round-table:hidden'
 
 export function RunTable({
   no,
@@ -61,9 +63,11 @@ export function RunTable({
               TC
             </div>
           </TableHead>
-          <TableHead className={`${head} w-[28%] pl-4 @max-[560px]:w-35`}>실행 상태</TableHead>
+          <TableHead className={`${head} w-[28%] pl-4 @max-[560px]:w-35 @max-[448px]/round-table:w-25`}>
+            실행 상태
+          </TableHead>
           <TableHead className={`${head} w-1/5 @max-[560px]:w-21`}>1차 판정</TableHead>
-          <TableHead className={`${head} w-[12%] text-center @max-[560px]:w-16`}>시도 수</TableHead>
+          <TableHead className={`${head} w-[12%] text-center @max-[560px]:w-16 ${attemptCount}`}>시도 수</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody className="[&_td]:border-b" {...tip.handlers}>
@@ -95,7 +99,7 @@ export function RunTable({
                     {latest ? (
                       <Link
                         {...runLink(no, tc.tcKey, latest.attemptNo)}
-                        className={`${truncated} ${runCaseLink}`}
+                        className={`${caseLabel} ${runCaseLink}`}
                         data-tip={`${tc.tcKey} ${tc.name}`}
                         data-tip-truncated=""
                         aria-current={opened === tc.tcId ? 'true' : undefined}
@@ -107,7 +111,7 @@ export function RunTable({
                         {name}
                       </Link>
                     ) : (
-                      <span className={truncated} data-tip={`${tc.tcKey} ${tc.name}`} data-tip-truncated="">
+                      <span className={caseLabel} data-tip={`${tc.tcKey} ${tc.name}`} data-tip-truncated="">
                         {name}
                       </span>
                     )}
@@ -118,7 +122,7 @@ export function RunTable({
               <HighlightCell
                 cell={`status:${tc.tcId}`}
                 ids={own}
-                className="pl-4 whitespace-normal"
+                className="pl-4 whitespace-normal @max-[448px]/round-table:pl-2 @max-[448px]/round-table:[&>span]:whitespace-normal @max-[448px]/round-table:[&>span>svg]:shrink-0"
                 data-tip={latest && `실행자 ${latest.requesterName}`}
               >
                 {latest ? (
@@ -133,7 +137,7 @@ export function RunTable({
               <HighlightCell cell={`verdict:${tc.tcId}`} ids={own}>
                 {latest?.verdict ? <VerdictMark verdict={latest.verdict} /> : <EmptyValue />}
               </HighlightCell>
-              <TableCell className="text-center">{tc.attempts.length}</TableCell>
+              <TableCell className={`text-center ${attemptCount}`}>{tc.attempts.length}</TableCell>
             </TableRow>
           )
         })}
@@ -141,7 +145,7 @@ export function RunTable({
     </Table>
   )
   return (
-    <div className="@container">
+    <div className={opened ? '@container' : '@container/round-table'}>
       {table}
       {tip.node}
     </div>
