@@ -34,6 +34,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 import { useMountedRef } from '@/ui/use-mounted-ref'
 
 import { CategoryCard } from './category-card'
+import { ProjectAccessCard } from './project-access-card'
 
 /** 세션을 확인하지 못한 경우에는 권한 안내 대신 저장 실패를 보인다. */
 function projectFailure(userId: string, reloadSession: () => Promise<string | null>) {
@@ -833,6 +834,7 @@ export function ProjectEditor({
                 reloadSession={reloadSession}
                 onDirtyChange={setCategoryDirty}
               />
+              <ProjectAccessCard userId={userId} projectId={item.id} />
               <div>
                 <Link to="/tcs" search={{ project: item.key }}>
                   TC 열기

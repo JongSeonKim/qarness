@@ -10,7 +10,15 @@ import { StrictMode } from 'react'
 import { toast } from 'sonner'
 import { afterAll, afterEach, beforeAll, expect, test, vi } from 'vitest'
 
-import type { CategoryItem, ContractError, CurrentUser, ProjectDetail, ProjectView } from '@/api/schema.gen'
+import type {
+  CategoryItem,
+  ContractError,
+  CurrentUser,
+  ProjectDetail,
+  ProjectView,
+  User,
+  UserAccess,
+} from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { refusal } from '@/test/contract-error'
 import { environmentHandler, workloadHandler } from '@/test/environment'
@@ -51,6 +59,22 @@ const server = setupServer(
   http.get(endpoint('/me'), () => HttpResponse.json(admin)),
   http.get(endpoint('/projects'), () => HttpResponse.json<ProjectView[]>([])),
   http.get(endpoint(`/projects/${projectId}`), () => HttpResponse.json(detail)),
+  http.get(endpoint('/permissions'), () =>
+    HttpResponse.json<UserAccess[]>([{ id: admin.id, email: admin.email, role: 'admin', projectIds: [] }]),
+  ),
+  http.get(endpoint('/users'), () =>
+    HttpResponse.json<User[]>([
+      {
+        userId: admin.id,
+        email: admin.email,
+        role: 'admin',
+        status: 'active',
+        mustChangePassword: false,
+        expiresAt: null,
+        version: 1,
+      },
+    ]),
+  ),
 )
 
 beforeAll(() => {
