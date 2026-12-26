@@ -238,7 +238,6 @@ export function PasswordForm({
           >
             암호 변경
           </Button>
-          <p className="text-muted-foreground text-xs leading-4">현재 암호를 모르면 관리자에게 재설정을 요청하세요.</p>
           {feedback && <p role={success ? 'status' : 'alert'}>{feedback}</p>}
         </>
       )}

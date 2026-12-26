@@ -25,6 +25,7 @@ import {
 } from '@/ui/dialog'
 import { EmptyValue } from '@/ui/empty-value'
 import { lockedButtonClass } from '@/ui/form'
+import { PageHeader } from '@/ui/page-header'
 import { RetryError } from '@/ui/retry-error'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
@@ -481,9 +482,11 @@ export function Permissions({
 
   return (
     <section className="stack">
-      <h1 id="permissions-title" ref={heading} tabIndex={-1}>
-        권한
-      </h1>
+      <PageHeader>
+        <h1 id="permissions-title" ref={heading} tabIndex={-1}>
+          권한
+        </h1>
+      </PageHeader>
       {!isAdmin || forbidden ? (
         <AccessDenied />
       ) : (
