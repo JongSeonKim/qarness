@@ -265,6 +265,24 @@ test('두 번째 행에서 역할과 접근 범위를 따로 저장하면 그 �
   expect(writes.filter((write) => write.path.includes(adminId))).toHaveLength(0)
 })
 
+test('역할 저장 결과를 모르면 목록을 다시 읽고 창의 실패 안내를 유지한다', async () => {
+  let member = secondAccess
+  server.use(
+    http.get(endpoint('/permissions'), () => HttpResponse.json([selfAccess, member])),
+    http.put(endpoint(`/users/${secondId}/role`), () => {
+      member = { ...member, role: 'admin' }
+      return contractError('UNAVAILABLE', 503)
+    }),
+  )
+  const { input } = show()
+  const dialog = await openMemberDialog(input, secondAccess.email)
+  await chooseRole(input, '관리자')
+  await input.click(dialog.getByRole('button', { name: '역할 저장' }))
+  expect(await dialog.findByRole('alert')).toBeVisible()
+  await waitFor(() => expect(dialog.queryByRole('group', { name: '접근할 프로젝트' })).not.toBeInTheDocument())
+  expect(dialog.getByRole('alert')).toBeVisible()
+})
+
 test('역할 저장이 성공한 뒤 목록 재조회가 실패해도 표와 창에 새 역할이 보이고 역할 선택이 풀려 있다', async () => {
   let members = [selfAccess, secondAccess]
   let listCalls = 0
@@ -1148,6 +1166,12 @@ test.each([
     saved: [projectAId, projectBId, projectCId],
   },
   { change: '회수', initial: [projectAId, projectBId], latest: [projectAId], saved: [projectAId, projectCId] },
+  {
+    change: '동일하게 변경',
+    initial: [projectAId],
+    latest: [projectAId, projectCId],
+    saved: [projectAId, projectCId],
+  },
 ])(
   '다른 관리자의 접근 $change 뒤 409를 받으면 최신 목록에 내 변경을 얹고 다시 눌러야 저장한다',
   async ({ initial, latest, saved }) => {

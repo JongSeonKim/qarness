@@ -4,6 +4,7 @@ import { toast } from 'sonner'
 
 import { AccountError, createUser, disableUser, reactivateUser, reissuePassword, tabUser } from '@/api/accounts'
 import { projectList } from '@/api/catalog'
+import { uncertain } from '@/api/rounds'
 import type { TemporaryPassword, User } from '@/api/schema.gen'
 import { userRoster } from '@/api/user-roster'
 import { useAccessBlocked } from '@/domain/access-blocked'
@@ -276,6 +277,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
         setError('이 사용자에 대해 작업할 권한이 없습니다.')
       } else {
         setError('요청을 완료하지 못했습니다. 다시 시도하세요.')
+        if (uncertain(error)) void reloadRoster()
       }
     } finally {
       pendingRef.current = false

@@ -9,7 +9,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { StrictMode } from 'react'
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
@@ -20,6 +20,7 @@ import { makeRouter } from '@/app/router'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
+import { renderRoute } from '@/test/render-route'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
 const admin: CurrentUser = {
@@ -47,6 +48,44 @@ afterEach(() => {
 afterAll(() => {
   vi.unstubAllGlobals()
   server.close()
+})
+
+test('첫 세션 조회와 다시 시도에 답이 없으면 기다림을 끝내고 다시 시도할 수 있다', async ({ onTestFinished }) => {
+  let deadline = new AbortController()
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => deadline.signal)
+  onTestFinished(() => timeout.mockRestore())
+  server.use(http.get(endpoint('/me'), () => delay('infinite')))
+  const { input } = renderRoute('/login')
+
+  await screen.findByText('세션 확인 중')
+  deadline.abort(new DOMException('', 'TimeoutError'))
+  expect(await screen.findByRole('heading', { name: '서버 상태를 확인할 수 없습니다' })).toBeVisible()
+  const retry = screen.getByRole('button', { name: '다시 시도' })
+  deadline = new AbortController()
+  await input.click(retry)
+  await screen.findByText('세션 확인 중')
+  deadline.abort(new DOMException('', 'TimeoutError'))
+  await screen.findByText('서버 연결을 확인하세요.')
+  expect(retry).toBeEnabled()
+})
+
+test('이미 확인한 세션을 다시 읽다 시간이 지나면 마지막 화면을 유지한다', async ({ onTestFinished }) => {
+  server.use(
+    http.get(endpoint('/projects'), () => HttpResponse.json([])),
+    http.get(endpoint('/me'), () => HttpResponse.json(admin)),
+  )
+  const { client } = renderRoute('/login')
+  const home = await screen.findByRole('heading', { name: '홈' })
+  const deadline = new AbortController()
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal)
+  onTestFinished(() => timeout.mockRestore())
+  server.use(http.get(endpoint('/me'), () => delay('infinite')))
+  await act(async () => {
+    const pending = client.refetchQueries({ queryKey: ['console-session'] })
+    deadline.abort(new DOMException('', 'TimeoutError'))
+    await pending
+  })
+  expect(home).toBeVisible()
 })
 
 test('세션 조회 실패에서 다시 시도하면 한 번만 조회하고 성공하면 홈으로 간다', async () => {

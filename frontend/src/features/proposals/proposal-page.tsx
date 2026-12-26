@@ -855,6 +855,7 @@ export function ProposalPage({
             message={proposalError(proposal.error)}
             busy={proposal.isFetching}
             onRetry={() => void proposal.refetch({ cancelRefetch: false })}
+            restoreFocusWithin="section"
           />
         ))}
       {row && state && (
