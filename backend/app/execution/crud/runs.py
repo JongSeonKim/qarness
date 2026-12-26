@@ -110,6 +110,7 @@ def _attempts(done: Collection[str]) -> Select:
             step_done.label('step_done'),
             Run.verdict,
             Run.reason,
+            Job.queued_at,
             Launch.started_at,
             Launch.id.label('launch_id'),
             Launch.exit_state.label('launch_exit_state'),

@@ -15,7 +15,6 @@ import { ConnectionNotice } from '@/domain/connection-notice'
 import { DefinitionDiff } from '@/domain/definition-diff'
 import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { objectParticle } from '@/domain/korean-particle'
-import { offlineButton } from '@/domain/offline-button'
 import { useTcCategories } from '@/domain/tc-categories'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
@@ -356,7 +355,7 @@ function DecisionCard({
   onApprove: () => void
   onReject: () => void
 }) {
-  const { writeBlocked } = useServerConnection()
+  const { offlineButton, writeBlocked } = useServerConnection()
   const state = row.state
   const rejectionReason = row.rejectionReason
   const longReason =
@@ -421,7 +420,7 @@ function DecisionCard({
               id="proposal-reject-trigger"
               disabled={decisionDisabled}
               onClick={onReject}
-              {...(writeBlocked && !decisionDisabled ? offlineButton('outline') : undefined)}
+              {...(!decisionDisabled ? offlineButton('outline') : undefined)}
             >
               거절
             </Button>
@@ -434,7 +433,7 @@ function DecisionCard({
               onClick={() => {
                 if (!approvalDisabled) onApprove()
               }}
-              {...(writeBlocked && !approvalDisabled ? offlineButton() : undefined)}
+              {...(!approvalDisabled ? offlineButton() : undefined)}
             >
               승인
             </Button>
@@ -513,7 +512,7 @@ function RejectDialog({
   reject: (reason: string) => void
 }) {
   const noticeId = useId()
-  const { writeBlocked, blockWrite } = useServerConnection(noticeId)
+  const { offlineButton, disconnected, writeBlocked, blockWrite } = useServerConnection(noticeId)
   const [draft, setDraft] = useState('')
   const reason = draft.trim()
   const length = Array.from(reason).length
@@ -578,10 +577,10 @@ function RejectDialog({
               <Button
                 type="submit"
                 variant="destructive"
-                disabled={!valid && !writeBlocked}
-                aria-disabled={pending || !decidable || undefined}
+                disabled={!valid && !disconnected}
+                aria-disabled={pending || (!decidable && !writeBlocked) || undefined}
                 className={lockedButtonClass}
-                {...(writeBlocked && !pending ? offlineButton('destructive', noticeId) : undefined)}
+                {...(!pending ? offlineButton('destructive') : undefined)}
               >
                 거절
               </Button>

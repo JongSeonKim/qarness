@@ -1380,6 +1380,11 @@ export interface components {
             stepDone: number;
             /** Steptotal */
             stepTotal: number;
+            /**
+             * Requestedat
+             * Format: date-time
+             */
+            requestedAt: string;
             /** Startedat */
             startedAt: string | null;
             /** Version */

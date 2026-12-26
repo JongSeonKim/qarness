@@ -2,7 +2,7 @@
 
 import asyncio
 
-from datetime import timedelta
+from datetime import datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -38,7 +38,6 @@ from tests.support.daemon_person import Person, iso, login_expired, reported_pro
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator, Awaitable, Callable
-    from datetime import datetime
 
     from fastapi import FastAPI
     from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -196,6 +195,7 @@ async def test_an_accepted_run_keeps_what_it_was_accepted_with(
     monkeypatch.setitem(job_spec.EVIDENCE_KINDS, 2, ('state', 'response', 'presence', 'log'))
     again = world.item(expected=1)
     # The default effort is the one the PC reports when the run is accepted.
+    person.clock[0] += timedelta(seconds=1)
     response = await world.send([again], key='again', seen=world.seen() | {'tc': world.ref('C', 2)})
 
     assert response.status_code == 202, response.text
@@ -222,6 +222,18 @@ async def test_an_accepted_run_keeps_what_it_was_accepted_with(
         (str(run_id), 1, 'aborted', 2),
         (second['runId'], 2, 'waiting', 2),
     ]
+    assert [datetime.fromisoformat(item['requestedAt']) for item in attempts] == [
+        first_job.queued_at,
+        second_job.queued_at,
+    ]
+    assert attempts[0]['requestedAt'] != attempts[1]['requestedAt']
+    detail = await person.client.get(
+        f'{API}/projects/{project}/execution-view',
+        params={'screen': 'S7', 'roundId': world.round_id, 'runId': second['runId']},
+        headers=person.headers,
+    )
+    assert detail.status_code == 200, detail.text
+    assert detail.json()['detail']['attempt']['requestedAt'] == attempts[1]['requestedAt']
 
 
 # How each fault of the table shows in a heartbeat. Each takes the body and the provider the profile uses.

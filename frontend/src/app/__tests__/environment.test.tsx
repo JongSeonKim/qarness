@@ -241,6 +241,20 @@ test('설정을 마치면 오프라인이어도 첫 회차를 열고, 서버가 
   expect(blocked).toHaveAccessibleDescription(/^서버 연결 끊김/)
 })
 
+test('복귀 중 체크리스트에서 새 회차를 누르면 이동하지 않고 끊김 안내로 초점을 옮긴다', async () => {
+  view = { ...connected, setupCompletedAt: '2026-12-24T04:00:00Z' }
+  const { input, router } = show('/')
+  const create = await screen.findByRole('link', { name: '새 회차' })
+  streams.autoOpen = false
+  returnToTab()
+  expect(create).not.toHaveAttribute('aria-disabled', 'true')
+  expect(lost()).not.toBeInTheDocument()
+  create.focus()
+  await input.keyboard('{Enter}')
+  expect(lost()).toHaveFocus()
+  expect(router.state.location.pathname).toBe('/')
+})
+
 test('끝난 실행 환경 줄은 TC가 없어도 막지 않고, 끝나지 않은 첫 회차만 막는다', async () => {
   view = { ...connected, setupCompletedAt: '2026-12-24T04:00:00Z' }
   server.use(http.get(endpoint('/projects'), () => HttpResponse.json([{ ...project, tcCount: 0 }])))

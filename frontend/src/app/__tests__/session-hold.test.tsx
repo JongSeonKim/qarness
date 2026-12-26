@@ -385,6 +385,7 @@ test('결과를 모르는 회차 만들기를 다시 보내다 만료되면 로�
   await input.click(retry)
 
   await signInAgain(input)
+  await waitFor(() => expect(streams.current()?.opened).toBe(true))
   await input.click(await screen.findByRole('button', { name: '다시 시도' }))
   await waitFor(() => expect(keys).toHaveLength(3))
   expect(new Set(keys).size).toBe(1)

@@ -74,7 +74,7 @@ export function ProvidersPage({ selected }: { selected?: string }) {
 }
 
 function Providers({ view, selected }: { view: EnvironmentView; selected?: string }) {
-  const { disconnected } = useEnvironment()
+  const { disconnected, blockWrite } = useEnvironment()
   const { send, reread, stale } = useSettingsWrite()
   const [busy, setBusy] = useState<ProviderName | null>(null)
   const sending = useRef(false)
@@ -127,10 +127,7 @@ function Providers({ view, selected }: { view: EnvironmentView; selected?: strin
   }
 
   function toggle(id: ProviderName, noticeId: string) {
-    if (disconnected) {
-      document.getElementById(noticeId)?.focus()
-      return
-    }
+    if (blockWrite(noticeId)) return
     if (!connected || sending.current) return
     const target = confirmationOf(view, id)
     const { enabled } = view.providers[id]
@@ -242,8 +239,8 @@ function Providers({ view, selected }: { view: EnvironmentView; selected?: strin
                   aria-disabled={!connected || disconnected || busy !== null}
                   aria-describedby={disconnected ? confirmNoticeId : !connected ? dialogOfflineId : undefined}
                   onClick={() => {
-                    if (disconnected) document.getElementById(confirmNoticeId)?.focus()
-                    else if (connected) void apply(dialog, false, true)
+                    if (blockWrite(confirmNoticeId)) return
+                    if (connected) void apply(dialog, false, true)
                   }}
                 >
                   사용 끄기

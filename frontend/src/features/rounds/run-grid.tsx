@@ -19,6 +19,7 @@ import { flashChange, useLive } from '@/domain/live-context'
 import { CellIcon } from './cell-face'
 import { cellSelector, cellShapes, cellState, focusCell, missingLabel } from './grid-cell'
 import { RangeCheckbox } from './range-checkbox'
+import { runCaseCell, RunCaseLabel } from './run-case-label'
 import { roundLink } from './run-route'
 import { SelectAll } from './select-all'
 import { useTip } from './use-tip'
@@ -161,7 +162,7 @@ export function RunGrid({
           <tr>
             <th
               scope="col"
-              className="bg-card sticky top-0 left-0 z-[3] h-10 w-full border-r border-b pr-3 pl-4 text-left"
+              className="bg-card sticky top-0 left-0 z-[3] h-10 w-full border-r border-b pr-3 pl-4 text-left font-medium"
             >
               <div className="flex items-center gap-2">
                 {select && <SelectAll cases={cases} selected={selected} select={select} />}
@@ -259,12 +260,12 @@ const GridRow = memo(function GridRow({
   return (
     <tr
       ref={row}
-      className="group/row"
+      className="group/row h-10"
       data-state={selected || openedNo !== null ? 'selected' : undefined}
       aria-selected={selectable ? selected : undefined}
     >
-      <th scope="row" className={`sticky left-0 z-[1] h-8.5 border-r border-b py-[3px] pr-3 pl-4 text-left ${rowTone}`}>
-        <div className="flex min-w-53 items-start gap-2 font-medium">
+      <th scope="row" className={`sticky left-0 z-[1] border-r pr-3 pl-4 text-left ${runCaseCell} ${rowTone}`}>
+        <div className="flex min-w-53 items-start gap-2">
           {selectable && (
             <RangeCheckbox
               // 격자는 Tab으로 한 칸에 들어간다. 키보드는 칸에서 Space로 고른다.
@@ -276,7 +277,7 @@ const GridRow = memo(function GridRow({
             />
           )}
           <span className="min-w-0 [overflow-wrap:anywhere]">
-            <span className="text-muted-foreground font-mono">{tc.tcKey}</span> {tc.name}
+            <RunCaseLabel tcKey={tc.tcKey} name={tc.name} />
           </span>
         </div>
       </th>
@@ -292,7 +293,7 @@ const GridRow = memo(function GridRow({
             key={col}
             role="gridcell"
             data-col={col}
-            className={`h-8.5 border-b py-[3px] pl-0.5 text-center first-of-type:pl-2.5 ${col === columns ? 'pr-4' : 'pr-0.5'} ${rowTone}`}
+            className={`border-b py-[3px] pl-0.5 text-center align-middle first-of-type:pl-2.5 ${col === columns ? 'pr-4' : 'pr-0.5'} ${rowTone}`}
           >
             {(!!attempt || missing) && (
               // 「미실행」 칸에 첫 시도가 생겨도 같은 요소로 남아 초점이 그대로다.

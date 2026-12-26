@@ -28,7 +28,6 @@ import { useAccessBlocked } from '@/domain/access-blocked'
 import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { LeaveGuard } from '@/domain/leave-guard'
 import { useLive } from '@/domain/live-context'
-import { offlineButton } from '@/domain/offline-button'
 import { SessionCovered, useUnsent } from '@/domain/unsent'
 import { WriteLink } from '@/domain/write-link'
 import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
@@ -37,6 +36,7 @@ import { EmptyNotice } from '@/ui/empty-notice'
 import { formText, lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 import { revealErrorInMain } from '@/ui/main-scroll'
+import { PageHeader } from '@/ui/page-header'
 import { RetryError } from '@/ui/retry-error'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
@@ -210,14 +210,14 @@ export function Projects({ userId }: { userId: string }) {
   const hasItems = !refusal && !loading && !query.isError && !!query.data && query.data.length > 0
   return (
     <section className="flex min-w-0 flex-1 flex-col gap-4">
-      <div className="flex items-center justify-between gap-4">
+      <PageHeader>
         <h1>프로젝트</h1>
         {hasItems && (
           <WriteLink button="default" to="/admin/projects/new">
             프로젝트 만들기
           </WriteLink>
         )}
-      </div>
+      </PageHeader>
       <div
         ref={container}
         tabIndex={-1}
@@ -246,7 +246,7 @@ export function NewProject({ userId }: { userId: string }) {
   const mounted = useMountedRef()
   const live = useLive()
   const { reloadSession } = useEnvironment()
-  const { writeBlocked, blockWrite } = useServerConnection()
+  const { offlineButton, blockWrite } = useServerConnection()
   const sending = useRef<UnsentAction>('create')
   const action = useMutation({
     mutationFn: async (form: FormData) => {
@@ -407,7 +407,7 @@ export function NewProject({ userId }: { userId: string }) {
               <Button
                 aria-disabled={pending || targetsConflict || undefined}
                 className={lockedButtonClass}
-                {...(writeBlocked && !pending && !targetsConflict ? offlineButton() : undefined)}
+                {...(!pending && !targetsConflict ? offlineButton() : undefined)}
               >
                 {created ? '테스트 대상 저장' : '만들기'}
               </Button>
@@ -466,7 +466,7 @@ function Targets({
   const [conflict, setConflict] = useState<TargetsConflict | null>(null)
   const [accountOpen, setAccountOpen] = useState<number | null>(null)
   const { reloadSession } = useEnvironment()
-  const { writeBlocked, blockWrite } = useServerConnection()
+  const { offlineButton, blockWrite } = useServerConnection()
   const submitting = useRef(false)
   const reloading = useRef(false)
   const mounted = useRef(true)
@@ -759,7 +759,7 @@ function Targets({
           onClick={(event) => {
             if (locked) event.preventDefault()
           }}
-          {...(writeBlocked && !locked ? offlineButton() : undefined)}
+          {...(!locked ? offlineButton() : undefined)}
         >
           목록 저장
         </Button>
@@ -785,7 +785,7 @@ export function ProjectEditor({
   reloadSession: () => Promise<string | null>
 }) {
   const client = useQueryClient()
-  const { writeBlocked, blockWrite } = useServerConnection()
+  const { offlineButton, blockWrite } = useServerConnection()
   const unsent = useUnsent(userId)
   const options = projectDetail(userId, projectId)
   const query = useQuery({ ...options, retry: false })
@@ -878,7 +878,7 @@ export function ProjectEditor({
                     variant="outline"
                     aria-disabled={mutation.isPending || undefined}
                     className={lockedButtonClass}
-                    {...(writeBlocked && !mutation.isPending ? offlineButton('outline') : undefined)}
+                    {...(!mutation.isPending ? offlineButton('outline') : undefined)}
                   >
                     프로젝트 이름 저장
                   </Button>
