@@ -476,6 +476,36 @@ test.each(['취소', 'Esc', '머무르기', '다른 입력', '다른 삭제 창'
   },
 )
 
+test('삭제 충돌 뒤 닫은 창의 분류가 목록에서 빠지면 다른 사람이 삭제했음을 알리고 옆 행으로 돌아온다', async () => {
+  const reread = holdRequest()
+  let sent = false
+  server.use(
+    http.get(endpoint(base), async () => {
+      if (!sent) return HttpResponse.json([payment, order])
+      await reread.waitForRelease()
+      return HttpResponse.json([payment])
+    }),
+    http.post(endpoint(`${base}/${order.id}/delete`), () => {
+      sent = true
+      return refused('STALE_REVISION')
+    }),
+  )
+  const { card, input } = await showCard()
+  await input.click(await card.findByRole('button', { name: '주문 삭제' }))
+  const dialog = within(screen.getByRole('dialog'))
+  try {
+    await input.click(dialog.getByRole('button', { name: '삭제' }))
+    await reread.started
+    await dialog.findByRole('alert')
+    await input.click(dialog.getByRole('button', { name: '취소' }))
+  } finally {
+    reread.release()
+  }
+
+  expect(await screen.findByText('다른 사람이 이 분류를 먼저 삭제했습니다.')).toBeVisible()
+  await waitFor(() => expect(card.getByRole('button', { name: '결제 삭제' })).toHaveFocus())
+})
+
 test('오프라인이 되어 목록을 읽을 수 없으면 기다리지 않고 실패를 알린다', async () => {
   server.use(
     http.post(endpoint(base), () => {

@@ -445,8 +445,12 @@ export function CategoryCard({
             // 새 값은 다시 확인받기 전에는 보내지 않는다.
             setRemoval((current) => (current ? { item: latest, position } : null))
             setRemovalError({ id: item.id, message: '분류가 바뀌었습니다. 다시 확인해 주세요.' })
-          } else if (code !== 'STALE_REVISION' && !latest) {
-            toast(`${quoted(item.name)}${particle(item.name, '을')} 삭제했습니다.`)
+          } else if (!latest && (code !== 'STALE_REVISION' || check.dismissed || closedForLeave.current)) {
+            toast(
+              code === 'STALE_REVISION'
+                ? deletedNotice
+                : `${quoted(item.name)}${particle(item.name, '을')} 삭제했습니다.`,
+            )
             done(afterRemoval(item.id, position, sortCategories(rows)), check.dismissed)
           }
         })
