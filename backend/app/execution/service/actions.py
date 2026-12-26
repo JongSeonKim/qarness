@@ -1,5 +1,3 @@
-"""Apply a person's request to cancel, stop or clean up a run, and record a PC's acknowledgement of a stop."""
-
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -85,7 +83,7 @@ class _Locked(NamedTuple):
 
 
 async def _lock_target(db: AsyncSession, run_id: UUID, *, changes_round: bool) -> _Locked:
-    """Lock the round, the run, its TC work and the work's open offer, in that order, for a person's request."""
+    # Lock round, run, job and offer in that order. The first lookup only locates the round and can go stale.
     initial = await actions_crud.target(db, run_id)
     if initial is None:
         raise ContractFailureError('NOT_FOUND')
@@ -103,7 +101,7 @@ async def _lock_target(db: AsyncSession, run_id: UUID, *, changes_round: bool) -
 async def cancel_waiting(
     db: AsyncSession, run_id: UUID, *, expected_attempt_no: int, actor_id: UUID, now: datetime
 ) -> CancelResult:
-    """End a waiting attempt, release its slot, keep its open offer, and tell the PC to cancel."""
+    # Keep the offer open so the PC can still learn of the cancellation.
     found, run, job, assignment = await _lock_target(db, run_id, changes_round=True)
     outcome = action_rules.judge_action(
         'cancel', status=run.status, attempt_matches=run.attempt == expected_attempt_no, stop_requested=False
@@ -129,7 +127,6 @@ async def request_stop(
     connection: str,
     now: datetime,
 ) -> StopResult:
-    """Save a person's stop request for a running attempt and show its first stop view."""
     found, run, job, assignment = await _lock_target(db, run_id, changes_round=False)
     existing = await actions_crud.lock_stop(db, run.id)
     outcome = action_rules.judge_action(
@@ -161,7 +158,6 @@ async def request_stop(
     assert display is not None
     return StopResult(
         display=display,
-        # An exit nobody confirmed is still said before the stop.
         changes=Changes(
             runs=[RunChange(found.project_id, run.id, version)],
             work=set() if display.exit_unconfirmed else {'phase'},
@@ -180,10 +176,7 @@ async def record_cleanup(
     connection: str,
     now: datetime,
 ) -> CleanupResult:
-    """End a running attempt without its PC: release the server's slot and close the offer against later reports.
-
-    The PC's own slot is not touched. Evidence registered by now is what the run keeps.
-    """
+    # Releasing the server slot cannot stop the process. A retry may still need to wait for the PC.
     found, run, job, assignment = await _lock_target(db, run_id, changes_round=True)
     _, termination = await actions_crud.launch_state(db, job.id)
     outcome = action_rules.judge_action(
@@ -198,7 +191,6 @@ async def record_cleanup(
     if assignment is not None:
         await dispatch_crud.close_assignment(db, job.id, assignment.no, now, closed_by='server')
     preserved = await artifacts_crud.count_evidence(db, run.id)
-    # Already over for the next attempt when the PC confirmed the exit or its registration ended.
     over = termination == 'confirmed' or connection == 'disconnected'
     version = await launches_crud.abort_run(
         db,
@@ -231,7 +223,6 @@ async def acknowledge_stop(
     assignment_no: int,
     now: datetime,
 ) -> Changes:
-    """Record a PC's acknowledgement of tasks.cancel when this stop has not been received yet."""
     initial = await actions_crud.target(db, run_id)
     if initial is None or initial.requester_id != owner_id or initial.job_id != job_id:
         return Changes()

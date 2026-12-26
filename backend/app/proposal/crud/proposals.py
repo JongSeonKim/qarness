@@ -11,7 +11,7 @@ if TYPE_CHECKING:
 
 
 async def lock_attachment_candidates(db: AsyncSession, project_id: UUID) -> None:
-    # Finalization must take the shared form of this transaction lock before selecting candidates.
+    # Finalization must take the shared lock on this key before selecting candidates to exclude concurrent submissions.
     await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(f'proposal-attachments:{project_id}', 0))))
 
 

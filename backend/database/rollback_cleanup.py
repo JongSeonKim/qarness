@@ -1,9 +1,4 @@
-"""Remove an uploaded S3 object when its database transaction rolls back.
-
-The session owner commits after the evidence service returns. A rollback or session close runs the
-registered cleanup. If the commit outcome is unknown, the owner calls ``keep_side_effects`` because
-a committed evidence row may reference the object.
-"""
+# Keep uploads when COMMIT is uncertain because the database may already reference them.
 
 from typing import TYPE_CHECKING
 
@@ -25,12 +20,7 @@ _PENDING = 'undo_if_rolled_back'
 
 
 def undo_if_rolled_back(db: AsyncSession, undo: Callable[[], None]) -> None:
-    """Call ``undo`` once the session's current outermost transaction ends without its writes.
-
-    It is not called when the transaction commits, nor when its owner keeps the side effects of a commit whose
-    outcome is unknown. The callback runs in a worker thread and must not touch the session. An error it raises
-    is logged and does not replace the error that ended the transaction.
-    """
+    # Track the outer transaction so closing the session also runs cleanup. The worker must not use the session.
     session = db.sync_session
     root = session.get_transaction()
     if root is None:
@@ -40,11 +30,7 @@ def undo_if_rolled_back(db: AsyncSession, undo: Callable[[], None]) -> None:
 
 
 def keep_side_effects(db: AsyncSession, *, reason: str) -> None:
-    """Keep the side effects registered for the session's current outermost transaction instead of undoing them.
-
-    For a commit that failed without telling whether the database applied it. ``reason`` is logged with the
-    count kept, so it must not carry values from the request.
-    """
+    # The reason goes to the log and must never include request data.
     session = db.sync_session
     root = session.get_transaction()
     pending = session.info.get(_PENDING) or []

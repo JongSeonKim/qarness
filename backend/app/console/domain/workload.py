@@ -1,5 +1,3 @@
-"""What signals a change to a person's work list or slots, and why a queued piece of work waits for a slot."""
-
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
@@ -25,7 +23,6 @@ type Cause = Literal[
 ]
 type SlotScope = Literal['pc', 'provider', 'both', 'unknown']
 
-# What changes the totals the closed chip shows, and what only the opened list shows.
 _SUMMARY: frozenset[Cause] = frozenset({
     'membership',
     'state',
@@ -37,7 +34,7 @@ _SUMMARY: frozenset[Cause] = frozenset({
     'access',
 })
 _DETAIL: frozenset[Cause] = frozenset({'phase', 'step', 'wait_reason', 'label'})
-# What changes which work is listed or in which order, so that an issued page key no longer fits.
+# These changes invalidate page keys because the same position can now refer to different work.
 _REORDER: frozenset[Cause] = frozenset({'membership', 'state', 'access'})
 
 
@@ -48,7 +45,6 @@ class Signal:
 
 
 def signal_for(causes: Collection[Cause]) -> Signal | None:
-    """The one signal of everything a transaction changed for a person, or nothing when nothing reads differently."""
     reorder = not _REORDER.isdisjoint(causes)
     if not _SUMMARY.isdisjoint(causes):
         return Signal('summary', reorder)
@@ -56,7 +52,6 @@ def signal_for(causes: Collection[Cause]) -> Signal | None:
 
 
 def slot_causes(before: SlotState | None, after: SlotState | None) -> set[Cause]:
-    """What differs between two readings of the slots; how recent each was observed is no difference."""
     if before is None or after is None:
         return set() if before is after else {'slots'}
     causes: set[Cause] = set()
@@ -68,7 +63,6 @@ def slot_causes(before: SlotState | None, after: SlotState | None) -> set[Cause]
 
 
 def slot_scope(slots: SlotState | None, provider: WebProvider) -> SlotScope:
-    """Which limit is reached for work of this provider, as far as the current observation says."""
     if slots is None:
         return 'unknown'
     selected = slots.providers[provider]

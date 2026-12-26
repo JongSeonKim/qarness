@@ -63,7 +63,6 @@ _CONSOLE_IMPORTS = (
 
 
 def test_console_routes_delegate_persistence_to_use_cases() -> None:
-    """Allow only console contracts and security dependencies across the route boundary."""
     violations: list[str] = []
     for path in _ROUTES.rglob('*.py'):
         tree = ast.parse(path.read_text(encoding='utf-8'))
@@ -111,7 +110,6 @@ def test_console_routes_delegate_persistence_to_use_cases() -> None:
 
 
 def test_console_routes_declare_their_caller_first() -> None:
-    """The caller is authorized before anything else a route takes, and every write checks the request origin."""
     violations: list[str] = []
     kinds = (CurrentReadSession, CurrentSessionFactory)
     routes = [
@@ -134,7 +132,6 @@ def test_console_routes_declare_their_caller_first() -> None:
         declared = [(position, parameter) for position, parameter, _ in callers]
         if route.endpoint not in _OWN_CALLER_CHECK and declared != [(0, 'actor')]:
             violations.append(f'{name} declares {declared}')
-        # The reserved URLs answer 404 to every method and write nothing.
         writes = not methods <= {'GET', 'HEAD'} and route.endpoint is not guard_unimplemented_console_route
         if writes and session.RequireOrigin not in getattr(route, 'dependencies', ()):
             violations.append(f'{name} does not check the origin')

@@ -19,7 +19,6 @@ def request_id() -> UUID:
 
 
 def _visitor_address(value: str) -> str | None:
-    """Return one spelling per visitor, or None when the value is not an IP address."""
     try:
         # httptools leaves trailing whitespace on a header value.
         address = ip_address(value.strip(' \t'))
@@ -35,7 +34,6 @@ def _visitor_address(value: str) -> str | None:
 
 
 def client_ip(request: Request) -> str:
-    """Identify the visitor for per-IP limits. An IPv6 visitor is identified by its /64 network."""
     header: str = request.app.state.client_ip_header
     values = request.headers.getlist(header) if header else []
     # A zone names an interface of this host, so only the peer address may carry one.

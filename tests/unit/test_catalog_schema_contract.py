@@ -10,7 +10,6 @@ from tests.support.catalog_contract import CASES, schema_adapter
 
 @pytest.mark.parametrize(('schema', 'valid', 'payload'), CASES['web_cases'])
 def test_catalog_web_cases(schema: str, *, valid: bool, payload: object) -> None:
-    """Validate the same input and output shapes independently of the database."""
     adapter = schema_adapter(schema)
     if valid:
         adapter.validate_python(payload, by_alias=True, by_name=False)
@@ -20,13 +19,11 @@ def test_catalog_web_cases(schema: str, *, valid: bool, payload: object) -> None
 
 
 def test_catalog_detail_schemas_exclude_list_fields() -> None:
-    """Keep list-only fields out of detail response schemas."""
     assert {'tools', 'updatedAt'}.isdisjoint(catalog.CaseOutput.model_json_schema()['properties'])
 
 
 @pytest.mark.parametrize('schema', ['ToolInput', 'ToolChange'])
 def test_tool_usage_preserves_surrounding_whitespace(schema: str) -> None:
-    """Keep surrounding whitespace in a valid Tool usage value."""
     payload = {
         'name': '검색',
         'purpose': '목록 조회',
@@ -41,6 +38,5 @@ def test_tool_usage_preserves_surrounding_whitespace(schema: str) -> None:
 
 @pytest.mark.parametrize(('first', 'second', 'key'), CASES['category_names'])
 def test_category_names_compare_without_spaces_and_case(first: str, second: str, key: str) -> None:
-    """Give every spelling of one name the same comparison key."""
     cleaned = [TypeAdapter(CategoryInputName).validate_python(name) for name in (first, second)]
     assert [category_name_key(name) for name in cleaned] == [key, key]

@@ -28,7 +28,6 @@ async def test_public_install_guide_vectors(
     value: str | None,
     link: str | None,
 ) -> None:
-    """Serve a static link only for a valid deployment address and never consult installation state."""
     (tmp_path / 'help.html').write_text('<article><!-- INSTALL_GUIDE_LINK --></article>')
     monkeypatch.setattr(registrar.settings, 'FRONTEND_DIST_DIR', tmp_path)
     monkeypatch.setattr(registrar.settings, 'INSTALL_GUIDE_URL', value)
@@ -63,5 +62,4 @@ async def test_public_install_guide_vectors(
     'host', ['mirror.internal', 'mirror.local', 'mirror.localhost', 'mirror.home.arpa', 'HOME.ARPA']
 )
 def test_installation_address_rejects_private_domains(host: str) -> None:
-    """Keep private DNS suffixes out of public installation links."""
     assert registrar.install_guide.parse_install_guide(f'https://{host}/download').rejected

@@ -2,10 +2,6 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef } from 'react'
 
 import { Button } from '@/ui/button'
 
-/**
- * 실행 값을 읽지 못한 안내다. 다시 읽기에 성공하면 사라지며,
- * 초점이 여기 있었으면 `onRecovered`가 옮길 곳을 정한다.
- */
 export function RunReadFailure({
   children,
   onRetry,

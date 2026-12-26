@@ -29,8 +29,6 @@ _SETTINGS = {'provider': 'claude', 'model': 'mock-exec', 'reasoningEffort': None
 
 
 class Writer:
-    """A member of two projects who creates TCs, and the administrator who manages the first one's category."""
-
     def __init__(self, client: httpx.AsyncClient, sessions: async_sessionmaker[AsyncSession]) -> None:
         self.client = client
         self.sessions = sessions
@@ -85,7 +83,6 @@ class Writer:
 
 
 async def _send_earlier(writer: Writer, earlier: str | None, clock: list[datetime]) -> dict[str, Any] | None:
-    """Send the request that came before with the same key, and return the TC it created."""
     if earlier == 'saved':
         first = await writer.send(writer.body(), 'same')
         assert first.status_code == 201
@@ -105,7 +102,6 @@ async def _send_earlier(writer: Writer, earlier: str | None, clock: list[datetim
 
 
 async def _reach(writer: Writer, state: str, first: dict[str, Any] | None) -> None:
-    """Change what the contract row says happened since the earlier request."""
     root = f'{API}/projects/{writer.project}'
     if state == 'case_edited':
         assert first is not None
@@ -139,7 +135,6 @@ async def test_creating_a_case_again_follows_the_contract_table(
     result: str,
     added: int,
 ) -> None:
-    """Return the first revision for the same request and create a TC only when the key has none."""
     async with client_for_console() as client:
         writer = await Writer.create(client, isolated_db, administrator)
         first = await _send_earlier(writer, earlier, clock)
@@ -180,6 +175,5 @@ async def test_two_identical_creations_sent_together_create_one_case(
         assert await writer.cases() == 1
     async with isolated_db() as db:
         stored = (await db.scalars(select(RequestReplay))).one()
-    # Deleting a project will find these rows by the project ID in the operation.
     assert stored.operation == f'POST {API}/projects/{writer.project}/test-cases'
     assert (stored.proposal_id, stored.round_id, stored.result) == (None, None, {'caseId': first.json()['id']})

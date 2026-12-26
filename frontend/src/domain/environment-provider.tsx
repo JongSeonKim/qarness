@@ -12,7 +12,7 @@ import { useLive } from './live-context'
 
 interface Written {
   profile: SavedProfile
-  /** 저장을 보낼 때 목록에 없던 프로필은 이 시각에 읽은 값에 없어도 보인다. 있던 프로필은 null이다. */
+  // 새 프로필은 저장 전 목록에 없으므로 리비전만으로는 삭제 여부를 알 수 없다.
   unlistedAt: number | null
 }
 
@@ -42,7 +42,7 @@ export function EnvironmentProvider({
   const options = environmentQuery(userId)
   const live = useLive()
   const stream = useSyncExternalStore(live.subscribe, live.state)
-  // 커서를 주지 않는 조회라, 신호를 받기 시작한 뒤에 읽는다.
+  // 커서가 없어 조회와 연결 사이의 변경을 복구할 수 없으므로 연결 시도가 끝난 뒤 읽는다.
   const query = useQuery({ ...options, enabled: stream.ready })
 
   // 값이 없는 조회는 다시 읽는 동안 오류를 비운다. 화면이 깜빡이지 않게 마지막 결과를 붙들어 둔다.
@@ -52,12 +52,10 @@ export function EnvironmentProvider({
   const error: unknown = rereading ? settledError : query.error
 
   const unreachable = isUnreachable(error)
-  // 서버에 닿지 않는 조회도 신호 연결이 끊긴 것과 같이 다룬다. 다시 열면서 열린 화면을 읽는다.
   useEffect(() => {
     if (unreachable) live.unreachable()
   }, [live, unreachable, query.errorUpdatedAt])
 
-  // 만료로 거절된 조회는 요청을 보내는 자리에서 처리한다.
   const passwordRequired = error instanceof AccountError && error.code === 'PASSWORD_CHANGE_REQUIRED'
   const lost = useRef(onSessionLost)
   useEffect(() => {
@@ -97,7 +95,7 @@ export function EnvironmentProvider({
         blockWrite(noticeId = connectionNoticeId) {
           const current = live.state()
           if (!current.lost) return false
-          // 비동기 확인 뒤에도 지금 연결을 검사하고, 초점을 옮기기 전에 안내를 그린다.
+          // 비동기 확인 중 연결이 끊길 수 있다. 안내가 렌더링된 뒤에야 초점을 옮길 수 있다.
           if (current.quiet) flushSync(live.showDisconnect)
           document.getElementById(noticeId)?.focus()
           return true

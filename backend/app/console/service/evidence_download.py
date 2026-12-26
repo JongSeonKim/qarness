@@ -1,5 +1,3 @@
-"""Relay one registered evidence original after checking the caller may read its run."""
-
 import asyncio
 import hashlib
 
@@ -25,8 +23,6 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class Download:
-    """The original bytes and the response headers the contract names."""
-
     content: bytes
     name: str
     content_type: str
@@ -41,7 +37,7 @@ async def read(
     storage_client: S3Client | None,
     bucket: str,
 ) -> Download:
-    """Check access and the registered file in a short transaction, then read and verify the object."""
+    # Authorize before fetching the object and release the database connection during storage I/O.
     async with request_transaction(factory) as db:
         await begin_read_snapshot(db)
         await project_access.require_qa(db, actor)

@@ -1,4 +1,3 @@
-// 서버는 제목과 설명을 보내지 않는다. 종류와 끝난 사유로 고른다.
 import type { InboxItem } from '@/api/schema.gen'
 import { neverStartedCauses } from '@/domain/attempt-state'
 

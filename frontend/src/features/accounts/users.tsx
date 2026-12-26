@@ -32,7 +32,6 @@ import { SecretResult } from './secret-result'
 import { useSecretResult } from './use-secret-result'
 
 type ConfirmAction = 'disable' | 'reset' | 'reactivate'
-/** 확인 창에서 거절된 까닭이다. */
 type Rejection = 'changed' | 'targetDisabled' | 'alreadyDisabled' | 'assignee'
 interface ConfirmIntent {
   type: 'confirm'
@@ -165,7 +164,7 @@ function UserActions({
       </Tooltip>
       <DropdownMenuContent
         align="end"
-        // 확인 창을 바로 닫아도 다음에 열리는 메뉴가 새로 초점을 받는다.
+        // 메뉴의 닫기 애니메이션이 남으면 확인 창을 바로 닫은 뒤 연 메뉴가 초점을 놓칠 수 있다.
         className="border-border border shadow-[0_4px_12px_rgb(0_0_0/0.12)] data-closed:animate-none!"
         onCloseAutoFocus={(event) => {
           // 다른 행의 메뉴가 먼저 초점을 받았다면 닫히는 메뉴가 가져가지 않는다.
@@ -259,7 +258,6 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   }, [emailError])
 
   const rejection = intent?.type === 'confirm' ? intent.rejection : null
-  // 이 거절은 제목이 바뀌고 더 보낼 수 없다. 나머지 거절은 본문에 까닭을 덧붙인다.
   const final = rejection === 'assignee' || rejection === 'alreadyDisabled'
   // 거절되면 누른 버튼이 잠기거나 사라질 수 있어 바뀐 내용으로 초점을 옮긴다.
   useEffect(() => {
@@ -406,7 +404,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   // 목록을 다시 그릴 때 같은 시각을 기준으로 모든 행의 만료 여부를 판단한다.
   // eslint-disable-next-line react-hooks/purity
   const now = Date.now()
-  // 재조회로 동작이 달라지면 열린 메뉴 안에서 항목을 바꾸지 않는다.
+  // 재조회로 열린 메뉴의 항목이 바뀌면 사용자가 의도한 것과 다른 동작을 누를 수 있다.
   if (openMenu && !rows?.some((user) => user.userId === openMenu.userId && user.status === openMenu.status)) {
     setOpenMenu(null)
   }

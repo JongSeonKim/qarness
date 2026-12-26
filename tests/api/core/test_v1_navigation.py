@@ -18,7 +18,6 @@ pytestmark = pytest.mark.api
 async def test_daemon_connect_document_restricts_form_action(
     fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Serve the S12 document with its loopback form action policy and no-store."""
     (tmp_path / 'index.html').write_text('<h1>Console</h1>', encoding='utf-8')
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(registrar.settings, 'FRONTEND_DIST_DIR', str(tmp_path))
@@ -47,7 +46,6 @@ async def test_unknown_v1_routes_never_fall_back_to_the_console_document(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """Return a non-HTML 404 with no-store for every unknown /v1 method."""
     (tmp_path / 'index.html').write_text('<h1>Console</h1>', encoding='utf-8')
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(registrar.settings, 'FRONTEND_DIST_DIR', str(tmp_path))
@@ -67,7 +65,6 @@ async def test_unknown_v1_routes_never_fall_back_to_the_console_document(
 async def test_wrong_method_on_a_v1_route_returns_a_plain_405_error(
     fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Answer an unsupported method on /v1 with the plain error envelope."""
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value='ready'))
     app = fresh_http_app()

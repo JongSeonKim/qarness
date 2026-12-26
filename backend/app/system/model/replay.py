@@ -45,8 +45,6 @@ class RequestReplay(Base):
 
 
 class RequestItem(Base):
-    """One item of a batch request and how far it got."""
-
     __tablename__ = 'request_item'
     __table_args__ = (
         UniqueConstraint('owner_id', 'operation', 'item_key'),

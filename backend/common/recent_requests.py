@@ -1,13 +1,9 @@
-"""Bounded in-memory request body hashes for PC control replays."""
-
 from collections import OrderedDict
 
 from backend.common.daemon_contract import RECENT_REQUESTS_PER_SESSION
 
 
 class RecentRequests:
-    """Remember the latest request bodies by request ID for each negotiated session."""
-
     def __init__(
         self,
         *,
@@ -19,7 +15,6 @@ class RecentRequests:
         self._entries: OrderedDict[str, OrderedDict[str, bytes]] = OrderedDict()
 
     def conflict(self, session_id: str, request_id: str, body_hash: bytes) -> bool:
-        """Return whether the session already saw this request ID with a different body."""
         entries = self._entries.get(session_id)
         if entries is None:
             return False
@@ -27,7 +22,6 @@ class RecentRequests:
         return stored is not None and stored != body_hash
 
     def record(self, session_id: str, request_id: str, body_hash: bytes) -> None:
-        """Record a request body and keep only the recent entries for the session."""
         entries = self._entries.setdefault(session_id, OrderedDict())
         self._entries.move_to_end(session_id)
         while len(self._entries) > self._sessions:
@@ -38,16 +32,12 @@ class RecentRequests:
             entries.popitem(last=False)
 
     def start_session(self, session_id: str, request_id: str, body_hash: bytes) -> None:
-        """Start a fresh request memory for a newly negotiated session."""
         self._entries.pop(session_id, None)
         self.record(session_id, request_id, body_hash)
 
 
 class AdmittedRequests(RecentRequests):
-    """What one message adds to the request memory, kept only once its transaction has committed.
-
-    Conflicts are judged against the memory itself.
-    """
+    # Only committed hashes may cause replay conflicts. Stage changes until the transaction succeeds.
 
     def __init__(self, memory: RecentRequests) -> None:
         super().__init__()

@@ -69,7 +69,6 @@ export function pollInterval(phase: ApprovalView['phase'] | undefined) {
   return phase === 'approved' ? 2000 : false
 }
 
-/** PC가 로그인을 마쳤으면 연결 화면을 떠나 갈 곳이다. 나머지 상태는 연결 화면에 남는다. */
 export function leaveTarget(phase: ApprovalView['phase'] | undefined) {
   if (phase === 'connecting' || phase === 'activated') return '/'
   if (phase === 'reconnect_required' || phase === 'update_required') return '/environment'

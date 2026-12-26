@@ -25,7 +25,6 @@ def app(fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch) 
 
 
 async def test_health_get_and_head_follow_the_public_contract(app: FastAPI) -> None:
-    """Expose the build revision through liveness without connecting to the database."""
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
         get = await client.get('/health')
         head = await client.head('/health')
@@ -38,7 +37,6 @@ async def test_health_get_and_head_follow_the_public_contract(app: FastAPI) -> N
 async def test_only_public_build_files_are_served(
     fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Serve assets and favicons without SPA fallback or files outside the build."""
     dist = tmp_path / 'dist'
     assets = dist / 'assets'
     assets.mkdir(parents=True)
@@ -74,7 +72,6 @@ async def test_only_public_build_files_are_served(
 async def test_build_asset_encodings_have_separate_validators_and_ranges(
     fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Negotiate a sidecar without leaking its URL or mixing byte ranges and cached representations."""
     assets = tmp_path / 'assets'
     assets.mkdir()
     name = 'console-AB12cd_3.js'
@@ -155,7 +152,6 @@ async def test_build_asset_encodings_have_separate_validators_and_ranges(
 
 
 async def test_readiness_reports_unknown_instance_as_unavailable(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail closed on an unexpected error from the instance adapter."""
     failure = Mock(side_effect=KeyError('private configuration detail'))
     monkeypatch.setattr(registrar.entry_gate, 'async_db_session', failure)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://test') as client:
@@ -175,7 +171,6 @@ async def test_readiness_reports_unknown_instance_as_unavailable(app: FastAPI, m
 async def test_gate_blocks_api_before_routing_or_body_validation(
     fresh_http_app: Callable[[], FastAPI], state: str, status: int, code: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Apply the instance gate before request processing on both API path forms."""
     from backend.common.response.contract_error import ContractError
 
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
@@ -201,7 +196,6 @@ async def test_gate_blocks_api_before_routing_or_body_validation(
 async def test_help_bypasses_instance_state_and_preserves_safe_query(
     fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Keep public help reachable without storage and ignore the reserved route query key."""
     state = AsyncMock(side_effect=AssertionError('Public help queried instance state'))
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(registrar.settings, 'FRONTEND_DIST_DIR', tmp_path)
@@ -253,8 +247,6 @@ async def test_help_alias_contract_vectors(
 
 
 async def test_help_alias_percent_encodes_raw_non_ascii_query_bytes(app: FastAPI) -> None:
-    """Preserve the bytes of UTF-8 and undecodable input when encoding the redirect query."""
-
     async def raw_query(scope: Scope, receive: Receive, send: Send) -> None:
         await app({**scope, 'query_string': b'value=\xed\x95\x9c\xff&route=discard'}, receive, send)
 
@@ -268,7 +260,6 @@ async def test_help_alias_percent_encodes_raw_non_ascii_query_bytes(app: FastAPI
 async def test_html_preflight_obeys_entry_gate(
     fresh_http_app: Callable[[], FastAPI], state: str, status: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Apply the entry state to CORS preflights on HTML routes."""
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(registrar.settings, 'MIDDLEWARE_CORS', True)
     monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value=state))

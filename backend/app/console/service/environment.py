@@ -46,8 +46,6 @@ async def read_environment(
 
 @dataclass(frozen=True, slots=True)
 class StoppedWork:
-    """Work stopped on each generation of the owner's PC."""
-
     tc: Mapping[int, int]
     review: Mapping[int, int]
 
@@ -60,18 +58,15 @@ async def _stopped_work(db: AsyncSession, owner_id: UUID) -> StoppedWork:
 
 
 async def _active_jobs(db: AsyncSession, owner_id: UUID) -> int:
-    """Work the PC was allowed to start and has not finished: what a replacement would stop."""
     running, _ = await execution_work.pending_work(db, owner_id)
     reviewing, _ = await review_work.pending_work(db, owner_id)
     return running + reviewing
 
 
 def surroundings_of(facts: daemon_view.EnvironmentFacts, *, now: datetime) -> judgement.Surroundings:
-    """What the PC last reported, as far as it can still be trusted at ``now``."""
     device = facts.device
     connection: judgement.Connection = device.connection if device is not None else 'none'
     awaiting = device.awaiting_kind if device is not None else None
-    # Reports are judged only while connected; otherwise nothing about the PC's readiness is current.
     live = device if device is not None and connection == 'connected' else None
     report = live.report if live is not None else None
     received_at = live.report_received_at if live is not None else None
@@ -93,7 +88,6 @@ def surroundings_of(facts: daemon_view.EnvironmentFacts, *, now: datetime) -> ju
             reported, current=current, enabled=setting.enabled, revision=setting.revision
         )
 
-    # A connected PC that has not reported yet has an isolation nobody knows, not one to leave out.
     isolation = judgement.IsolationState('unknown', None) if live is not None else None
     slots = None
     if report is not None and received_at is not None:
@@ -194,7 +188,6 @@ def _profile(
     *,
     review_dispatch_enabled: bool,
 ) -> schema.SavedProfile | schema.UnsetProfile:
-    # Only the built-in profiles can lack a value.
     if saved is None:
         return schema.UnsetProfile(
             profile_id=profile.profile_id, kind=cast('Any', profile.kind), revision=0, value=None
@@ -263,10 +256,10 @@ def slots_view(slots: judgement.SlotState | None) -> schema.Slots | None:
 
 
 def view_digest(view: schema.EnvironmentView) -> bytes:
-    """Fingerprint what the screens show, leaving out the version and how recent an observation is."""
+    # Ignore timestamp changes alone to avoid triggering a refresh on every heartbeat.
     shown = view.model_dump(mode='json', by_alias=True, exclude_unset=True)
     del shown['version']
-    # Work starting and ending must not leave a PC state signal behind.
+    # Job changes have their own signals. Exclude them from the PC state digest.
     shown.pop('activeJobs', None)
     shown['lastSeenAt'] = shown['lastSeenAt'] is not None
     for provider in shown['providers'].values():
@@ -298,17 +291,8 @@ async def publish_view(
     causes: Collection[workload_rules.Cause] = (),
     heartbeat: daemon_control.HeartbeatReceipt | None = None,
 ) -> None:
-    """Store the owner's view as it reads now and signal what that changes.
-
-    A first completed setup is recorded, the owner is told when the view reads differently, and the open runs are told
-    when the connection or session they are shown through is another one than was last announced. The owner's work and
-    slots are told of another connection, of other slots than ``heartbeat`` took the place of and of what ``causes``
-    and ``changes`` name.
-
-    The caller holds the daemon owner lock, has flushed what it wrote, and takes no further business row afterwards:
-    the runs are locked here and the stream heads are last. It records no signal of its own, so that stream heads are
-    taken once and in one order: what it changed comes in ``changes`` and ``inbox`` and is recorded here with the rest.
-    """
+    # Flush under the daemon owner lock before calling. Pass all changes here so we lock runs and inbox items first,
+    # then take all stream heads once in a consistent order. Acquire no business locks afterwards.
     facts = await daemon_view.read_environment_facts(db, owner_id, now=now)
     completed_at = None
     if facts.setup_completed_at is None and _setup_reached(
@@ -369,7 +353,6 @@ async def publish_view(
 def _slot_causes(
     replaced: daemon_control.ReceivedReport | None, facts: daemon_view.EnvironmentFacts, *, now: datetime
 ) -> set[workload_rules.Cause]:
-    """What the stored report changed of the slots that would have been shown just before it."""
     before = None
     if replaced is not None:
         before = judgement.slot_state(replaced.report, received_at=replaced.received_at, now=now)
@@ -387,10 +370,9 @@ def _view_due(facts: daemon_view.EnvironmentFacts, *, now: datetime) -> datetime
     bases: list[tuple[judgement.ViewBasis, datetime | None]] = []
     device = facts.device
     if device is not None:
-        # Waiting work is told of even after the registration ended.
+        # Stalled waits still need a deadline after the PC disconnects.
         lost_at = inbox_rules.connection_lost_at(heard_at=device.last_seen_at, approved_at=facts.history[0].approved_at)
         bases.append(('connection_lost_at', lost_at))
-    # Nothing the PC of an ended registration reported is shown any more.
     if device is not None and device.connection != 'disconnected':
         bases += [
             ('last_heard_at', device.last_seen_at),
@@ -408,8 +390,7 @@ def _view_due(facts: daemon_view.EnvironmentFacts, *, now: datetime) -> datetime
 
 async def _sweep_owner(sessions: SessionFactory, owner_id: UUID, *, review_dispatch_enabled: bool) -> None:
     async with request_transaction(sessions) as db:
-        # Judged under the lock: the next check set from an earlier reading could put off a later change.
-        # Whoever else holds it publishes its own change; an owner still due is found again on the next pass.
+        # Read the clock under lock to avoid postponing a change. The next sweep retries busy owners still due.
         if await daemon_view.lock_view_if_free(db, owner_id):
             await publish_view(
                 db, owner_id, now=daemon_control.now_utc(), review_dispatch_enabled=review_dispatch_enabled
@@ -417,13 +398,12 @@ async def _sweep_owner(sessions: SessionFactory, owner_id: UUID, *, review_dispa
 
 
 async def check_every_view(sessions: SessionFactory) -> None:
-    """Have the next sweep look at every registered PC: what a restart may judge differently has no due time."""
+    # A restart can change readiness before the next scheduled check.
     async with request_transaction(sessions) as db:
         await daemon_view.mark_registered_views_due(db, daemon_control.now_utc())
 
 
 async def sweep_views(sessions: SessionFactory, *, review_dispatch_enabled: bool) -> None:
-    """Signal the changes that only the passing of time made, for the owners whose view may have moved by now."""
     async with request_transaction(sessions) as db:
         owner_ids = await daemon_view.list_due_owners(db, daemon_control.now_utc())
     for owner_id in owner_ids:
@@ -434,7 +414,6 @@ async def sweep_views(sessions: SessionFactory, *, review_dispatch_enabled: bool
 
 
 async def watch_views(sessions: SessionFactory, *, review_dispatch_enabled: bool) -> None:
-    """Sweep every few seconds for as long as the application runs, looking at every PC once after the start."""
     started = False
     while True:
         await asyncio.sleep(VIEW_SWEEP_INTERVAL_SECONDS)

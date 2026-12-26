@@ -1,5 +1,3 @@
-"""Observe test-stack startup without controlling Compose or its exit status."""
-
 import json
 import os
 import re
@@ -23,7 +21,6 @@ def warn() -> None:
 
 
 def capture(state: Path, parent: int) -> None:
-    """Read live Compose progress from a regular file, independent of Compose I/O."""
     with (
         (state / 'log').open(encoding='utf-8', errors='replace') as log,
         (state / 'progress.jsonl').open('w', encoding='utf-8', buffering=1) as output,
@@ -86,7 +83,7 @@ def _rows(state: Path, start: float) -> list[str]:
     spans: dict[tuple[str, str], tuple[float, float]] = {}
     for line in (state / 'progress.jsonl').read_text().splitlines():
         at, resource, action = json.loads(line)
-        # Group layer updates across the parallel pulls. Their spans can overlap.
+        # Parallel pulls overlap, so summing layer durations would overstate the elapsed time.
         key = (resource if ' ' in resource else 'Image layers', action)
         spans[key] = (spans.get(key, (at, at))[0], at)
 
@@ -97,7 +94,6 @@ def _rows(state: Path, start: float) -> list[str]:
 
 
 def summarize(state: Path, summary: Path) -> None:
-    """Write available phases even when some timing sources are unavailable."""
     started = (state / 'started').read_text().strip()
     returned = (state / 'returned').read_text().strip()
     start, end = float(started), float(returned)

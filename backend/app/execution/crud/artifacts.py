@@ -18,11 +18,10 @@ if TYPE_CHECKING:
 
     from backend.database import AsyncSession
 
-# Columns are selected rather than rows of the models, so that a second read sees what was committed in between.
+# Select offer columns so a reread after locking bypasses SQLAlchemy's identity map.
 
 
 async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID, run_id: UUID, no: int) -> Row | None:
-    """One TC offer of this generation of the owner's PC, with what receiving its files needs."""
     query = launches_crud.offer_query(
         Job.id.label('job_id'),
         Job.spec,
@@ -85,7 +84,6 @@ async def count_evidence(db: AsyncSession, run_id: UUID) -> int:
 
 
 async def evidence_usage(db: AsyncSession) -> tuple[int, datetime | None]:
-    # Only retained originals have evidence rows, and their object keys are unique.
     total, latest = (await db.execute(select(func.sum(Evidence.bytes), func.max(Evidence.registered_at)))).one()
     return int(total or 0), latest
 
@@ -100,7 +98,6 @@ async def evidence_key(db: AsyncSession, evidence_id: UUID) -> str | None:
 
 
 async def evidence_original(db: AsyncSession, run_id: UUID, evidence_id: UUID) -> Row | None:
-    """A registered evidence row with the project of its run and the job specification listing its name."""
     query = (
         select(
             Evidence.artifact_id,

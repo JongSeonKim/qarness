@@ -1,5 +1,3 @@
-"""Open PC control WebSockets and what the server sends to them on its own: cancel requests and wake notices."""
-
 import asyncio
 import json
 import time
@@ -22,7 +20,7 @@ WAKE_MIN_INTERVAL_SECONDS = 1.0
 
 @dataclass(frozen=True, slots=True)
 class CancelNotice:
-    """The PC and task the server tells to cancel after an action commits."""
+    # Send only after commit so a rollback cannot leave the PC cancelling a live task.
 
     owner_id: UUID
     device_id: str
@@ -34,16 +32,12 @@ class CancelNotice:
 
 @dataclass(frozen=True, slots=True)
 class WakeTarget:
-    """A PC session that negotiated being told that new work may be waiting for it."""
-
     owner_id: UUID
     generation: int
     session_id: str
 
 
 class ControlConnection:
-    """One accepted control WebSocket, authenticated for a registration generation."""
-
     def __init__(
         self,
         *,
@@ -64,7 +58,6 @@ class ControlConnection:
             await self._send(text)
 
     async def send_request(self, op: str, request_id: str, body: dict[str, object], *, timeout: float) -> None:
-        """Send a request of the server's own to the PC of this session, without waiting for its answer."""
         payload: dict[str, object] = {
             'protocol_version': SUPPORTED_PROTOCOL_VERSION,
             'op': op,
@@ -80,8 +73,6 @@ class ControlConnection:
 
 
 class ControlConnections:
-    """The current control connection of each registration generation in this process."""
-
     def __init__(
         self,
         *,
@@ -92,7 +83,6 @@ class ControlConnections:
         self._pending: OrderedDict[str, tuple[ControlConnection, CancelNotice]] = OrderedDict()
         self._clock = clock
         self._sleep = sleep
-        # Per PC: the earliest time of its next wake notice, the one waiting for that time and the session it is for.
         self._wake_after: dict[tuple[UUID, int], float] = {}
         self._waking: dict[tuple[UUID, int], asyncio.Task[None]] = {}
         self._wake_sessions: dict[tuple[UUID, int], str] = {}
@@ -119,7 +109,7 @@ class ControlConnections:
             self._pending.pop(request_id, None)
 
     async def notify_cancel(self, notice: CancelNotice) -> bool:
-        """Send tasks.cancel once over the PC's open connection, without retrying a failure."""
+        # Reconciliation recovers a missed cancel, so the WebSocket notice needs no retry.
         connection = self._current.get((notice.owner_id, notice.generation))
         if connection is None or connection.device_id != notice.device_id or connection.session_id is None:
             return False
@@ -141,10 +131,7 @@ class ControlConnections:
         return True
 
     def wake(self, targets: Iterable[WakeTarget]) -> None:
-        """Send tasks.wake to each PC without waiting for it, at most once per interval and without retrying.
-
-        What is signalled while a notice waits for its interval to end is covered by that notice.
-        """
+        # One pending wake covers later signals because the PC checks for available work when it wakes.
         self._forget_passed_intervals()
         for target in targets:
             key = (target.owner_id, target.generation)
@@ -161,7 +148,7 @@ class ControlConnections:
             task.add_done_callback(self._sending.discard)
 
     def _forget_passed_intervals(self) -> None:
-        """Drop the times that no longer delay anything; one still ahead also holds for a PC that reconnects."""
+        # Keep unexpired intervals across reconnects so a new socket cannot bypass the wake limit.
         now = self._clock()
         for key in [key for key, after in self._wake_after.items() if after <= now]:
             del self._wake_after[key]
@@ -181,7 +168,6 @@ class ControlConnections:
             log.warning('Could not send tasks.wake over the PC connection ({})', type(exc).__name__)
 
     def take_cancel_response(self, connection: ControlConnection, payload: dict[str, Any]) -> CancelNotice | None:
-        """The notice a response frame on this connection acknowledges as received."""
         if payload.get('protocol_version') != SUPPORTED_PROTOCOL_VERSION or payload.get('op') != 'tasks.cancel':
             return None
         request_id = payload.get('request_id')

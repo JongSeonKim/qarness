@@ -1,5 +1,3 @@
-"""The people whose work queues the current transaction changed in a way that may let their PC take work."""
-
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:

@@ -1,6 +1,5 @@
 # qarness-bmad d77ff92 Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
 
-# 대기 취소·중단·정리 기록·종료 확인·증거 복구.
 # [요청, Run 상태, 화면에서 본 시도와 같음, 중단 요청이 있음, PC의 연결, 종료 미확인을 보고함, 그 뒤 확인됨, 답]
 run_actions:
   - [cancel, waiting, true, false, connected, false, false, accept]

@@ -134,7 +134,6 @@ async def _apply(
         now = await _disable(db, actor, locked[target], body.expected_version, event)
     elif isinstance(body, ChangeRole) and not await _change_role(db, actor, locked[target], body.role, event):
         return
-    # A changed role reads another set of projects.
     access_changed = isinstance(body, ChangeRole)
     disabled = isinstance(body, _Disable)
     waiting = await execution_work.unstarted_rounds(db, target) if disabled else set()
@@ -151,7 +150,7 @@ async def _apply(
     reason = 'account_disabled' if disabled else 'access_lost'
     replaced, recipients = await _replace(db, actor, target, affected, set(locked), event, now, reason)
     if isinstance(body, _Disable):
-        # Takes the stream heads, so nothing else is locked after it.
+        # Publish last. Taking business locks after stream heads would invert the lock order.
         await environment.publish_view(
             db,
             target,
@@ -173,7 +172,7 @@ async def _apply(
 async def _recheck_actor(
     db: AsyncSession, identity: SessionIdentity, body: ProjectAssignments | ChangeRole | _Disable
 ) -> user_sessions.Principal:
-    """Judge the administrator again under the account locks already held."""
+    # The caller already locked the accounts in ID order. Recheck authorization after waiting for them.
     if isinstance(body, _Disable):
         return await recheck_user_manager(identity, db, body.rejection, lock=False)
     return await write_access.recheck_write_permission(identity, db, 'console.user.manage', admin=True, lock=False)
@@ -186,14 +185,13 @@ async def _disable(
     expected_version: int,
     event: UUID,
 ) -> datetime:
-    """End the account, its sessions and its PC connection, and return the time they all ended at."""
     # Refusing the actor's own account also keeps one active administrator.
     if target.id == actor.account.id:
         raise ContractFailureError('FORBIDDEN')
     if target.status != 'active' or target.session_epoch != expected_version:
         raise ContractFailureError('STALE_REVISION')
     await accounts.disable(db, target.id)
-    # The owner and registration locks come before the round locks, and the time is read under them.
+    # Retire under the owner and registration locks before locking rounds to match the dispatch lock order.
     retired = await user_daemon.retire_for_disabled_account(db, target.id)
     now = retired.retired_at if retired is not None else daemon_control.now_utc()
     await user_sessions.end_sessions(db, target.id, now=now)
@@ -251,7 +249,6 @@ async def _replace(
     now: datetime,
     reason: str,
 ) -> tuple[list[launches.RoundChange], set[UUID]]:
-    """Take the user off the open rounds they may no longer read; return the changed rounds and who to tell."""
     signals: list[launches.RoundChange] = []
     recipients: set[UUID] = set()
     projects = {p for p, _ in affected}
@@ -305,13 +302,10 @@ async def _update_assignments(
     body: ProjectAssignments,
     request_id: UUID,
 ) -> bool:
-    """Replace the assignments the administrator saw and report whether any project was added or removed.
-
-    The caller holds the target's account lock, so the assignments cannot change after they are compared.
-    """
+    # The target account lock protects the comparison until the assignment update commits.
     current = set(await user_sessions.assigned_projects(db, target_id))
     requested = set(body.project_ids)
-    # A save sent again after its answer was lost finds its own result, not a conflict.
+    # Check for a successful retry first. A lost response leaves the expected assignments stale.
     if requested == current:
         return False
     if set(body.expected_project_ids) != current:

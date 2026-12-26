@@ -59,7 +59,6 @@ const round: RoundView = runRound({
   cases: [first, second],
 })
 
-/** 서버가 지금 답하는 회차와 실행 환경이다. 시험이 바꿔 가며 쓴다. */
 function serve(state: { row?: RoundView; view?: EnvironmentView; canWrite?: boolean } = {}) {
   const current = { row: round, view: environment(), canWrite: true, ...state }
   server.use(
@@ -88,7 +87,6 @@ function accept(body: Batch): BatchResult {
   }
 }
 
-/** 보낸 접수 요청을 모은다. `answer`가 없으면 모두 받는다. */
 function receive(answer: (body: Batch, index: number) => Response | Promise<Response> = (body) => json(accept(body))) {
   const sent: { key: string | null; body: Batch }[] = []
   server.use(
@@ -235,7 +233,6 @@ test('일부만 접수하면 추가하지 못한 TC만 선택해 두고 사유�
   const state = serve()
   receive((body) => {
     const [taken, left] = accept(body).items
-    // 거절한 TC에는 다른 곳에서 만든 시도가 있다.
     const other = attempt({ runId: project.id, requesterId: project.id, requesterName: 'other@example.org' })
     state.row = { ...round, cases: round.cases!.map((tc) => ({ ...tc, attempts: [other] })) }
     return json({
@@ -257,7 +254,6 @@ test('일부만 접수하면 추가하지 못한 TC만 선택해 두고 사유�
   expect(screen.getByRole('checkbox', { name: 'QA-001 로그인 검사' })).not.toBeChecked()
   expect(screen.getByRole('checkbox', { name: 'QA-002 로그아웃' })).toBeChecked()
   await waitFor(() => expect(screen.getByRole('button', { name: '실행' })).toBeDisabled())
-  // 초점은 새로 대기열에 들어간 TC의 이름으로 간다.
   await waitFor(() => expect(screen.getByRole('link', { name: 'QA-001 로그인 검사' })).toHaveFocus())
 })
 
@@ -588,10 +584,7 @@ test.each([
   expect(await screen.findByText(message)).toBeVisible()
 })
 
-/**
- * 지금부터 실행 요청이 하는 회차 다시 읽기와 실행 상태 쓰기를 모은다.
- * 화면이 내려가기 전에 열린 조회가 스스로 다시 읽으므로 보낸 요청으로는 가리지 않는다.
- */
+// 화면이 내려가기 전 기존 조회도 갱신될 수 있어 HTTP 요청만으로는 실행 요청에 따른 조회를 구별할 수 없다.
 function watchRunWork(client: ReturnType<typeof show>['queryClient']) {
   const done: string[] = []
   const invalidate = client.invalidateQueries.bind(client)
@@ -610,14 +603,12 @@ function watchRunWork(client: ReturnType<typeof show>['queryClient']) {
   return done
 }
 
-/** 다음 실행 요청을 FORBIDDEN으로 거절하고, 그 뒤 `/me`는 `me`로 답한다. */
 function forbid(me: () => Response) {
   server.use(http.get(endpoint('/me'), me))
   return refusal('FORBIDDEN', 403)
 }
 const otherAccount = () => HttpResponse.json<CurrentUser>({ ...user, id: second.tcId })
 
-/** 처음 요청의 답을 잃어 결과를 모르는 상태에서 「결과 다시 확인」이 FORBIDDEN을 받게 한다. */
 async function resendForbidden(me: () => Response) {
   serve()
   let done: string[] = []
@@ -651,7 +642,6 @@ test.each([
   expect(screen.queryByText(/회차를 변경할 권한이 없습니다/)).not.toBeInTheDocument()
 })
 
-/** 로그인 화면으로 바뀌고, 그 뒤 실행 요청이 읽거나 적은 것이 없는지 본다. */
 async function expectLeft(page: ReturnType<typeof show>, done: () => string[]) {
   expect(await screen.findByRole('heading', { name: '로그인' })).toBeVisible()
   await act(() => new Promise((resolve) => setTimeout(resolve, 100)))
@@ -790,14 +780,12 @@ test('Shift로 누르면 마지막에 누른 TC부터 같은 상태로 바꾸고
   await shiftClick(page, three!)
   expect(checked()).toEqual([true, true, true])
   expect(three).toHaveFocus()
-  // 이어서 누른 Space는 방금 누른 TC만 바꾼다.
   await page.input.keyboard(' ')
   expect(checked()).toEqual([true, true, false])
   one!.focus()
   await page.input.keyboard('{Shift>} {/Shift}')
   expect(checked()).toEqual([false, false, false])
 
-  // 표에서 누른 기준은 격자에서도 남는다.
   await page.input.click(screen.getByRole('button', { name: '격자 보기' }))
   const cell = screen.getByRole('button', { name: 'QA-003 결제 · 미실행' })
   cell.focus()
@@ -907,7 +895,6 @@ test('「실행」에 초점을 둔 채 서버 연결이 끊기면 초점은 그
 })
 
 const recordedAs = (verdict: 'PASS' | 'FAIL') => [attempt({ status: 'recorded', verdict })]
-/** 회차 순서로 PASS, 대기 중, FAIL, 미실행이다. */
 const mixedRound = runRound({
   tcCount: 4,
   cases: [
@@ -971,7 +958,6 @@ test('창을 다시 읽어도 대상과 시도는 연 때의 값이고, 넣지 �
   const state = serve({ row: mixedRound })
   const sent = receive((body, index) => {
     if (!index) {
-      // 그사이 FAIL이던 TC에 새 시도가 생기고 프로필이 바뀌었다.
       state.row = {
         ...mixedRound,
         cases: mixedRound.cases!.map((tc) =>
@@ -1028,7 +1014,6 @@ test('모두 거절되어 선택이 풀려도 이전 기준으로 범위를 잡�
 test('「이 TC 실행」은 다른 TC의 선택을 바꾸지 않는다', async () => {
   serve({ row: mixedRound })
   server.use(
-    // 상세는 시도의 기록을 읽어야 「이 TC 실행」을 보인다.
     http.get(path + '/execution-view', ({ request }) => {
       const screenName = new URL(request.url).searchParams.get('screen') as 'S4' | 'S6' | 'S7'
       const view: ExecutionView = {

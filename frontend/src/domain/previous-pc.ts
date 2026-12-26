@@ -1,4 +1,3 @@
-// 다른 PC로 바꾼 브라우저에만, 계정마다 남긴다.
 const storageKey = (userId: string) => `qarness-web:previous-pc:${userId}`
 
 export function rememberPreviousPc(userId: string, name: string) {

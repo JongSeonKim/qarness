@@ -1,9 +1,6 @@
 import { type FocusEvent, type RefObject, useLayoutEffect, useRef } from 'react'
 
-/**
- * 확정이나 권한 회수로 초점을 둔 칸이 사라지거나 잠기면 `fallback`으로 옮긴다.
- * 돌려주는 처리기는 그 칸들을 감싼 요소에 단다.
- */
+// 권한이 바뀌어 칸이 잠기면 초점이 문서로 빠질 수 있어 직전에 초점을 둔 요소를 기억한다.
 export function useLockFocus(lock: string, fallback: RefObject<HTMLElement | null>) {
   const focused = useRef<Element>(null)
   useLayoutEffect(() => {

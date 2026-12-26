@@ -73,7 +73,6 @@ async def test_same_device_replacement_retires_the_previous_generation(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Replace the same PC, keep history and move old progress to disconnected."""
     async with client_for_console() as client:
         first = await start_authorized_request(client, clock, device_id='D2')
         headers = await issue_session_headers(isolated_db, administrator)
@@ -157,7 +156,6 @@ async def test_prepare_only_browser_request_is_not_found_for_all_web_actions(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Hide a browser request that has not passed authorize, even after its expiry."""
     async with client_for_console() as client:
         prepared = await prepare(client, clock, device_id='D-prepare-only')
         assert prepared.status_code == 201
@@ -187,7 +185,6 @@ async def test_other_account_cannot_access_an_approved_browser_request(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Hide an approved browser request from every other account."""
     async with isolated_db.begin() as db:
         member_id = await add_human(db, email='hidden@example.org', hashed_password='fixture', role='user')
     async with client_for_console() as client:
@@ -229,7 +226,6 @@ async def test_prepare_text_vectors(
     administrator: UUID,
     clock: list[datetime],
 ) -> None:
-    """Accept one-to-64-character prepare text and reject empty or whitespace-only values."""
     async with client_for_console() as client:
         payload = prepare_payload(observed_at=clock[0])
         payload[field] = value
@@ -247,7 +243,6 @@ async def test_conflict_and_cancel_block_reuse_and_hide_the_request(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Stop a conflicting initial request, cancel it once and hide it from another account."""
     async with client_for_console() as client:
         first = await start_authorized_request(client, clock, device_id='D2')
         headers = await issue_session_headers(isolated_db, administrator)
@@ -330,7 +325,6 @@ async def test_any_signed_in_human_can_view_and_approve_before_ownership(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Bind an unbound request to the approving human and restrict later reads to that owner."""
     async with isolated_db.begin() as db:
         member_id = await add_human(db, email='approver@example.org', hashed_password='fixture', role='user')
     async with client_for_console() as client:
@@ -372,7 +366,6 @@ async def test_request_and_approved_deadlines_fail_expired_requests(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Reject expired unapproved requests and read approved deadlines as failed."""
     async with client_for_console() as client:
         expired = await start_authorized_request(client, clock, device_id='D2')
         headers = await issue_session_headers(isolated_db, administrator)
@@ -428,7 +421,6 @@ async def test_exchange_keeps_invalid_code_attempts_until_a_valid_exchange(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Keep the request open for a wrong code, verifier or redirect, then consume it once."""
     async with client_for_console() as client:
         started = await start_authorized_request(client, clock, device_id='D2')
         headers = await issue_session_headers(isolated_db, administrator)
@@ -472,7 +464,6 @@ async def test_concurrent_approve_and_cancel_leave_one_winner(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Serialize approve and cancel for one request and return PAIRING_USED to the loser."""
     async with client_for_console() as setup_client:
         started = await start_authorized_request(setup_client, clock, device_id='D2')
     headers = await issue_session_headers(isolated_db, administrator)
@@ -506,7 +497,6 @@ async def test_concurrent_token_exchange_issues_one_credential(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Serialize two exchange attempts so only one token and registration are committed."""
     async with client_for_console() as setup_client:
         started = await start_authorized_request(setup_client, clock, device_id='D2')
         headers = await issue_session_headers(isolated_db, administrator)
@@ -539,7 +529,6 @@ async def test_authorize_checks_expiry_after_waiting_for_locks(
     clock: list[datetime],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refuse authorize when the request deadline passes while the pairing lock is held."""
     async with client_for_console() as setup_client:
         prepared = await prepare(setup_client, clock, device_id='D-authorize-lock')
         assert prepared.status_code == 201
@@ -554,6 +543,7 @@ async def test_authorize_checks_expiry_after_waiting_for_locks(
         return await original_find_pairing(db, pairing_id, lock=lock)
 
     monkeypatch.setattr(user_daemon.daemon_crud, 'find_pairing', observed_find_pairing)
+    # Cross the five-minute request deadline only after authorize reaches the pairing lock.
     clock[0] = START + timedelta(seconds=299.5)
     async with client_for_console() as client, isolated_db.begin() as lock_db:
         await lock_db.scalar(select(DaemonPairing).where(DaemonPairing.id == UUID(request_id)).with_for_update())
@@ -579,7 +569,6 @@ async def test_token_exchange_checks_expiry_after_waiting_for_locks(
     clock: list[datetime],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refuse an authorization code whose deadline passes while the account lock is held."""
     async with client_for_console() as setup_client:
         started = await start_authorized_request(setup_client, clock, device_id='D2')
         headers = await issue_session_headers(isolated_db, administrator)
@@ -596,6 +585,7 @@ async def test_token_exchange_checks_expiry_after_waiting_for_locks(
         return await original_lock(db, ids, nowait=nowait)
 
     monkeypatch.setattr(user_daemon.accounts_service, 'lock_accounts', observed_lock_accounts)
+    # Approval at +20 gives a deadline at +80. Advance past it while the account row is still locked.
     clock[0] = START + timedelta(seconds=78.5)
     async with client_for_console() as client, isolated_db.begin() as lock_db:
         await lock_db.scalar(select(Account.id).where(Account.id == administrator).with_for_update())
@@ -621,7 +611,6 @@ async def test_token_exchange_records_the_time_after_waiting_for_locks(
     clock: list[datetime],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Record one post-lock timestamp on the exchange, registration credential and audit event."""
     async with client_for_console() as setup_client:
         started = await start_authorized_request(setup_client, clock, device_id='D2')
         headers = await issue_session_headers(isolated_db, administrator)
@@ -638,6 +627,7 @@ async def test_token_exchange_records_the_time_after_waiting_for_locks(
         return await original_lock(db, ids, nowait=nowait)
 
     monkeypatch.setattr(user_daemon.accounts_service, 'lock_accounts', observed_lock_accounts)
+    # Both times are valid. Moving the clock at the lock distinguishes the two possible timestamps.
     clock[0] = START + timedelta(seconds=50)
     async with client_for_console() as client, isolated_db.begin() as lock_db:
         await lock_db.scalar(select(Account.id).where(Account.id == administrator).with_for_update())
@@ -667,7 +657,6 @@ async def test_pairing_writes_check_expiry_after_waiting_for_locks(
     clock: list[datetime],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Refuse approval and cancellation when the request expires while waiting for the owner lock."""
     async with client_for_console() as setup_client:
         started = await start_authorized_request(setup_client, clock, device_id='D2')
     headers = await issue_session_headers(isolated_db, administrator)
@@ -681,6 +670,7 @@ async def test_pairing_writes_check_expiry_after_waiting_for_locks(
         return await original_read_owner(db, owner_id, lock=lock)
 
     monkeypatch.setattr(user_daemon.daemon_crud, 'read_owner', observed_read_owner)
+    # Expire the request while the owner row is held so an earlier expiry check cannot decide the write.
     clock[0] = START + timedelta(seconds=299.5)
     async with client_for_console() as client, isolated_db.begin() as lock_db:
         await lock_db.scalar(select(DaemonOwner).where(DaemonOwner.owner_id == administrator).with_for_update())
@@ -708,7 +698,6 @@ async def test_approval_records_the_time_after_waiting_for_locks(
     clock: list[datetime],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Record the post-lock approval time and code deadline."""
     async with client_for_console() as setup_client:
         started = await start_authorized_request(setup_client, clock, device_id='D2')
     headers = await issue_session_headers(isolated_db, administrator)
@@ -722,6 +711,7 @@ async def test_approval_records_the_time_after_waiting_for_locks(
         return await original_read_owner(db, owner_id, lock=lock)
 
     monkeypatch.setattr(user_daemon.daemon_crud, 'read_owner', observed_read_owner)
+    # Move the clock before releasing the owner row to distinguish entry time from approval time.
     clock[0] = START + timedelta(seconds=20)
     async with client_for_console() as client, isolated_db.begin() as lock_db:
         await lock_db.scalar(select(DaemonOwner).where(DaemonOwner.owner_id == administrator).with_for_update())
@@ -743,7 +733,6 @@ async def test_prepare_rate_limit_is_ten_per_ip_and_recovers_after_the_window(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Allow ten prepares per minute, then answer the plain rate_limited error."""
     async with client_for_console() as client:
         for index in range(10):
             accepted = await prepare(client, clock, device_id=f'D{index}')
@@ -764,7 +753,6 @@ async def test_auth_rate_limit_is_shared_by_authorize_token_and_device(
     administrator: UUID,
     clock: list[datetime],
 ) -> None:
-    """Apply the sixty-per-minute auth limit across every auth endpoint."""
     async with client_for_console() as client:
         for _ in range(60):
             accepted = await client.post('/v1/auth/device')
@@ -792,7 +780,6 @@ async def test_auth_rate_limit_is_shared_by_authorize_token_and_device(
 
 
 async def test_validation_preflight_and_body_limit_errors(administrator: UUID, clock: list[datetime]) -> None:
-    """Decode requests into the plain or OAuth error envelopes before looking up state."""
     async with client_for_console() as client:
         bad_json = await client.post(
             '/v1/registrations/prepare',
@@ -869,7 +856,6 @@ async def test_validation_preflight_and_body_limit_errors(administrator: UUID, c
 
 
 async def test_validation_rejects_nul_fields_and_non_boolean_ready(administrator: UUID, clock: list[datetime]) -> None:
-    """Reject NUL-bearing text fields and non-boolean isolation flags before touching storage."""
     async with client_for_console() as client:
         for payload in (
             prepare_payload(observed_at=clock[0], device_id='D\x002'),
@@ -907,7 +893,6 @@ async def test_web_pairing_routes_enforce_session_origin_and_payload(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Require a full human session, matching Origin, tab user and valid approval body."""
     async with client_for_console() as client:
         unauthenticated = await client.get(f'{API}/daemon/pairings/{uuid4()}')
         assert_contract_error(unauthenticated, 401, 'SESSION_EXPIRED')
@@ -975,7 +960,6 @@ async def test_cleanup_skips_expired_rows_locked_by_another_transaction(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Do not wait for another transaction's row lock while cleaning expired pairings."""
     expired_id = uuid4()
     async with client_for_console() as review_client, client_for_console() as daemon_client:
         headers = await issue_session_headers(isolated_db, administrator)

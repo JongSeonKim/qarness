@@ -1,5 +1,3 @@
-"""The task the PC receives for one TC run, in the form of the PC control contract's ``JobSpec``."""
-
 import json
 
 from dataclasses import dataclass
@@ -9,14 +7,12 @@ from typing import TYPE_CHECKING, cast
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-# The places each step may put files in: two pictures and one text.
 _STEP_SLOTS = (('1', 'png'), ('2', 'png'), ('t', 'txt'))
 
-# The names a result may use under each revision of the evidence criteria, in the order they are stored and shown.
-# A new revision of the criteria is deployed together with its names.
+# Deploy each criteria revision with its evidence names. Existing runs still need their original ordering.
 EVIDENCE_KINDS: Mapping[int, tuple[str, ...]] = {1: ('state', 'response', 'presence')}
 
-# The part of the instructions that ships with the code, because it has to match the result format.
+# Keep the bundled instructions in sync with the result parser.
 _RULES = """# 실행 규칙
 
 - 입력의 `sut`에 적힌 주소만 사용한다. 주소를 추측하거나 다른 곳에 접속하지 않는다.
@@ -60,8 +56,6 @@ class Step:
 
 @dataclass(frozen=True, slots=True)
 class Case:
-    """What a run copies from the first snapshot of its round case."""
-
     key: str
     title: str
     overview: str
@@ -71,14 +65,11 @@ class Case:
 
 @dataclass(frozen=True, slots=True)
 class Criteria:
-    """One revision of the evidence criteria."""
-
     revision: int
     body: str
 
 
 def instructions(criteria: Criteria) -> str:
-    """The rules and result format, the names the revision allows and then its criteria as written."""
     kinds = '·'.join(f'`{kind}`' for kind in EVIDENCE_KINDS[criteria.revision])
     named = f'- `evidence_kinds`에는 {kinds}만 쓰고, 맞는 것이 없으면 빈 배열로 둔다.\n'
     return f'{_RULES}{named}\n{criteria.body}'
@@ -86,8 +77,6 @@ def instructions(criteria: Criteria) -> str:
 
 @dataclass(frozen=True, slots=True)
 class Agent:
-    """The requested profile under the names the PC uses."""
-
     provider: str
     model: str
     effort: str
@@ -96,7 +85,6 @@ class Agent:
 
 
 def declared_paths(spec: dict[str, object]) -> dict[str, str]:
-    """The path of each file the specification gave a place, by artifact ID."""
     entries = cast('list[dict[str, object]]', spec.get('artifacts', []))
     return {str(entry['artifact_id']): str(entry['path']) for entry in entries}
 
@@ -110,7 +98,7 @@ def exec_spec(
     agent: Agent,
     criteria: Criteria,
 ) -> dict[str, object]:
-    """Build the specification of one TC run. It carries no account, key, credential or deadline."""
+    # The PC receives this specification, so keep account credentials and keys out of it.
     steps: list[dict[str, object]] = []
     artifacts: list[dict[str, str]] = []
     for step in case.steps:
@@ -158,5 +146,4 @@ def canonical(value: object) -> bytes:
 
 
 def fingerprint(spec: Mapping[str, object]) -> str:
-    """The fingerprint the PC and the server compare before a run may start."""
     return sha256(canonical(spec)).hexdigest()

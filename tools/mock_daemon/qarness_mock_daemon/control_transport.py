@@ -1,5 +1,3 @@
-"""Control messages and HTTPS and WebSocket transport for the mock daemon."""
-
 import json
 import time
 
@@ -17,7 +15,6 @@ from websockets.sync.client import connect as ws_connect
 
 from qarness_mock_daemon import constants
 
-# Codes that end the run because the registration or the daemon itself has to change.
 _FINAL_REFUSALS = {
     'stale_epoch': 'stale_epoch: the controller no longer accepts this registration',
     'auth_expired': 'auth_expired: sign in again to reconnect',
@@ -34,15 +31,14 @@ class _Registration:
 
 
 class _TransientError(Exception):
-    """A temporary transport or server condition that the run loop retries."""
-
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
 
 
 class _RestartError(Exception):
-    """The crash scene asks to open a new session before reporting the unknown outcome."""
+    # After a simulated crash the next session must report the unknown outcome.
+    pass
 
 
 class _PermanentError(Exception):

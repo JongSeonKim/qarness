@@ -1,6 +1,3 @@
-// 머리 아래 남은 높이를 채우는 분할 화면이다. 목록과 상세는 분리선을 사이에 두고 따로 스크롤한다.
-// 폭이 좁거나 전체 화면이면 상세가 목록을 덮고, 덮인 목록에는 초점이 들어가지 않는다.
-// 높이가 모자라면 작업 영역이 최소 높이를 지키고 본문이 함께 스크롤된다.
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 
 const coverBelow = 900
@@ -30,13 +27,9 @@ export function SplitView({
 }: {
   user: string
   full: boolean
-  /** 분리선과 같은 렌더에서 목록의 분할 배치를 정한다. */
   list: (split: boolean) => ReactNode
-  /** 상세를 열지 않았으면 없다. */
   detail: ReactNode
-  /** 상세가 목록을 덮는지가 바뀔 때 알린다. 덮인 목록의 안내는 상세가 보인다. */
   onCovering: (covering: boolean) => void
-  /** 폭이 좁아 상세가 목록을 덮는지가 바뀔 때 알린다. */
   onNarrow: (narrow: boolean) => void
 }) {
   const area = useRef<HTMLDivElement>(null)
@@ -53,7 +46,6 @@ export function SplitView({
   }, [])
 
   const open = !!detail
-  // 폭을 재기 전(0)에는 나누어 보기다.
   const narrow = open && areaWidth > 0 && areaWidth < coverBelow
   const covering = open && (full || narrow)
   const split = open && !covering

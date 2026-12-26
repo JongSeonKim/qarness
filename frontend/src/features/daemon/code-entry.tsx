@@ -41,7 +41,6 @@ function refusalNotice(error: unknown, email: string): Notice {
       otherAccount: true,
     }
   }
-  // 남은 시간을 주지 않은 횟수 초과다. 셀 것이 없으므로 문구만 보인다.
   if (code === 'RATE_LIMITED')
     return { kind: 'error', message: '입력 횟수를 넘었습니다. 잠시 뒤 다시 입력하세요.', invalid: false }
   if (code === 'PAIRING_EXPIRED') return invalid('연결 요청의 기한이 지났습니다. PC에서 연결을 다시 시작하세요.')
@@ -156,7 +155,7 @@ export function CodeEntry({
         <p id="pair-code-hint" className="text-muted-foreground text-xs leading-4">
           영문 8자 · 예: MNPQ-RSTV
         </p>
-        {/* 횟수 초과는 처음 문장만 읽는다. 줄어드는 초는 아래의 낭독하지 않는 문장이 보인다. */}
+        {/* 남은 초를 매번 낭독하지 않도록 횟수 초과 안내를 따로 둔다. */}
         <p
           id="pair-code-error"
           role="alert"

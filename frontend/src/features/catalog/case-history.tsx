@@ -21,12 +21,10 @@ type Item = RunHistory['items'][number]
 
 const definitionLink = 'text-link underline underline-offset-4'
 
-/** 누른 뒤 다른 곳으로 옮긴 초점은 그대로 둔다. */
 function focusStayed(area: HTMLElement | null) {
   return document.activeElement === area || document.activeElement === document.body
 }
 
-/** 판정이 없으면 상태를 보인다. 중단을 요청한 뒤의 단계는 나누지 않는다. */
 function Result({ attempt }: { attempt: Attempt }) {
   if (attempt.verdict) return <VerdictMark verdict={attempt.verdict} />
   const found = attemptState(attempt)
@@ -44,7 +42,6 @@ function Model({ item }: { item: Item }) {
   return model && <span className="text-muted-foreground text-xs leading-4">{model}</span>
 }
 
-/** 읽은 실행의 표와 「더 보기」다. 이력이 가려지면 함께 사라져, 「더 보기」의 실패도 남지 않는다. */
 function HistoryRows({
   userId,
   project,
@@ -60,14 +57,12 @@ function HistoryRows({
   tcKey: string
   rows: Item[]
   hasMore: boolean
-  /** 누른 버튼이 사라지는 동안 초점을 받는 카드 안의 자리다. */
   area: RefObject<HTMLDivElement | null>
 }) {
   const client = useQueryClient()
   const more = useMutation({ mutationFn: () => showOlderRuns(client, userId, project.id, tcId) })
   const retryMore = useRef<HTMLDivElement>(null)
   const links = useRef(new Map<string, HTMLAnchorElement>())
-  /** 「더 보기」를 누를 때 마지막이던 실행이다. 그 다음 행에 초점을 둔다. */
   const after = useRef<string>(undefined)
 
   useEffect(() => {
@@ -79,7 +74,6 @@ function HistoryRows({
   useEffect(() => {
     if (!after.current) return
     const next = rows[rows.findIndex((item) => item.attempt.runId === after.current) + 1]
-    // 새 행이 아직 그려지지 않았으면 기다린다.
     if (!next) return
     after.current = undefined
     if (focusStayed(area.current)) links.current.get(next.attempt.runId)?.focus()
@@ -192,13 +186,12 @@ function HistoryRows({
   )
 }
 
-/** 실행 이력의 조회다. TC 상세를 기다리지 않고 함께 읽도록 카드 밖에서 부른다. */
+// TC 상세를 기다리지 않고 이력을 함께 읽기 위해 카드 밖에서 구독한다.
 export interface CaseHistoryRead {
   config: ReturnType<typeof caseHistory>
   query: UseQueryResult<CaseHistory>
 }
 
-/** TC의 모든 회차·시도다. 열어 둔 저장 버전과 관계없이 같고, 고정값은 실행 당시의 것이다. */
 export function CaseHistoryCard({
   userId,
   project,

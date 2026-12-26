@@ -26,7 +26,6 @@ def _on_head() -> ColumnElement[bool]:
 
 
 async def list_active(db: AsyncSession, project_id: UUID) -> list[CategoryCount]:
-    """Read the active categories and their current usage in one statement."""
     usage = (
         select(TestCaseCategory.category_id, func.count().label('tc_count'))
         .join(TestCase, _on_head())
@@ -54,7 +53,6 @@ async def page_active(db: AsyncSession, project_id: UUID, after: UUID | None, li
 
 
 async def find(db: AsyncSession, project_id: UUID, ids: tuple[UUID, ...]) -> list[StoredCategory]:
-    """Read the project's categories among ``ids``, deleted ones included, ordered by ID."""
     rows = await db.execute(
         select(TcCategory.id, TcCategory.name, TcCategory.deleted_at.is_not(None))
         .where(TcCategory.project_id == project_id, TcCategory.id.in_(ids))

@@ -1,4 +1,3 @@
-// 시도의 상태 이름이다. 서버가 보낸 값을 그대로 옮기며 다시 판정하지 않는다.
 import type { Attempt, RunAbortCause, StopView, VerdictCode } from '@/api/schema.gen'
 
 export type AttemptState =
@@ -35,10 +34,8 @@ export const verdictLabels: Record<VerdictCode, string> = {
   INCONCLUSIVE: 'UNCLEAR',
 }
 
-/** 실행이 끝났는지 확인하지 못했거나 PC와 끊겨 사람이 손대야 한다. */
 export const checkPcLabel = 'PC 확인 필요'
 
-/** TC를 시작하지 않은 것이 확실한 사유다. */
 export const neverStartedCauses: ReadonlySet<RunAbortCause> = new Set([
   'start_rejected',
   'not_permitted',
@@ -47,7 +44,6 @@ export const neverStartedCauses: ReadonlySet<RunAbortCause> = new Set([
   'spawn_failed',
 ])
 
-/** 목록처럼 상태의 일부만 받는 곳도 함께 쓴다. */
 export function attemptState(
   attempt: Pick<Attempt, 'status' | 'startedAt' | 'abortCause'> & { stop?: Pick<StopView, 'phase'> },
 ): AttemptState {

@@ -30,7 +30,6 @@ interface Value {
   cases?: { attempts: { runId: string }[] }[]
 }
 
-/** 화면이 띄운 조회 하나다. 서버가 지금 답하는 값과 읽은 횟수를 가진다. */
 function screenQuery(client: QueryClient, queryKey: QueryKey, initial: Value = {}, liveEvery?: number) {
   const server = {
     value: initial,
@@ -55,7 +54,6 @@ function screenQuery(client: QueryClient, queryKey: QueryKey, initial: Value = {
   })
 }
 
-/** 읽기의 답을 붙들어 둔다. */
 function holdReads(query: { hold: Promise<void> | null }) {
   let release = () => undefined as void
   query.hold = new Promise<void>((resolve) => (release = resolve))
@@ -135,7 +133,6 @@ test('읽는 중에 온 신호는 그 답 뒤에 한 번 더 읽어 앞선 값�
   send('run.changed', 'run-1', 1)
   await pass(100)
 
-  // 첫 읽기가 가는 사이 서버의 값이 다시 바뀐다.
   detail.value = { ...detail.value, projectSeq: 2 }
   send('run.changed', 'run-1', 2)
   await pass(100)
@@ -151,7 +148,6 @@ test('끊기면 마지막으로 적용한 위치에서 다시 열고, 모두 읽
   const { live, detail, environment } = await connect()
   send('run.changed', 'run-1', 1)
   await pass(100)
-  // 받기만 하고 적용하기 전에 끊긴다.
   send('run.changed', 'run-1', 2)
   detail.reads = 0
 
@@ -402,7 +398,6 @@ test('함께 읽던 조회가 이어받는 위치보다 앞선 값이면 열면�
   expect([run.reads, current.reads]).toEqual([1, 0])
 })
 
-/** `selfSeq`까지 읽은 받은 일과 내 작업을 띄우고, 개인 순번 5까지 읽은 화면의 위치에서 연결을 연다. */
 async function openWithPersonal(selfSeq: number, followed: Partial<Followed> = { self: 5 }) {
   const { client, live, leave, environment } = await connect(null)
   leave()
@@ -423,7 +418,6 @@ test('이어받는 개인 순번까지 읽은 받은 일과 내 작업은 연결
   await open()
   expect(reads()).toEqual([0, 0, 1])
 
-  // 이어받은 뒤의 신호는 빠짐없이 반영한다.
   inbox.value = { projectSeq: 3, selfSeq: 6 }
   send('inbox.changed', user, 6, null)
   await pass(100)
@@ -506,7 +500,6 @@ test('강조는 신호로 읽은 값에만 하고, 본인이 바꾼 대상과 5�
   await pass(3_100)
   await signalled(() => expect(live.takeFlash('status', ['tc-1', 'run-1'])).toBe(true))
 
-  // 다시 열어 읽은 값이다.
   await pass(5_000)
   streams.current()!.fail()
   await pass(1_100)
@@ -608,7 +601,6 @@ test('간격을 둔 조회는 신호를 모아 간격마다 한 번 읽고, 다�
   await pass()
   runs.reads = 0
 
-  // 방금 읽었으므로 간격이 지나야 읽는다. 그동안 온 신호는 한 번에 담긴다.
   runs.value = { projectSeq: 2 }
   send('run.changed', 'run-1', 1)
   await pass(1_000)
@@ -620,12 +612,10 @@ test('간격을 둔 조회는 신호를 모아 간격마다 한 번 읽고, 다�
   await pass(4_000)
   expect(runs.reads).toBe(1)
 
-  // 읽은 값이 아직 신호보다 앞서도 새 신호가 없으면 다시 읽지 않는다.
   send('run.changed', 'run-1', 3)
   await pass(30_000)
   expect(runs.reads).toBe(2)
 
-  // 간격이 지난 뒤의 신호는 바로 읽는다.
   runs.value = { projectSeq: 4 }
   send('run.changed', 'run-1', 4)
   await pass(100)

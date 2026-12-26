@@ -1,4 +1,3 @@
-// 회차 상세의 격자·표 선택을 계정별로 남긴다. 저장소가 인스턴스마다 나뉜다.
 export type RoundViewMode = 'grid' | 'table'
 
 const viewKey = (user: string) => `qarness.round-view.${user}`

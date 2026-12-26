@@ -29,7 +29,6 @@
   --color-info: var(--info);
   --color-info-border: var(--info-border);
   --color-info-foreground: var(--info-foreground);
-  /* 사람이 할 일이다. */
   --color-human: var(--human);
   --color-human-border: var(--human-border);
   --color-human-foreground: var(--human-foreground);
@@ -85,7 +84,6 @@
   --success-border: #bbf7d0;
   --success-foreground: #166534;
   --success-dot: #16a34a;
-  /* 다른 곳에서 바뀐 값을 잠깐 강조하는 바탕이다. */
   --info: #eff6ff;
   --info-border: #bfdbfe;
   --info-foreground: #1d4ed8;
@@ -131,7 +129,6 @@
   }
   body {
     @apply bg-background text-foreground text-sm leading-5;
-    /* 한글은 어절에서 줄을 바꾸고, 띄어쓰기 없는 긴 이름·주소는 칸 안에서 끊는다. */
     @apply wrap-anywhere break-keep;
   }
   h1 {

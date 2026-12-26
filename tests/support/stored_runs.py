@@ -1,5 +1,3 @@
-"""Store what makes an accepted run read as some phase, without a PC saying it."""
-
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
@@ -20,7 +18,6 @@ type Factory = async_sessionmaker[AsyncSession]
 
 
 def stored_offer(job_id: UUID, person: Person, no: int, **changes: Any) -> dispatch_model.Assignment:
-    """One offer of the job to the person's PC."""
     return dispatch_model.Assignment(
         job_id=job_id,
         no=no,

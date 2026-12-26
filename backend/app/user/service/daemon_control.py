@@ -36,7 +36,6 @@ def now_utc() -> datetime:
 
 
 def new_session_secret() -> str:
-    """Create an unpredictable control session identifier."""
     return daemon_domain.new_secret()
 
 
@@ -159,12 +158,10 @@ async def read_control_session(db: AsyncSession, owner_id: UUID, epoch: int) -> 
 
 
 async def find_wake_sessions(db: AsyncSession, owner_ids: Collection[UUID]) -> list[WakeTarget]:
-    """The current PC sessions of those owners that negotiated wake notices."""
     return list(starmap(WakeTarget, await daemon_crud.list_wake_sessions(db, owner_ids)))
 
 
 async def mark_reconciled(db: AsyncSession, owner_id: UUID, epoch: int, *, now: datetime) -> None:
-    """Note that the current session has compared what the PC holds."""
     row = await daemon_crud.read_session(db, owner_id, epoch, lock=True)
     if row is not None and row.reconciled_at is None:
         row.reconciled_at = now
@@ -180,10 +177,7 @@ async def record_heartbeat(
     session_id: str,
     report: HeartbeatReport,
 ) -> daemon_domain.HeartbeatReceipt | daemon_domain.Refusal | None:
-    """Keep the latest adopted report of the current session.
-
-    The account row is left unlocked so that a heartbeat never makes a signed-in web request wait for it.
-    """
+    # Taking the account lock for heartbeats would block signed-in web requests.
     credential = await _lock_credential(
         db, token=token, device_id=device_id, device_epoch=device_epoch, lock_account=False
     )
@@ -234,7 +228,6 @@ def _store_report(row: DaemonObservation, report: HeartbeatReport, received_at: 
 
 
 async def close_control_session(db: AsyncSession, *, token: object, session_id: str) -> UUID | None:
-    """Note that the current session's WebSocket was closed normally and return whose view it may change."""
     digest = _credential_digest(token)
     if digest is None:
         return None

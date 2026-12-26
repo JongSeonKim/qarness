@@ -6,7 +6,7 @@ trap 'rm -rf -- "$scratch"' EXIT
 
 # shellcheck disable=SC2329 # Invoked by run_check.
 format_hooks() (
-    # Keep the autofixes away from the other checks and preserve their order.
+    # ESLint fixes imports before Prettier runs. Use a copy so concurrent checks see the original tree.
     local copy="$scratch/format" failed=0
     mkdir "$copy"
     git ls-files -z -- .pre-commit-config.yaml frontend |

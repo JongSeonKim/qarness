@@ -20,5 +20,4 @@ _COLLECTIONS = {
 
 
 def schema_adapter(schema: str) -> TypeAdapter:
-    """Resolve the application validator for a catalog contract vector."""
     return _COLLECTIONS.get(schema) or TypeAdapter(getattr(catalog, schema))

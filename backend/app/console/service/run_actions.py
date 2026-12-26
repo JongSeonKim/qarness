@@ -1,5 +1,3 @@
-"""Cancel a waiting attempt, stop a running one or clean one up, each once for its idempotency key."""
-
 from typing import TYPE_CHECKING
 
 from backend.app.console.schema.rounds import CancelWaiting, Reason, WaitingCancelled
@@ -37,10 +35,7 @@ async def _once[Answer: WaitingCancelled | StopView | Cleanup](
     answers: type[Answer],
     act: Callable[[AsyncSession, UUID, datetime], Awaitable[tuple[Answer, Changes, CancelNotice | None]]],
 ) -> tuple[Answer, CancelNotice | None, list[WakeTarget]]:
-    """Run ``act`` once for its idempotency key and keep its answer; a repeat of the request restores it.
-
-    ``act`` is given the requester whose PC the run depends on. A restored answer has nothing to tell any PC.
-    """
+    # A replay restores the response only. The PC may have already acted on the original notice.
     async with request_transaction(factory) as db:
         target = await execution_actions.find_target(db, run_id)
         ids = sorted({identity.account_id, target.requester_id}) if target is not None else [identity.account_id]
@@ -132,7 +127,7 @@ async def stop(
         )
         return StopView.model_validate(result.display, from_attributes=True), result.changes, result.notice
 
-    # A stop frees nothing until the PC reports the end, so there is nobody to wake.
+    # Requesting a stop releases no slot, so there is no queue to wake yet.
     answer, notice, _ = await _once(
         factory, identity, run_id, body, key, operation=operation, answers=StopView, act=act
     )
@@ -151,8 +146,6 @@ async def clean_up(
     operation: str,
     wake: task_wake.Wake,
 ) -> Cleanup:
-    """End a running attempt whose PC cannot; that PC learns of the end when it next reconciles."""
-
     async def act(db: AsyncSession, requester_id: UUID, now: datetime) -> tuple[Cleanup, Changes, None]:
         result = await execution_actions.record_cleanup(
             db,
@@ -180,7 +173,6 @@ async def clean_up(
 
 
 async def acknowledge_cancel(factory: SessionFactory, *, token: object, notice: CancelNotice) -> None:
-    """Record a PC's acknowledgement of this tasks.cancel under the credential it arrived on."""
     async with request_transaction(factory) as db:
         locked = await daemon_control.lock_control_credential(
             db, token=token, device_id=notice.device_id, device_epoch=notice.generation

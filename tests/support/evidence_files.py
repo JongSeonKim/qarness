@@ -1,5 +1,3 @@
-"""Build text and PNG fixtures for secret scanning tests."""
-
 import struct
 import zlib
 
@@ -11,7 +9,6 @@ if TYPE_CHECKING:
 
 
 def joined(parts: Sequence[str | dict[str, Any]]) -> str:
-    """Join literal pieces and repeated runs into their text."""
     return ''.join(part if isinstance(part, str) else part['s'] * part['n'] for part in parts)
 
 
@@ -33,7 +30,6 @@ def _meta_chunk(kind: str, keyword: str | None, parts: Sequence[str | dict[str, 
 
 
 def sample_png(meta: Sequence[Sequence[Any]] = (), damage: str | None = None) -> bytes:
-    """Build a minimal PNG with metadata chunks and optional damage."""
     head = _chunk(b'IHDR', struct.pack('>IIBBBBB', damage != 'zero_width', 1, 8, 0, 0, 0, 0))
     extra = b''.join(starmap(_meta_chunk, meta))
     if damage == 'bad_ztxt':
@@ -55,7 +51,6 @@ def sample_png(meta: Sequence[Sequence[Any]] = (), damage: str | None = None) ->
 
 
 def file_content(spec: Any) -> bytes:
-    """Build the bytes a contract table row describes."""
     if isinstance(spec, list):
         return joined(spec).encode()
     if 'hex' in spec:

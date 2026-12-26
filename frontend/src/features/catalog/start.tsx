@@ -59,7 +59,6 @@ function ChecklistRow({
   )
 }
 
-/** 쓰기 화면으로 가는 바로가기다. 막혔으면 이유를 가리키는 비활성 버튼으로 남는다. */
 function RowAction({ label, describedBy, children }: { label: string; describedBy?: string; children: ReactElement }) {
   return describedBy ? (
     <Button variant="outline" disabled aria-describedby={describedBy} className="ml-auto">
@@ -72,7 +71,6 @@ function RowAction({ label, describedBy, children }: { label: string; describedB
   )
 }
 
-/** 프로젝트마다의 회차 목록으로 첫 회차를 만들었는지와 어디에 만들 수 있는지를 본다. */
 function useRounds(userId: string, projects: ProjectView[], caseProjectId: string | undefined) {
   const queries = useQueries({ queries: projects.map((project) => roundList(userId, project.id, '')) })
   const caseProjectQuery = queries[projects.findIndex((project) => project.id === caseProjectId)]
@@ -93,11 +91,9 @@ function useRounds(userId: string, projects: ProjectView[], caseProjectId: strin
   }
 }
 
-/** 실행 환경이 준비되지 않아 첫 회차를 만들 수 없는 까닭이다. */
 function environmentWait(view: EnvironmentView | undefined) {
   if (!view) return unknownValue
   if (view.connection === 'connected') return setupNote(view) ?? unknownValue
-  // 등록한 PC가 없거나 연결이 확인되지 않을 때만 연결을 말하고, 나머지는 「실행 환경」 줄과 같은 사유다.
   const unlinked =
     view.connection === 'none' ||
     view.connection === 'offline' ||
@@ -105,7 +101,6 @@ function environmentWait(view: EnvironmentView | undefined) {
   return unlinked ? 'PC 연결 필요' : setupNote(view)
 }
 
-/** `home`은 네 줄을 모두 마친 사람에게 체크리스트 대신 보이는 화면이다. */
 export function StartChecklist({
   user,
   selectedProjectId,
@@ -115,7 +110,6 @@ export function StartChecklist({
   user: CurrentUser
   selectedProjectId: string | undefined
   home: ReactNode
-  /** 이번에는 홈 대신 체크리스트를 보이기로 정했다. */
   onIncomplete: () => void
 }) {
   const options = projectList(user.id)
@@ -124,17 +118,14 @@ export function StartChecklist({
   const projects = query.data ?? []
   const first = projects[0]
   const caseProject = projects.find((project) => project.id === selectedProjectId) ?? first
-  // 이번에 홈을 열며 처음 읽어 확인한 결과다. 체크리스트를 보이는 동안 끝난 줄은 다음에 열 때부터 반영한다.
   const [done, setDone] = useState<boolean>()
   const rounds = useRounds(user.id, done ? [] : projects, caseProject?.id)
   const { view, pending } = useEnvironment()
   const { describedBy: noticeId } = useServerConnection()
   const title = useRef<HTMLHeadingElement>(null)
   const hasCase = projects.some((project) => project.tcCount > 0)
-  // 「실행 환경」 줄의 완료는 서버가 기록한 설정 완료만 본다.
   const setup = !!view?.setupCompletedAt
   const complete = !!first && hasCase && setup && rounds.created
-  // 홈을 열고 첫 확인이 성공이든 실패든 끝났는지다. 그 뒤의 다시 읽기는 화면을 확인 중으로 되돌리지 않는다.
   const [checked, setChecked] = useState(false)
   if (!checked && !(query.isFetching || pending || rounds.pending || rounds.fetching)) setChecked(true)
   // 이전에 읽어 둔 값으로 미완료를 정하지 않도록 다시 읽기가 끝나기를 기다린다.
@@ -160,7 +151,6 @@ export function StartChecklist({
         <p role="status">시작 상태를 확인하는 중</p>
       </section>
     )
-  // 서버에 닿지 않는 동안에는 마지막으로 읽은 체크리스트를 둔다.
   if (denied || (query.isError && !(query.data && isUnreachable(query.error))))
     return (
       <section className="stack">
@@ -170,13 +160,10 @@ export function StartChecklist({
     )
   const blocked = !first ? noProject(user.isAdmin) : !hasCase ? '먼저 TC를 하나 이상 준비하세요.' : null
   const current = !first ? 0 : !hasCase ? 1 : !setup ? 2 : !rounds.created ? 3 : -1
-  // 선행 조건과 막는 이유는 끝나지 않은 줄에만 건다.
   const environmentBlocked = setup ? null : blocked
-  // 상태를 읽지 못했으면 연결했는지 단정하지 않는다.
   const none = view?.connection === 'none'
   const environmentNote = environmentBlocked ?? (view ? setupNote(view) : unknownValue)
   const connect = !setup && none
-  // PC가 켜지기를 기다리는 동안과 모델만 남은 때는 줄의 조작이 다르다.
   const pcWait = view && !environmentBlocked ? setupWait(view) : null
   const unset = view && !environmentBlocked && !setup ? unsetTcProfile(view) : null
   const environmentLabel = none ? '실행 환경 연결하기' : (pcWait?.openLabel ?? '실행 환경 열기')

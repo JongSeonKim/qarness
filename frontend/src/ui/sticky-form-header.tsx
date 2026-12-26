@@ -6,7 +6,6 @@ import { useMainStickyHeading } from './main-scroll'
 export function StickyFormHeader({ className, ...props }: ComponentPropsWithoutRef<'header'>) {
   const ref = useRef<HTMLElement>(null)
   useMainStickyHeading(ref)
-  // main의 위·옆 여백까지 채워 스크롤되는 본문을 가린다.
   return (
     <header
       ref={ref}

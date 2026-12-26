@@ -1,5 +1,3 @@
-"""Shared fixtures, worlds and access changes for console execution tests."""
-
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -38,7 +36,6 @@ if TYPE_CHECKING:
 type Factory = async_sessionmaker[AsyncSession]
 
 SUT = {'web': 'https://sut.example'}
-# The two built-in profiles (A, B) and the added ones.
 PROFILES = {
     'A': ('claude', 'mock-exec', None),
     'B': ('codex', 'mock-review', 'high'),
@@ -51,15 +48,12 @@ _CLAIM_RESULT = Draft202012Validator({'$defs': DAEMON_CONTROL['$defs'], '$ref': 
 
 @dataclass
 class World:
-    """A connected person with profiles, cases and one round that holds the cases."""
-
     person: Person
     project_id: UUID
     round_id: str
     cases: list[UUID]
     profiles: dict[str, UUID]
     tool_id: UUID
-    # What the person chose for the round, and the revision of each profile as their screen showed it.
     chosen: dict[str, str]
     revisions: dict[str, int]
 
@@ -70,7 +64,6 @@ class World:
         return {'profileId': str(self.profiles[letter]), 'revision': revision or self.revisions[letter]}
 
     def seen(self) -> dict[str, Any]:
-        """The profiles the confirmation shows; a built-in review without a model shows as null."""
         seen: dict[str, Any] = {'tc': self.ref(self.chosen.get('tc', 'A'))}
         review = self.chosen.get('review', 'B')
         if review in self.profiles:
@@ -103,7 +96,6 @@ class World:
             return [(row.id, row.attempt, row.status) for row in await db.scalars(query)]
 
     async def round_state(self) -> tuple[int, list[str]]:
-        """The round version and the project signals recorded so far."""
         async with self.person.sessions() as db:
             version = (await db.get_one(Round, UUID(self.round_id))).version
             signals = select(Change.type).where(Change.scope == 'project').order_by(Change.seq)
@@ -112,7 +104,6 @@ class World:
 
 @pytest.fixture
 def app(worker_console_app: WorkerConsoleApp) -> Generator[FastAPI]:
-    """Serve both the console and the PC endpoints from one borrowed app."""
     with worker_console_app.borrow() as borrowed:
         yield borrowed
 
@@ -126,7 +117,6 @@ def page_signing(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 async def project(isolated_db: Factory, administrator: UUID) -> UUID:
-    """A project whose target needs no test account."""
     async with isolated_db.begin() as db:
         project = await projects.create_project(db, key='QA', name='QA')
         db.add(SutTarget(project_id=project.id, name='web', url=SUT['web'], kind='none'))
@@ -137,7 +127,6 @@ async def project(isolated_db: Factory, administrator: UUID) -> UUID:
 async def person(
     app: FastAPI, isolated_db: Factory, administrator: UUID, project: UUID, clock: list[datetime]
 ) -> AsyncGenerator[Person]:
-    """A member of the project, whose access the administrator can take away, with one connected PC."""
     async with isolated_db.begin() as db:
         member = await add_human(db, email='member@example.org', hashed_password='fixture', role='user')
         db.add(AccountProject(account_id=member, project_id=project))
@@ -148,7 +137,6 @@ async def person(
 
 
 async def set_builtin(db: AsyncSession, owner: UUID, kind: str, letter: str) -> UUID:
-    """Save one built-in profile's provider, model and effort from its letter."""
     profile_id = next(item.profile_id for item in await accounts.list_profiles(db, owner) if item.kind == kind)
     provider, model, effort = PROFILES[letter]
     await accounts.update_profile(db, owner, profile_id, provider=provider, model=model, effort=effort)
@@ -156,7 +144,6 @@ async def set_builtin(db: AsyncSession, owner: UUID, kind: str, letter: str) -> 
 
 
 async def save_again(db: AsyncSession, owner: UUID, profile_id: UUID, letter: str, revision: int) -> None:
-    """Save the same value until the profile is at this revision."""
     provider, model, effort = PROFILES[letter]
     profile = await accounts.find_profile(db, owner, profile_id)
     assert profile is not None
@@ -173,7 +160,6 @@ async def build_world(
     unset: tuple[str, ...] = (),
     revisions: dict[str, int] | None = None,
 ) -> World:
-    """Build a round whose creator chose C and D unless told otherwise. ``unset`` leaves a built-in without a model."""
     owner = person.owner_id
     chosen = {'tc': 'C', 'review': 'D'} if chosen is None else chosen
     async with person.sessions.begin() as db:
@@ -222,7 +208,6 @@ async def another_round(
     cases: list[UUID] | None = None,
     name: str | None = None,
 ) -> World:
-    """One more round with the same profiles, by default unnamed and of the same project and TCs."""
     project_id, cases = project_id or world.project_id, world.cases if cases is None else cases
     body: dict[str, Any] = {'sutVersion': 'v1', 'sutUrls': SUT, 'tcIds': [str(case) for case in cases]}
     body['profiles'] = {role: str(world.profiles[letter]) for role, letter in world.chosen.items()}
@@ -236,7 +221,6 @@ async def another_round(
 
 
 async def in_another_project(person: Person, world: World, *, key: str = 'QB', case_count: int = 1) -> World:
-    """The same person with the same profiles in a round of another project."""
     owner = person.owner_id
     async with person.sessions.begin() as db:
         project = await projects.create_project(db, key=key, name=key)
@@ -254,7 +238,6 @@ async def in_another_project(person: Person, world: World, *, key: str = 'QB', c
 async def place_attempt(
     world: World, isolated_db: Factory, tc: int, phase: str, *, expected: int = 0, verdict: str | None = None
 ) -> UUID:
-    """Accept the next attempt of a case and store what makes it read as this phase."""
     response = await world.send([world.item(tc, expected=expected)], key=str(uuid4()))
     [item] = response.json()['items']
     assert item['state'] == 'accepted', response.text
@@ -269,7 +252,6 @@ async def place_attempt(
 async def send_control(
     person: Person, op: str, body: dict[str, Any], *, request_id: str | None = None
 ) -> dict[str, Any]:
-    """Send one control request as the person's connected PC and return its JSON answer."""
     payload = request_payload(
         op=op,
         body=body,
@@ -287,7 +269,6 @@ async def send_control(
 async def claim_work(
     person: Person, *, limit: int = 1, held: tuple[str, ...] = (), request_id: str | None = None
 ) -> list[dict[str, Any]]:
-    """The assignments of one claim that the server answered."""
     body: dict[str, Any] = {'limit': limit, 'held_task_ids': list(held), 'held': []}
     answer = await send_control(person, 'tasks.claim', body, request_id=request_id)
     assert answer['ok'] is True, answer
@@ -297,13 +278,11 @@ async def claim_work(
 
 
 async def accept_runs(world: World, count: int = 1) -> None:
-    """Queue one run of each of the first ``count`` cases, in that order."""
     response = await world.send([world.item(number) for number in range(count)], key=str(uuid4()))
     assert [item['state'] for item in response.json()['items']] == ['accepted'] * count, response.text
 
 
 async def queued_world(person: Person, project: UUID, count: int = 1) -> World:
-    """Build a round with accepted runs for the first cases."""
     built = await build_world(person, project, case_count=count)
     await accept_runs(built, count)
     return built
@@ -312,10 +291,6 @@ async def queued_world(person: Person, project: UUID, count: int = 1) -> World:
 async def other_member(
     person: Person, project: UUID, isolated_db: Factory, *, name: str = 'other', **hello: object
 ) -> tuple[Person, dict[str, Any]]:
-    """One more member with a connected PC, and the profiles their run request shows.
-
-    ``name`` tells several members apart and ``hello`` changes what the PC says when it connects.
-    """
     async with isolated_db.begin() as db:
         other_id = await add_human(db, email=f'{name}@example.org', hashed_password='fixture', role='user')
         db.add(AccountProject(account_id=other_id, project_id=project))
@@ -331,7 +306,6 @@ async def other_member(
 
 
 async def request_new_attempt(world: World, headers: dict[str, str], seen: dict[str, Any]) -> str:
-    """Request the second attempt of the world's first TC as whoever the headers sign in."""
     response = await world.person.client.post(
         f'{API}/rounds/{world.round_id}/runs',
         json={'expectedProfiles': seen, 'items': [world.item(0, expected=1)]},
@@ -343,7 +317,6 @@ async def request_new_attempt(world: World, headers: dict[str, str], seen: dict[
 
 
 async def job_rows(isolated_db: Factory) -> list[tuple[str, str | None, int]]:
-    """Each job's state, wait reason and run version, in queue order."""
     query = (
         select(run_model.Job.state, run_model.Job.wait_reason, run_model.Run.version)
         .join(run_model.Run, run_model.Run.id == run_model.Job.run_id)
@@ -354,7 +327,6 @@ async def job_rows(isolated_db: Factory) -> list[tuple[str, str | None, int]]:
 
 
 async def assignment_rows(isolated_db: Factory) -> list[tuple[int, int, str, bool, bool]]:
-    """Each offer's number and generation, its PC, and whether it is open and its slot held."""
     query = (
         select(dispatch_model.Assignment, dispatch_model.Occupancy)
         .join(
@@ -372,14 +344,12 @@ async def assignment_rows(isolated_db: Factory) -> list[tuple[int, int, str, boo
 
 
 async def run_signals(isolated_db: Factory) -> list[tuple[UUID, int]]:
-    """Return the run-change signals' run IDs and versions in sequence."""
     query = select(Change.entity_id, Change.version).where(Change.type == 'run.changed').order_by(Change.seq)
     async with isolated_db() as db:
         return [(entity, version) for entity, version in await db.execute(query)]
 
 
 async def link_account(isolated_db: Factory, world: World) -> None:
-    """Attach a test-account reference to the round as if it were created with one."""
     async with isolated_db.begin() as db:
         # The reference is fixed at creation; only a test can put one on an existing round.
         await db.execute(text('ALTER TABLE qa_round DISABLE TRIGGER preserve_round'))
@@ -390,26 +360,22 @@ async def link_account(isolated_db: Factory, world: World) -> None:
 
 
 async def deny_permission(person: Person) -> None:
-    """Deny the person the permission to write QA data."""
     async with person.sessions.begin() as db:
         db.add(AccountPermission(account_id=person.owner_id, code='console.qa.write', effect='deny'))
 
 
 async def leave_project(person: Person) -> None:
-    """Remove the person from every project."""
     async with person.sessions.begin() as db:
         await db.execute(delete(AccountProject).where(AccountProject.account_id == person.owner_id))
 
 
 def owner_of(person: Person) -> Owner:
-    """The person's signed-in browser, which approves and revokes their PCs."""
     owner = Owner(person.client, person.sessions, person.owner_id, person.clock)
     owner.headers = person.headers
     return owner
 
 
 async def replace_pc(person: Person, _project: UUID, _administrator: UUID) -> Callable[[], Coroutine[Any, Any, Any]]:
-    """Approve a replacement PC and return the change that exchanges it."""
     owner = owner_of(person)
     request = await owner.approve('D3', 'replace')
 
@@ -422,8 +388,6 @@ async def replace_pc(person: Person, _project: UUID, _administrator: UUID) -> Ca
 async def disconnect_pc(  # ruff:ignore[unused-async]
     person: Person, _project: UUID, _administrator: UUID
 ) -> Callable[[], Coroutine[Any, Any, Any]]:
-    """Return the change that disconnects the person's PC."""
-
     async def change() -> None:
         response = await person.client.post(
             f'{API}/me/daemon/revoke', headers=person.headers, json={'deviceId': 'D2', 'expectedGeneration': 8}
@@ -436,7 +400,6 @@ async def disconnect_pc(  # ruff:ignore[unused-async]
 async def remove_from_project(
     person: Person, project: UUID, administrator: UUID
 ) -> Callable[[], Coroutine[Any, Any, Any]]:
-    """Return the change that removes the person from all projects."""
     headers = await issue_session_headers(person.sessions, administrator)
 
     async def change() -> None:
@@ -453,7 +416,6 @@ async def remove_from_project(
 async def disable_account(
     person: Person, _project: UUID, administrator: UUID
 ) -> Callable[[], Coroutine[Any, Any, Any]]:
-    """Return the change that disables the person's account."""
     headers = await issue_session_headers(person.sessions, administrator)
 
     async def change() -> None:

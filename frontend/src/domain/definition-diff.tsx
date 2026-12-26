@@ -18,7 +18,6 @@ function toolReferenceText(ids: string[], names: ReadonlyMap<string, string>) {
 
 type Category = CaseDetail['categories'][number]
 
-/** 분류는 ID로 비교한다. 순서는 변경이 아니고, 같은 ID의 다른 이름은 이름 변경이다. */
 function categoryChanges(before: Category[], after: Category[]) {
   const old = new Map(before.map((item) => [item.id, item.name]))
   const next = new Set(after.map((item) => item.id))
@@ -150,7 +149,6 @@ function EmptyDiff() {
 
 interface CaseDiffOptions {
   tools?: ToolListItem[]
-  /** 제안 화면처럼 분류의 추가·제거·개명을 한 목록으로 모아 보인다. */
   groupCategories?: boolean
   deletedCategoryIds?: ReadonlySet<string>
 }

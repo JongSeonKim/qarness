@@ -1,10 +1,4 @@
-"""ASGI middleware enforcing request body size limits before body parsing.
-
-FastAPI parses multipart request bodies prior to executing route dependencies.
-This middleware intercepts incoming HTTP chunks to reject oversized payloads
-early, handling both streaming/chunked requests and requests with declared
-``Content-Length`` headers.
-"""
+# FastAPI parses multipart bodies before dependencies run, so enforce limits on the ASGI receive channel.
 
 from __future__ import annotations
 
@@ -29,12 +23,6 @@ if TYPE_CHECKING:
 
 
 class RequestBodyLimit:
-    """Route dependency marker declaring request body size limit for the endpoint.
-
-    Inspected at startup by ``collect_path_limits`` to configure path-based
-    enforcement in ``RequestBodyLimitMiddleware``. No-op during request execution.
-    """
-
     def __init__(self, max_bytes: int) -> None:
         if max_bytes <= 0:
             raise ValueError('A request body limit must be positive')
@@ -46,7 +34,6 @@ class RequestBodyLimit:
 
 
 def collect_path_limits(router: APIRouter) -> dict[str, int]:
-    """Extract configured request body byte limits by route path from an APIRouter."""
     limits: dict[str, int] = {}
     for context in iter_route_contexts(router.routes):
         if context.path is None:
@@ -58,12 +45,10 @@ def collect_path_limits(router: APIRouter) -> dict[str, int]:
 
 
 class _RequestBodyTooLargeError(Exception):
-    """Internal exception raised when received request body exceeds configured limit."""
+    pass
 
 
 class RequestBodyLimitMiddleware:
-    """Enforce request body byte limits for configured route paths before parsing."""
-
     def __init__(
         self, app: ASGIApp, *, path_limits: Mapping[str, int], contract_prefixes: tuple[str, ...] = ()
     ) -> None:
@@ -108,9 +93,7 @@ class RequestBodyLimitMiddleware:
 
         async def counting_send(message: Message) -> None:
             nonlocal response_started
-            # FastAPI converts exceptions raised while reading the body into a
-            # 400 response. Hold that response back after an overflow so the
-            # middleware can emit its stable 413 envelope once the app returns.
+            # FastAPI can translate a body read failure into a 400. Suppress it after overflow so only the 413 is sent.
             if overflowed and not response_started:
                 return
             if message['type'] == 'http.response.start':
@@ -121,7 +104,7 @@ class RequestBodyLimitMiddleware:
             await self.app(scope, limited_receive, counting_send)
         except _RequestBodyTooLargeError:
             if response_started:
-                # The downstream application responded prematurely; avoid corrupting ASGI stream.
+                # ASGI forbids a second response start, even for an overflow.
                 raise
             await self._refuse(scope, send)
             return
@@ -129,8 +112,6 @@ class RequestBodyLimitMiddleware:
             await self._refuse(scope, send)
 
     async def _limit_websocket(self, scope: Scope, receive: Receive, send: Send, limit: int) -> None:
-        """Close a WebSocket carrying a frame larger than the route's byte limit."""
-
         async def limited_receive() -> Message:
             message = await receive()
             if message['type'] == 'websocket.receive':
@@ -145,7 +126,6 @@ class RequestBodyLimitMiddleware:
         await self.app(scope, limited_receive, send)
 
     def _path_limit(self, path: str) -> int | None:
-        """Resolve a configured limit for a concrete path or route template."""
         exact = self.path_limits.get(path)
         if exact is not None:
             return exact
@@ -156,7 +136,6 @@ class RequestBodyLimitMiddleware:
 
     @staticmethod
     def _declared_body_length(scope: Scope) -> int | None:
-        """Extract integer value from ``Content-Length`` header if present and valid."""
         for name, value in scope.get('headers', ()):
             if name == b'content-length':
                 try:
@@ -166,11 +145,6 @@ class RequestBodyLimitMiddleware:
         return None
 
     async def _refuse(self, scope: Scope, send: Send) -> None:
-        """Send 413 Payload Too Large response envelope.
-
-        Executes before route matching, context initialization, and locale negotiation,
-        using default locale formatting and omitting trace context.
-        """
         if uses_v1_contract(scope):
             body = json.encode(plain_error_body('invalid_request', retryable=False))
             headers = [

@@ -22,7 +22,6 @@ def _assert_violations(violations: Iterable[str], filename: str, *kinds: str) ->
 
 
 def test_workflow_blocks_unpinned_checkout_and_external_dependencies(tmp_path: Path) -> None:
-    """Reject unpinned actions, other repositories, submodules and paths that escape the checkout."""
     workflow = tmp_path / 'example.yml'
     workflow.write_text("""
 on: workflow_dispatch
@@ -49,7 +48,6 @@ jobs:
 
 
 def test_ci_blocks_unapproved_triggers_and_write_permission(tmp_path: Path) -> None:
-    """Require read-only access and approved CI triggers."""
     workflow = tmp_path / 'ci.yml'
     workflow.write_text("""
 on: [pull_request, push]
@@ -76,12 +74,10 @@ jobs:
     ],
 )
 def test_product_dynamic_imports_are_rejected(source: bytes) -> None:
-    """Keep product imports visible to Import Linter, including the common aliased forms."""
     assert 'dynamic imports are forbidden' in next(python_violations('backend/example.py', source))
 
 
 def test_development_tools_cannot_import_controller() -> None:
-    """Keep deploy tooling independent of controller code."""
     _assert_violations(
         python_violations('tools/example.py', b'from backend import database'),
         'tools/example.py',
@@ -90,7 +86,6 @@ def test_development_tools_cannot_import_controller() -> None:
 
 
 def test_declared_external_dependencies_and_submodules_are_checked(tmp_path: Path) -> None:
-    """Reject a dependency outside the checkout and a submodule declaration."""
     (tmp_path / 'pyproject.toml').write_text("""
 [tool.uv.sources]
 external = { path = "../external" }
@@ -105,7 +100,6 @@ external = { path = "../external" }
 
 
 def test_other_objects_may_use_import_module_method() -> None:
-    """Permit unrelated methods with the same name as importlib's loader."""
     assert not list(python_violations('backend/example.py', b'obj.import_module()'))
 
 
@@ -125,14 +119,12 @@ def test_other_objects_may_use_import_module_method() -> None:
     ],
 )
 def test_workflow_shell_cannot_use_external_build_sources(tmp_path: Path, command: str, kind: str) -> None:
-    """Check shell bodies for literal commands that depend on source outside the checkout."""
     workflow = tmp_path / 'publish.yml'
     workflow.write_text(yaml.safe_dump({'on': 'workflow_dispatch', 'jobs': {'example': {'steps': [{'run': command}]}}}))
     _assert_violations(inspect_workflow(tmp_path, workflow), workflow.name, kind)
 
 
 def test_new_workflow_cannot_trigger_on_pull_request(tmp_path: Path) -> None:
-    """Reserve additional workflows for manual dispatch."""
     workflow = tmp_path / 'publish.yml'
     workflow.write_text('on: [workflow_dispatch, pull_request]\njobs: {}\n')
     _assert_violations(inspect_workflow(tmp_path, workflow), workflow.name, 'workflow_dispatch only')
@@ -147,7 +139,6 @@ def test_new_workflow_cannot_trigger_on_pull_request(tmp_path: Path) -> None:
     ],
 )
 def test_workflow_cannot_drop_required_coverage(tmp_path: Path, workflow_name: str, keys: list[str], kind: str) -> None:
-    """Reject removal of a required path output or verification job from CI."""
     workflow = tmp_path / workflow_name
     document = yaml.load((WORKFLOWS / workflow_name).read_text(), Loader=yaml.BaseLoader)
     parent = document['jobs']
@@ -168,7 +159,6 @@ def test_workflow_cannot_drop_required_coverage(tmp_path: Path, workflow_name: s
     ],
 )
 def test_workflow_accepts_build_arguments_and_in_repo_sources(tmp_path: Path, command: str) -> None:
-    """Treat build variables as values and resolve workspace paths within the checkout."""
     workflow = tmp_path / 'publish.yml'
     workflow.write_text(yaml.safe_dump({'on': 'workflow_dispatch', 'jobs': {'example': {'steps': [{'run': command}]}}}))
     assert not list(inspect_workflow(tmp_path, workflow))
@@ -176,7 +166,6 @@ def test_workflow_accepts_build_arguments_and_in_repo_sources(tmp_path: Path, co
 
 @pytest.mark.parametrize('level', ['job', 'step'])
 def test_required_result_cannot_ignore_failures(tmp_path: Path, level: str) -> None:
-    """Protect the required aggregate job and its steps from masked failures."""
     workflow = tmp_path / 'ci.yml'
     document = yaml.load((WORKFLOWS / workflow.name).read_text(), Loader=yaml.BaseLoader)
     result = document['jobs']['result']
@@ -188,7 +177,6 @@ def test_required_result_cannot_ignore_failures(tmp_path: Path, level: str) -> N
 
 
 def test_author_wheel_is_independent_of_controller_code() -> None:
-    """Apply the standalone package boundary even to a type-checking import."""
     source = b'from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from backend.app.user import service\n'
     (violation,) = python_violations('tools/author_mcp/qarness_author_mcp/client.py', source)
     assert 'forbidden author package import backend.app.user.service' in violation
@@ -199,14 +187,12 @@ def test_author_wheel_is_independent_of_controller_code() -> None:
     ['tools/mock_daemon/qarness_mock_daemon/client.py', 'tools/mock_daemon/tests/test_client.py'],
 )
 def test_mock_daemon_is_independent_of_controller_code(path: str) -> None:
-    """Keep the mock daemon and its tests from importing the controller."""
     source = b'from backend.app.user import service\n'
     (violation,) = python_violations(path, source)
     assert 'forbidden mock daemon import backend.app.user.service' in violation
 
 
 def test_backend_does_not_identify_the_mock_daemon() -> None:
-    """Keep mock recognition out of server code and strings."""
     root = Path(__file__).resolve().parents[3]
     markers = ('mock', '모의', 'qarness-mock-daemon')
     for path in sorted((root / 'backend/app').rglob('*.py')):
@@ -215,7 +201,6 @@ def test_backend_does_not_identify_the_mock_daemon() -> None:
 
 
 def test_mock_daemon_is_not_in_deploy_or_release_sources() -> None:
-    """Keep the development mock out of the controller image and release jobs."""
     root = Path(__file__).resolve().parents[3]
     candidates = [
         *(p for p in (root / 'deploy').rglob('*') if p.is_file() and '__pycache__' not in p.parts),

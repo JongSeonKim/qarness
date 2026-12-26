@@ -92,7 +92,6 @@ def test_isolation_state_follows_the_contract_table(
     ready: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
     expected: str,
 ) -> None:
-    """Trust an isolation check only while it is younger than a minute and not ahead of the server."""
     report = replace(
         _report(isolation_at=_NOW - timedelta(seconds=age)),
         isolation_ready=ready,
@@ -103,7 +102,6 @@ def test_isolation_state_follows_the_contract_table(
 
 
 def test_a_clock_running_ahead_stays_unknown_after_time_passes() -> None:
-    """Judge the clock difference at arrival, not against a later read."""
     ahead = _NOW + timedelta(seconds=10)
     report = _report(observed_at=ahead, isolation_at=ahead)
     later = _NOW + timedelta(seconds=30)
@@ -112,7 +110,6 @@ def test_a_clock_running_ahead_stays_unknown_after_time_passes() -> None:
 
 
 def test_an_unlisted_isolation_reason_is_shown_as_undetermined() -> None:
-    """Never pass an unknown reason code on to the web."""
     report = replace(_report(), isolation_ready=False, isolation_reason='disk_on_fire')
     state = judgement.isolation_state(report, received_at=_NOW, now=_NOW)
     assert state == judgement.IsolationState('not_ready', 'undetermined')
@@ -120,7 +117,6 @@ def test_an_unlisted_isolation_reason_is_shown_as_undetermined() -> None:
 
 @pytest.mark.parametrize(('reported', 'expected'), _TABLES['model_report'])
 def test_reported_models_follow_the_contract_table(reported: dict[str, Any], expected: dict[str, Any] | None) -> None:
-    """Offer only models that have a role and one of the four efforts."""
     choice = judgement.model_choice(
         ReportedModel(
             id=reported['id'],
@@ -149,7 +145,6 @@ def test_selectable_models_follow_the_contract_table(
     state: str,
     expected: list[str],
 ) -> None:
-    """List candidates only for a connected, current, installed, enabled and signed-in provider."""
     observed_at = _NOW if fresh else _NOW - timedelta(seconds=60)
     report = _report(
         providers=(
@@ -200,7 +195,6 @@ def test_selectable_models_follow_the_contract_table(
 def test_the_view_is_checked_again_at_the_earliest_time_it_can_change(
     bases: dict[judgement.ViewBasis, int], due: int | None
 ) -> None:
-    """Name the next moment a silent PC's view can read differently, or none."""
     times = [(basis, _NOW + timedelta(seconds=offset)) for basis, offset in bases.items()]
     assert judgement.view_due(times, now=_NOW) == (None if due is None else _NOW + timedelta(seconds=due))
 
@@ -259,7 +253,6 @@ def _tc_case(change: dict[str, Any]) -> judgement.Execution:
     return judgement.tc_execution(surroundings, saved, occupancy)
 
 
-# The last column is the console's own rule about its connection to the server.
 @pytest.mark.parametrize(('change', 'state', 'reason', 'passes_in_web'), _TABLES['web_tc_execution'])
 def test_tc_execution_follows_the_contract_table(
     change: dict[str, Any],
@@ -267,7 +260,6 @@ def test_tc_execution_follows_the_contract_table(
     reason: str | None,
     passes_in_web: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
 ) -> None:
-    """Report the first blocking reason in the contract's order, otherwise a wait or ready."""
     execution = _tc_case(change)
     assert (execution.state, execution.reason) == (state, reason)
 
@@ -289,7 +281,6 @@ def test_review_readiness_is_judged_on_its_own(
     choice: tuple[judgement.WebProvider, str, judgement.Effort | None],
     expected: str,
 ) -> None:
-    """Hold review before any other condition and otherwise follow the execution order for the review role."""
     readiness = judgement.review_readiness(
         _surroundings(**surroundings), judgement.SavedChoice(*choice), dispatch_enabled=dispatch
     )
@@ -297,7 +288,6 @@ def test_review_readiness_is_judged_on_its_own(
 
 
 def test_an_installed_cli_without_a_version_stays_unknown() -> None:
-    """Treat an installation without a version as not yet known."""
     state = judgement.provider_state(_provider(version=None), current=True, enabled=True, revision=0)
     assert (state.installation, state.cli_version, state.models) == ('unknown', None, ())
 
@@ -314,7 +304,6 @@ def test_provider_reports_follow_the_contract_table(
     shown: list[str],
     reason: str | None,
 ) -> None:
-    """Show a role as unsupported only when a signed-in CLI says so, and block with the matching reason."""
     reported = ReportedProvider(
         provider='codex',
         installed=installed,
@@ -341,12 +330,10 @@ def test_a_view_change_is_signalled_as_the_contract_table_says(
     after: dict[str, Any],
     changed: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
 ) -> None:
-    """Compare what the screens show, ignoring the version and how recent an observation is."""
     digests = [view_digest(EnvironmentView.model_validate(view)) for view in (before, after)]
     assert (digests[0] != digests[1]) is changed
 
 
-# The last column is the effort fixed when a run is accepted.
 @pytest.mark.parametrize(('models', 'role', 'model_id', 'effort', 'outcome', '_frozen'), _TABLES['effort_selection'])
 def test_a_saved_effort_follows_the_contract_table(
     models: dict[str, Any],
@@ -356,7 +343,6 @@ def test_a_saved_effort_follows_the_contract_table(
     outcome: str,
     _frozen: str | None,
 ) -> None:
-    """Accept only a reported model for the role with a reported effort, or its default when one is reported."""
     try:
         value = BuiltinSettings.model_validate({'provider': 'codex', 'model': model_id, 'reasoningEffort': effort})
     except ValidationError:
@@ -380,7 +366,6 @@ def test_a_saved_effort_follows_the_contract_table(
 
 @pytest.mark.parametrize(
     ('dispatch', 'connection', 'tc_saved', 'review_saved', 'tc_supported', 'review_supported', '_before', 'recorded'),
-    # A record made earlier stays whatever holds now; the database tests cover that.
     [row for row in _TABLES['setup_completed'] if not row[6]],
 )
 def test_first_setup_follows_the_contract_table(
@@ -393,8 +378,6 @@ def test_first_setup_follows_the_contract_table(
     _before: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
     recorded: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
 ) -> None:
-    """Complete once the PC is connected and supports what is saved."""
-
     def choice(*, saved: bool, supported: bool) -> judgement.SavedChoice | None:
         return judgement.SavedChoice('codex', 'a' if supported else 'gone', None) if saved else None
 

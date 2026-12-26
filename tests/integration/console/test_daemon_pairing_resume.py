@@ -1,5 +1,3 @@
-"""Contract tables for saving the registration to resume and opening a pairing request."""
-
 from datetime import datetime, timedelta
 from hashlib import sha256
 from typing import TYPE_CHECKING
@@ -70,7 +68,6 @@ def _pairing(**values: object) -> DaemonPairing:
     return DaemonPairing(**(fields | values))
 
 
-# The contract resume_target table: the prepare value, the facts that hold, whether the target is saved.
 _RESUME_TARGET = [
     ('known_registration', {'same_controller', 'registration_exists', 'same_device_id'}, True),
     ('known_registration', {'registration_exists', 'same_device_id'}, False),
@@ -96,7 +93,6 @@ async def test_resume_target_is_saved_only_when_the_registration_is_found(
     facts: set[str],
     saved: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
 ) -> None:
-    """Save owner and generation together, or neither so that no account sees WRONG_OWNER."""
     other_id = await _member(isolated_db)
     previous_id = uuid4()
     completed = 'request_completed' in facts
@@ -180,7 +176,6 @@ async def test_opening_a_request_follows_the_contract_check_order(
     target_owner: str | None,
     answer: str,
 ) -> None:
-    """Answer NOT_FOUND before WRONG_OWNER and leave a refused request unchanged."""
     accounts = {'A': administrator, 'B': await _member(isolated_db)}
     owner_id = accounts[bound] if bound else None
     # A browser request records its account only when that account approves or cancels it.
@@ -237,7 +232,6 @@ async def test_cleanup_keeps_other_prepares_working_after_a_resume_reference(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Delete an expired previous request without blocking a later prepare."""
     async with client_for_console() as client:
         first = await prepare(client, clock, device_id='D-old')
         assert first.status_code == 201
@@ -259,7 +253,6 @@ async def test_resume_prepare_accepts_an_already_purgeable_previous_request(
     administrator: UUID,
     clock: list[datetime],
 ) -> None:
-    """Resolve resume references even when cleanup deletes the old request first."""
     async with client_for_console() as client:
         first = await prepare(client, clock, device_id='D-old')
         assert first.status_code == 201
@@ -279,7 +272,6 @@ async def test_resume_prepare_with_unstorable_device_epoch_shows_not_registered(
     clock: list[datetime],
     device_epoch: int,
 ) -> None:
-    """Treat an epoch outside the registration column range as no registration."""
     async with client_for_console() as client:
         prepared = await client.post(
             '/v1/registrations/prepare',

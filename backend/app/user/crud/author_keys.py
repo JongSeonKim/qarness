@@ -38,7 +38,7 @@ def insert_key(db: AsyncSession, key: AuthorKey) -> None:
 
 async def revoke_key(db: AsyncSession, key: AuthorKey, *, now: datetime) -> None:
     key.revoked_at = now
-    # Flush the revocation before a rotation inserts the next active key.
+    # Flush before inserting the replacement because the unique index allows one active key per account.
     await db.flush()
 
 

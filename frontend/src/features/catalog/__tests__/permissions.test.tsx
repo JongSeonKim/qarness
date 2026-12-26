@@ -332,7 +332,6 @@ test('늦게 읽은 접근 범위가 보낸 값과 같으면 새 선택과 초�
     await input.click(save)
     expect(await dialog.findByRole('alert')).toBeVisible()
     expect(save).toHaveFocus()
-    // 처음 보낸 값과 달리 체크를 다시 뺀다. 목록을 읽기 전 화면의 기준과 같은 값이다.
     await input.click(projectA)
     expect(projectA).not.toBeChecked()
   } finally {

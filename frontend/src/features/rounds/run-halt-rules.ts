@@ -1,4 +1,3 @@
-/** 실행 취소·중단·기록만 바꾸기 확인 창의 대상과 거절 문장이다. */
 import type { HaltKind } from '@/api/rounds'
 
 export interface HaltTarget {
@@ -23,7 +22,6 @@ export const haltRefusalCodes: Record<HaltKind, Set<string>> = {
   cleanup: new Set(['ATTEMPT_CHANGED', 'ALREADY_ENDED', 'USE_STOP']),
 }
 
-/** 거절 종류와 그릴 때의 판정·중단 요청 유무로 문장과 색을 고른다. */
 export function haltRefusal(
   kind: HaltKind,
   code: string,

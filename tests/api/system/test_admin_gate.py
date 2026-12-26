@@ -42,8 +42,6 @@ async def test_entry_gate_contract_vectors(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    """Exercise each admin gate contract vector through the assembled HTTP application."""
-
     def include_routers(app: FastAPI) -> None:
         def delegated_api() -> Response:
             return Response(status_code=202)
@@ -105,7 +103,6 @@ def _assert_gate_body(response: httpx.Response, method: str, path: str, body: st
 async def test_entry_gate_is_bounded_and_refusals_are_traced(
     fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Acquire a request slot before checking the instance and log the refusal with its request ID."""
     entered = asyncio.Event()
     release = asyncio.Event()
 

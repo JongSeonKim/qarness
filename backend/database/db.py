@@ -78,7 +78,6 @@ async def begin_read_snapshot(session: AsyncSession) -> None:
 
 
 async def begin_autocommit(session: AsyncSession) -> None:
-    """Run each statement of this session on its own, with no transaction around it."""
     await session.connection(execution_options={'isolation_level': 'AUTOCOMMIT'})
 
 
@@ -98,7 +97,7 @@ async def request_transaction(sessions: async_sessionmaker[AsyncSession]) -> Asy
 
 
 async def get_read_db(sessions: CurrentSessionFactory) -> AsyncGenerator[AsyncSession]:
-    """Read one screen from a single PostgreSQL snapshot, after login activity has committed."""
+    # Keep authorization and response data in one snapshot so a concurrent write cannot separate them.
     async with request_transaction(sessions) as session:
         await begin_read_snapshot(session)
         yield session
@@ -109,13 +108,8 @@ CurrentReadSession = Annotated[AsyncSession, Depends(get_read_db, scope='functio
 
 @asynccontextmanager
 async def session_transaction(db: AsyncSession) -> AsyncGenerator[AsyncSession]:
-    """Commit the block's writes, or roll them back when it raises, before the caller goes on.
-
-    A commit that has started runs to its end even when the request is cancelled meanwhile, and the
-    cancellation propagates afterwards. Side effects registered with ``undo_if_rolled_back`` follow the commit's
-    outcome: kept when it committed, undone when PostgreSQL refused it, and kept when the outcome is unknown,
-    such as when the connection was lost under the COMMIT. The block raises in the last two cases.
-    """
+    # Wait for COMMIT before rollback cleanup, even on cancellation. A lost reply may hide a committed
+    # evidence row that still needs the uploaded object.
     try:
         yield db
         await run_to_completion(_commit(db))
@@ -125,11 +119,7 @@ async def session_transaction(db: AsyncSession) -> AsyncGenerator[AsyncSession]:
 
 
 async def _commit(db: AsyncSession) -> None:
-    """Commit, keeping the transaction's side effects when the commit fails without PostgreSQL refusing it.
-
-    Decided inside the step that runs to completion: a caller cancelled meanwhile receives the cancellation,
-    not this error, and must not have to guess the outcome from it.
-    """
+    # Decide cleanup inside the shielded step because a cancelled caller never sees the commit error.
     try:
         await db.commit()
     except BaseException as exc:
@@ -138,7 +128,7 @@ async def _commit(db: AsyncSession) -> None:
         raise
 
 
-# A test run's own sessions never reach the development database.
+# Use the test database even for sessions created outside FastAPI dependency overrides.
 SQLALCHEMY_DATABASE_URL = create_database_url(unittest=os.environ.get('TEST_ENV') == 'true')
 async_engine = create_database_async_engine(SQLALCHEMY_DATABASE_URL)
 async_db_session = create_database_async_session(async_engine)

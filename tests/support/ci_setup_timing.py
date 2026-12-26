@@ -1,5 +1,3 @@
-"""Record pytest setup phases in the current GitHub Actions step summary."""
-
 import os
 import time
 
@@ -29,7 +27,6 @@ def _write(summary: Path, message: str) -> None:
 
 @contextmanager
 def setup_phase(name: str) -> Generator[None]:
-    """Record entry and completion without handling the operation's exception."""
     target = os.environ.get('GITHUB_STEP_SUMMARY')
     if not target:
         yield

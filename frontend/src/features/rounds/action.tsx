@@ -51,7 +51,6 @@ export function RoundAction(props: Props) {
   useEffect(() => {
     const ids = resultToasts.current
     return () => {
-      // 창을 닫은 뒤에도 안내를 두고, 회차를 떠날 때 이 안내만 거둔다.
       for (const id of ids) toast.dismiss(id)
       ids.clear()
     }

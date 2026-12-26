@@ -1,8 +1,4 @@
-"""Tell listeners which tables a committed transaction wrote.
-
-Writes are noted as a session flushes or executes them and reported once its outermost transaction commits, so a
-rolled back write is never reported. Raw ``text()`` statements are not noted.
-"""
+# Raw SQL writes lack the table metadata used here, so callers cannot rely on them to wake listeners.
 
 from typing import TYPE_CHECKING
 
@@ -22,10 +18,7 @@ _listeners: set[Listener] = set()
 
 
 def watch(listener: Listener) -> Callable[[], None]:
-    """Call ``listener`` with the written table names after each commit, until the returned function is called.
-
-    The listener runs inside the commit, so it must not use a database session or block.
-    """
+    # Listeners run inside the commit and must neither block nor start database work.
     _listeners.add(listener)
 
     def stop() -> None:

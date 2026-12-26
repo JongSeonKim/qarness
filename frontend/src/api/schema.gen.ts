@@ -1327,10 +1327,7 @@ export interface components {
              */
             email: string;
         };
-        /**
-         * Assignment
-         * @description The PC the run was given to and the profile it was asked to use, as recorded then.
-         */
+        /** Assignment */
         Assignment: {
             /** Deviceid */
             deviceId: string;
@@ -1533,10 +1530,7 @@ export interface components {
             /** Error */
             error?: components["schemas"]["ContractError"];
         };
-        /**
-         * BuiltinSettings
-         * @description The whole editable value of a built-in profile. A null effort means the model's own default.
-         */
+        /** BuiltinSettings */
         BuiltinSettings: {
             /**
              * Provider
@@ -2189,10 +2183,7 @@ export interface components {
             /** Revision */
             revision: number;
         };
-        /**
-         * InboxChange
-         * @description One of the person's own marks on an item.
-         */
+        /** InboxChange */
         InboxChange: {
             /**
              * Read
@@ -2204,10 +2195,7 @@ export interface components {
             /** Completed */
             completed?: boolean;
         };
-        /**
-         * InboxItem
-         * @description The web words the title from the kind and the abort cause or notice code.
-         */
+        /** InboxItem */
         InboxItem: {
             /**
              * Itemid
@@ -2270,10 +2258,7 @@ export interface components {
             /** Preview */
             preview: components["schemas"]["InboxItem"][];
         };
-        /**
-         * InboxTarget
-         * @description The parts of what an item points at, which the web puts into one line.
-         */
+        /** InboxTarget */
         InboxTarget: {
             /** Roundno */
             roundNo?: number;
@@ -2427,10 +2412,7 @@ export interface components {
             /** Defaulteffort */
             defaultEffort: ("low" | "medium" | "high" | "xhigh") | null;
         };
-        /**
-         * MyProfiles
-         * @description The reader's own choices for a round; a role without one is null.
-         */
+        /** MyProfiles */
         MyProfiles: {
             /** Tc */
             tc: string | null;
@@ -2534,10 +2516,7 @@ export interface components {
              */
             connection: "connected" | "unconfirmed" | "offline" | "update_required" | "reconnect_required" | "disconnected";
         };
-        /**
-         * ProfileChoices
-         * @description The added profile to run each role with; a role left out or null uses its built-in default.
-         */
+        /** ProfileChoices */
         ProfileChoices: {
             /** Tc */
             tc?: string | null;
@@ -2580,10 +2559,7 @@ export interface components {
             /** Revision */
             revision: number;
         };
-        /**
-         * ProfileSnapshot
-         * @description The profile as requested when the run was accepted. The observed model is recorded separately.
-         */
+        /** ProfileSnapshot */
         ProfileSnapshot: {
             /**
              * Profileid
@@ -3087,10 +3063,7 @@ export interface components {
         };
         /** @enum {string} */
         RoundPhase: "in_progress" | "awaiting_review" | "finalized";
-        /**
-         * RoundSummary
-         * @description The cases of a round counted by the newest attempt of each.
-         */
+        /** RoundSummary */
         RoundSummary: {
             /** Waiting */
             waiting: number;
@@ -3308,12 +3281,7 @@ export interface components {
              */
             reviewReadiness?: "ready" | "review_held" | "unknown" | "provider_disabled" | "provider_not_installed" | "login_required" | "role_unsupported" | "model_unavailable" | "effort_unsupported";
         };
-        /**
-         * SeenProfiles
-         * @description The profiles the confirmation showed; a role left out is not compared.
-         *
-         *     A null review is the built-in review profile with no model.
-         */
+        /** SeenProfiles */
         SeenProfiles: {
             tc: components["schemas"]["ProfileRef"];
             review?: components["schemas"]["ProfileRef"] | null;
@@ -3325,10 +3293,7 @@ export interface components {
             /** Total */
             total: number;
         };
-        /**
-         * SlotWait
-         * @description Which limit a queued job waits for, judged with the profile frozen for it.
-         */
+        /** SlotWait */
         SlotWait: {
             provider: components["schemas"]["Provider"];
             /**

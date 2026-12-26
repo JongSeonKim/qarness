@@ -36,7 +36,6 @@ pytestmark = pytest.mark.integration
 async def test_project_prefix_and_sut_references(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Protect the prefix, reserve a deleted prefix and store versioned SUT references without secrets."""
     admin = await issue_session_headers(isolated_db, administrator)
     secret_version = uuid4()
     monkeypatch.setattr(settings, 'SUT_SECRET_DIRECTORY', tmp_path)
@@ -142,7 +141,6 @@ async def test_project_prefix_and_sut_references(
 
 
 async def test_catalog_scope_and_revisions(administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]) -> None:
-    """Cross project boundaries with indistinguishable 404s and preserve historical step identities."""
     admin = await issue_session_headers(isolated_db, administrator)
     async with isolated_db.begin() as db:
         member_id = await add_human(db, email='builder@example.org', hashed_password='fixture', role='user')
@@ -259,7 +257,6 @@ async def test_catalog_scope_and_revisions(administrator: UUID, isolated_db: asy
 async def test_disconnected_environment_has_no_current_or_required_version(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Omit connected-only versions from the initial environment response."""
     admin = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         response = await client.get(f'{API}/me/daemon', headers=admin)
@@ -276,7 +273,6 @@ async def test_managed_project_list_includes_default_target_urls(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Include managed target addresses without leaking references or retired projects."""
     admin = await issue_session_headers(isolated_db, administrator)
     secret_version = uuid4()
     monkeypatch.setattr(settings, 'SUT_SECRET_DIRECTORY', tmp_path)
@@ -353,7 +349,6 @@ async def test_managed_project_list_includes_default_target_urls(
 
 
 async def _count_queries(client: httpx.AsyncClient, url: str, headers: dict[str, str]) -> tuple[int, list[dict]]:
-    """Read a console URL while counting executed SQL statements."""
     from backend.database.db import async_engine
 
     statements: list[str] = []
@@ -373,7 +368,6 @@ async def _count_queries(client: httpx.AsyncClient, url: str, headers: dict[str,
 async def test_managed_project_list_query_count_is_constant(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Read target addresses in a fixed number of queries as the project count grows."""
     admin = await issue_session_headers(isolated_db, administrator)
 
     async with client_for_console() as client:
@@ -408,7 +402,6 @@ def _assert_catalog_lists(
     other_case_rows: list[dict],
     other_tool_rows: list[dict],
 ) -> None:
-    """Compare both project lists with fixture rows and stored timestamps."""
     revisions = fixture['revisions']
     tool_names = fixture['tool_names']
     assert [row['key'] for row in case_rows] == sorted(stored)
@@ -513,7 +506,6 @@ def _assert_list_categories(
 async def test_catalog_lists_follow_contract_fixture(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Serve fixture list rows with pinned tool names, project scope and database timestamps."""
     fixture = CASES['catalog_lists']
     admin = await issue_session_headers(isolated_db, administrator)
     revisions = fixture['revisions']
@@ -626,7 +618,6 @@ async def test_catalog_lists_follow_contract_fixture(
 async def test_catalog_case_updated_at_survives_unchanged_save_and_tool_edit(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Keep the stored TC revision timestamp across a no-op save and a referenced Tool edit."""
     admin = await issue_session_headers(isolated_db, administrator)
     tool_input = {
         'name': '검색',
@@ -686,7 +677,6 @@ async def test_catalog_case_updated_at_survives_unchanged_save_and_tool_edit(
 async def test_catalog_list_query_count_is_constant(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Read both catalog lists in a fixed number of queries as the item count grows."""
     admin = await issue_session_headers(isolated_db, administrator)
     tool_input = {
         'name': '검색',

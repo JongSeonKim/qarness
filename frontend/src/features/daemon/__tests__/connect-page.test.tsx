@@ -72,7 +72,6 @@ function showRoute(path: string, { tabUserSeed = user.id }: { tabUserSeed?: stri
   return renderRoute(path, new QueryClient({ defaultOptions: { queries: { retry: false } } }))
 }
 
-/** 콜백 폼 전송을 모은다. 시험이 끝나면 되돌린다. */
 function captureForms() {
   const forms: { action: string; method: string; target: string; fields: Record<string, string> }[] = []
   const submit = vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
@@ -509,7 +508,6 @@ test('이미 처리한 요청을 승인하면 실패로 보이지 않고 다시 
   )
   showRoute(`/daemon/connect?request=${requestId}`)
   fireEvent.click(await screen.findByRole('button', { name: '연결' }))
-  // 다시 읽는 동안에는 확인 화면이 남는다. 실패로 처리하면 그 위에 오류 안내가 뜬다.
   await reread.started
   await act(() => new Promise((resolve) => setTimeout(resolve, 0)))
   expect(screen.getByRole('button', { name: '연결' })).toBeVisible()
@@ -1133,12 +1131,10 @@ test('다른 계정의 PC인 요청에서 계정을 바꾸면 같은 요청 주�
   expect(await screen.findByText('이 PC를 연결할까요?')).toBeVisible()
 })
 
-/** 확인을 건너뛸 수 있는 다시 로그인 요청이다. */
 const unasked = prompt({ kind: 'resume', generation: 3, autoApprove: true })
 const signingIn = '모의 · default에서 다시 로그인하는 중입니다'
 const approvedResult = { phase: 'approved', callback: { action: callbackAction, fields: { state: 's', code: 'c' } } }
 
-/** 승인 요청의 본문을 모으고 `answer`로 답한다. */
 function approvals(answer: () => Response | Promise<Response>) {
   const bodies: unknown[] = []
   server.use(
@@ -1251,7 +1247,6 @@ test.each([
 
 const turnOff = '연결은 끊겼지만 실행하던 작업이 계속 돌 수 있습니다.'
 
-/** 다른 PC로 바꾸는 요청을 PC가 로그인까지 마친 상태다. */
 function replaced(phase: 'connecting' | 'activated' | 'reconnect_required') {
   return progress({
     phase,
@@ -1443,7 +1438,6 @@ test('끝난 요청의 주소를 다시 열면 화면만 옮기고 연결 알림
   await waitFor(() => expect(bodies).toHaveLength(1))
   approving.view.unmount()
 
-  // 콜백에서 돌아온 새 문서가 곧바로 연결 완료를 읽는다.
   finished = true
   const returned = showRoute(`/daemon/connect?request=${requestId}`)
   expect(await screen.findByText('PC가 연결됐습니다.')).toBeVisible()
@@ -1453,7 +1447,6 @@ test('끝난 요청의 주소를 다시 열면 화면만 옮기고 연결 알림
     toast.dismiss()
   })
 
-  // 같은 탭에서 다시 열고, 저장소가 빈 새 탭처럼 한 번 더 연다.
   for (const newTab of [false, true]) {
     if (newTab) sessionStorage.clear()
     const again = showRoute(`/daemon/connect?request=${requestId}`)

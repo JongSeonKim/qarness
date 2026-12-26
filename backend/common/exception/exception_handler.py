@@ -67,16 +67,6 @@ async def database_failure_handler(request: Request, exc: DatabaseOperationError
 
 
 def _get_exception_code(status_code: int) -> int:
-    """
-    Get return status code (available status codes based on RFC definition)
-
-    `python status code standard support <https://github.com/python/cpython/blob/6e3cc72afeaee2532b4327776501eb8234ac787b/Lib/http/__init__.py#L7>`__
-
-    `IANA status code registration table <https://www.iana.org/assignments/http-status-codes/http-status-codes.xhtml>`__
-
-    :param status_code: HTTP status code
-    :return:
-    """
     try:
         STATUS_PHRASES[status_code]
     except Exception:
@@ -86,10 +76,6 @@ def _get_exception_code(status_code: int) -> int:
 
 
 def _validation_exception_handler() -> JSONResponse:
-    """
-    Data validation exception handling
-
-    """
     return MsgSpecJSONResponse(
         status_code=StandardResponseCode.HTTP_422,
         content=error_envelope(
@@ -101,14 +87,7 @@ def _validation_exception_handler() -> JSONResponse:
 
 
 async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
-    """
-    Global HTTP exception handling
-
-    :param request: FastAPI request object
-    :param exc: HTTP exception
-    :return:
-    """
-    # Production masks only the message; the code stays the status the client receives.
+    # HTTPException.detail can contain request data, so use a fixed message.
     if uses_v1_contract(request.scope) and exc.status_code in (404, 405):
         return _plain_error(
             'invalid_request',
@@ -129,13 +108,6 @@ async def fastapi_validation_exception_handler(
     request: Request,
     exc: RequestValidationError,
 ) -> JSONResponse:
-    """
-    FastAPI data validation exception handling
-
-    :param request: FastAPI request object
-    :param exc: Validation exception
-    :return:
-    """
     if uses_v1_contract(request.scope):
         return _plain_error('invalid_request', retryable=False, status_code=400)
     if uses_console_contract(request.scope, getattr(request.app.state, 'contract_prefixes', ())):
@@ -147,26 +119,12 @@ async def pydantic_validation_exception_handler(
     request: Request,
     exc: ValidationError,
 ) -> JSONResponse:
-    """
-    Pydantic data validation exception handling
-
-    :param request: Request object
-    :param exc: Validation exception
-    :return:
-    """
     if uses_v1_contract(request.scope):
         return _plain_error('invalid_request', retryable=False, status_code=400)
     return _validation_exception_handler()
 
 
 async def assertion_error_handler(request: Request, exc: AssertionError) -> JSONResponse:
-    """
-    Assertion error handling
-
-    :param request: FastAPI request object
-    :param exc: Assertion error
-    :return:
-    """
     return MsgSpecJSONResponse(
         status_code=StandardResponseCode.HTTP_500,
         content=error_envelope(
@@ -178,16 +136,7 @@ async def assertion_error_handler(request: Request, exc: AssertionError) -> JSON
 
 
 async def server_error_handler(request: Request, exc: Exception) -> Response:
-    """
-    Answer an exception that no routed handler caught.
-
-    Starlette keeps a single handler for `Exception` and status 500 and runs it in
-    `ServerErrorMiddleware`, outside every user middleware, and answers the generic 500 envelope.
-
-    :param request: FastAPI request object
-    :param exc: Uncaught exception
-    :return:
-    """
+    # Starlette runs the 500 handler outside user middleware, so the response needs its own CORS and cache headers.
     response = MsgSpecJSONResponse(
         status_code=StandardResponseCode.HTTP_500,
         content=error_envelope(
@@ -204,34 +153,23 @@ async def server_error_handler(request: Request, exc: Exception) -> Response:
 
 
 def _add_cors_headers(request: Request, response: Response) -> None:
-    """
-    Add CORS headers to an error response answered outside the CORS middleware, so a browser can read its body.
-
-    :param request: FastAPI request object
-    :param response: Error response built by the handler
-    :return:
-    """
     origin = request.headers.get('origin')
     if not origin:
         return
-    # Instantiate CORSMiddleware just to reuse its header-logic helpers.
     cors = CORSMiddleware(app=request.app, **cors_options(select_cors_policy()))
     response.headers.update(cors.simple_headers)
 
-    # Credential-aware origin handling: when credentials (cookies) are
-    # present, `Access-Control-Allow-Origin` cannot be `*`.
+    # Browsers reject a wildcard origin on credentialed responses.
     has_cookie = 'cookie' in request.headers
     if cors.allow_all_origins and has_cookie:
-        # Replace the wildcard with the actual request origin.
         response.headers['Access-Control-Allow-Origin'] = origin
     elif not cors.allow_all_origins and cors.is_allowed_origin(origin=origin):
-        # Echo the allowed origin and add Vary so caches respect it.
+        # Caches must distinguish responses for different origins.
         response.headers['Access-Control-Allow-Origin'] = origin
         response.headers.add_vary_header('Origin')
 
 
 def register_exception(app: FastAPI) -> None:
-    """Register global exception handlers on the FastAPI app."""
     # Starlette types every handler against Exception and dispatches by the registered class.
     app.add_exception_handler(ContractFailureError, contract_failure_handler)  # ty: ignore[invalid-argument-type]
     app.add_exception_handler(DatabaseOperationError, database_failure_handler)  # ty: ignore[invalid-argument-type]

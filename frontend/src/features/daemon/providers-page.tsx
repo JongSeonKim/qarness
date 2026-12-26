@@ -25,7 +25,7 @@ const dialogOfflineId = 'provider-confirm-offline'
 const inUse = '참조 중인 작업이 있어 끌 수 없습니다. 작업이 끝난 뒤 다시 시도하세요.'
 const changed = '상태가 바뀌었습니다. 내용을 확인하고 다시 눌러 주세요.'
 
-/** 사용자가 끄기를 누를 때 본 값이다. 서버는 이 값이 지금과 같을 때만 끈다. */
+// 확인 창을 연 사이 대상이 바뀌면 서버가 거절할 수 있도록 처음 본 값을 보낸다.
 interface Confirmation {
   provider: ProviderName
   deviceId: string
@@ -33,7 +33,6 @@ interface Confirmation {
   revision: number
   affected: Role[]
   message: string | null
-  /** 참조 중인 작업이 있어 거절됐다. 다시 누를 수 없다. */
   refused: boolean
 }
 
@@ -63,7 +62,6 @@ function summary(provider: ProviderView) {
   if (provider.login === 'login_required') return '로그인 필요'
   if (provider.login === 'unknown') return `${provider.cliVersion} · 로그인 확인할 수 없음`
   if (!provider.enabled) return `${provider.cliVersion} · 프로바이더가 꺼져 있습니다`
-  // 상세의 「사용 가능한 모델」과 같은, 고를 수 있는 모델의 수다.
   return `${provider.cliVersion} · 모델 ${modelOptions(provider, ['tc', 'review']).length}개`
 }
 
@@ -112,7 +110,6 @@ function Providers({ view, selected }: { view: EnvironmentView; selected?: strin
         setDialog(null)
         toast(`${providerLabels[id]} 사용이 이미 ${enabled ? '켜져' : '꺼져'} 있습니다.`)
       } else if (latest?.deviceId && !enabled && latest.providers[id].enabled) {
-        // 끄려던 대상이 바뀌었으면 다시 읽은 값으로 다시 확인한다.
         setDialog(confirmationOf(latest, id, message))
       } else if (fromDialog && !latest) {
         setDialog({ ...target, message })

@@ -13,7 +13,6 @@ if TYPE_CHECKING:
 
 
 async def step_criteria(db: AsyncSession, run_id: UUID) -> dict[str, int]:
-    """The evidence criteria revision of every step of the run."""
     query = select(RunStep.step_id, RunStep.criteria_version).where(RunStep.run_id == run_id)
     return {row.step_id: row.criteria_version for row in await db.execute(query)}
 

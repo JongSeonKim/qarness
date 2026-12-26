@@ -11,21 +11,11 @@ if TYPE_CHECKING:
 
 
 class AccessMiddleware:
-    """Access Log Middleware"""
-
     def __init__(self, app: ASGIApp, *, external_io_paths: frozenset[str] = frozenset()) -> None:
         self.app = app
         self.external_io_patterns = tuple(compile_path(path)[0] for path in external_io_paths)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        """
-        Log request starts and completion of external I/O requests.
-
-        :param scope: ASGI connection scope
-        :param receive: ASGI receive channel
-        :param send: ASGI send channel
-        :return:
-        """
         if scope['type'] != 'http':
             await self.app(scope, receive, send)
             return

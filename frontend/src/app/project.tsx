@@ -159,7 +159,6 @@ export function ProjectProvider({ user, children }: { user: CurrentUser; childre
     previousListRoute.current = listRoute
   }, [client, listRoute, missingProject, refetch, user.id])
 
-  // 권한이나 프로젝트 접근이 바뀐 것을 거절된 조회로 알게 되면 세션과 프로젝트 목록도 바로 다시 읽는다.
   useEffect(
     () =>
       client.getQueryCache().subscribe((event) => {
@@ -176,14 +175,14 @@ export function ProjectProvider({ user, children }: { user: CurrentUser; childre
     [client, user.id],
   )
 
-  // 접근 범위가 줄어도 개인 순번은 늘지 않는다. 빠진 프로젝트가 있으면 그 작업을 센 합계를 지우고 세션도 다시 읽는다.
+  // 접근 범위가 줄어도 개인 순번은 늘지 않아 신호만 기다리면 이전 합계가 남는다.
   const listed = useRef(projects)
   useEffect(() => {
     if (!projects) return
     const lost = listed.current?.some((before) => !projects.some((item) => item.id === before.id))
     listed.current = projects
     if (!lost) return
-    // 접근이 빠지기 전에 보낸 세션 조회의 답은 쓰지 않는다.
+    // 진행 중인 조회는 접근 권한을 잃기 전의 세션을 돌려줄 수 있다.
     recheckSession(client, { cancelRefetch: true })
     void client.resetQueries({ queryKey: ['workload', user.id] })
   }, [client, projects, user.id])

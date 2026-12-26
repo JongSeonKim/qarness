@@ -6,7 +6,6 @@ import { Button } from '@/ui/button'
 import { lockedButtonClass } from '@/ui/form'
 import { Input } from '@/ui/input'
 
-/** 칸 밖의 보기 버튼으로 글자를 확인하는 암호 칸. 폼을 보내거나 초기화할 때, 칸이 잠길 때, 페이지를 떠날 때 다시 가린다. */
 export function PasswordField({
   label,
   ...props

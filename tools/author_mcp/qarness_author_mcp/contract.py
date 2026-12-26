@@ -65,7 +65,6 @@ def _project(value: object, shape: dict) -> object:
 
 
 def _named_once(name: str, data: dict) -> bool:
-    """Each category ID has one name, and a TC body names exactly the IDs it selects."""
     if name == 'tc_category_list':
         return len({item['id'].lower() for item in data['items']}) == len(data['items'])
     if name not in ('tc_get', 'tc_list'):

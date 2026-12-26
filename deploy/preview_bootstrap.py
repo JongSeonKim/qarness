@@ -1,5 +1,3 @@
-"""Initialize the preview through its image and verify the HTTPS console."""
-
 import json
 import re
 import tomllib
@@ -30,8 +28,7 @@ API = '/api/v1/console'
 STARTUP_SECONDS = 90
 TRANSIENT_STATUSES = {408, 502, 503, 504}
 
-# Only the in-container Python process sees the secrets. In particular, changing
-# sys.argv does not change the process arguments exposed by Docker or the host.
+# Pass secrets over stdin because Docker and the host can expose process arguments even if Python rewrites sys.argv.
 ADMIN_SCRIPT = """
 import io
 import json
@@ -212,7 +209,7 @@ class LocalImage:
                     process.stdin.flush()
                     yield origin, tls
                 finally:
-                    # Close the attach client before removing the container in the enclosing context.
+                    # The enclosing context removes the container, so finish detaching the client here.
                     with suppress(Exception):
                         if process.stdin is not None:
                             process.stdin.close()

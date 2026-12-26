@@ -29,7 +29,6 @@ const done = runRound({
   },
 })
 
-/** 서버처럼 검색과 상태로 거른다. `rows`를 바꾸면 다음 조회부터 새 값을 보낸다. */
 function list(rows: () => RoundView[], asked: string[] = [], delay?: (filter: string | null) => Promise<void>) {
   return http.get(endpoint(`/projects/${project.id}/execution-view`), async ({ request }) => {
     const params = new URL(request.url).searchParams
@@ -134,7 +133,6 @@ test('남긴 행은 새 값을 읽는 동안 마지막으로 본 값을 보이�
     rows = [next]
     roundChanged(project.id, running.roundId)
   }
-  /** 필터 없는 응답을 잡아 둔 채 행을 필터에서 벗어나게 한다. */
   const leave = async () => {
     held = new Promise<void>((resolve) => (release = resolve))
     const reads = () => asked.filter((query) => !query.includes('filter')).length
@@ -150,7 +148,6 @@ test('남긴 행은 새 값을 읽는 동안 마지막으로 본 값을 보이�
   act(() => release())
   await waitFor(() => expect(line('실행 끝남')).toBeVisible())
 
-  // 다시 실행해 돌아온 뒤 또 벗어나도, 앞서 읽어 둔 필터 없는 값을 쓰지 않는다.
   change(counted({ running: 1 }))
   await waitFor(() => expect(line('실행 중 1')).toBeVisible())
   await leave()

@@ -9,7 +9,6 @@ pytestmark = pytest.mark.unit
 
 
 def test_write_row_locks_use_no_key_update() -> None:
-    """Use PostgreSQL's weaker writer lock and limit it to the requested table in a join."""
     metadata = MetaData()
     parent = Table('parent', metadata, Column('id', Integer, primary_key=True))
     child = Table('child', metadata, Column('parent_id', ForeignKey('parent.id')))

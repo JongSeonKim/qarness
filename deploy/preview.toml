@@ -1,4 +1,4 @@
-# Public values shared by the preview command and Fly's environment.
+# Fly and the preview command share this file. Keep secrets out of it.
 app = "qarness-preview"
 primary_region = "nrt"
 kill_signal = "SIGTERM"

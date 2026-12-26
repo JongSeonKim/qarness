@@ -1,4 +1,3 @@
-// 받은 일 화면이다. 왼쪽은 탭과 목록, 오른쪽은 연 항목의 상세다. 폭이 좁으면 상세가 목록을 덮는다.
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { cn } from 'cn'
@@ -33,7 +32,6 @@ const emptyTitles: Record<InboxTab, string> = {
 
 type Mark = Pick<InboxChange, 'snoozed' | 'completed'>
 
-/** 세션이 끝났거나 탭의 계정이 바뀌어 거절됐다. */
 function isSessionLost(error: unknown, user: string) {
   return (
     isSessionExpired(error) ||
@@ -42,7 +40,6 @@ function isSessionLost(error: unknown, user: string) {
   )
 }
 
-/** 바꾼 뒤와 바꾸지 못한 때의 안내, 되돌리는 값이다. */
 function moved(change: Mark): { message: string; failure: string; undo: Mark } {
   if (change.completed)
     return { message: '완료했습니다.', failure: '완료하지 못했습니다. 다시 시도하세요.', undo: { completed: false } }
@@ -55,7 +52,6 @@ function moved(change: Mark): { message: string; failure: string; undo: Mark } {
       }
 }
 
-/** 그려진 뒤에 초점을 둘 곳이다. 상세 제목은 항목을 읽을 때까지 기다리고, 없는 행은 화면 제목이 대신한다. */
 type Wanted = 'title' | 'detail' | { row: string }
 
 export function InboxScreen({
@@ -68,7 +64,6 @@ export function InboxScreen({
   user: string
   project: ProjectView
   tab: InboxTab
-  /** 주소의 연 항목이다. 읽은 목록에 없으면 상세를 열지 않는다. */
   itemId: string | undefined
   refused: (error: unknown) => ReactNode
 }) {
@@ -80,11 +75,10 @@ export function InboxScreen({
   const items = list?.items ?? []
 
   const found = items.find((item) => item.itemId === itemId)
-  // 다시 읽은 목록에서 빠져도 연 상세는 남긴다.
   const [held, setHeld] = useState<InboxItem>()
   if (found && found !== held) setHeld(found)
   if (held && held.itemId !== itemId) setHeld(undefined)
-  /** 누른 사이에 해결됐다고 답받은 항목이다. 그 전에 읽은 목록보다 앞선다. */
+  // 누르는 사이 해결된 항목은 그보다 먼저 읽은 목록에 아직 남아 있을 수 있다.
   const [resolved, setResolved] = useState<InboxItem>()
   const selected = !itemId ? undefined : resolved?.itemId === itemId ? resolved : (found ?? held)
 
@@ -92,7 +86,6 @@ export function InboxScreen({
   const detailTitle = useRef<HTMLHeadingElement>(null)
   const rows = useRef(new Map<string, HTMLAnchorElement>())
   const wanted = useRef<Wanted>(null)
-  /** 저장한 뒤 상세를 닫을 때 연 행 대신 초점을 둘 곳이다. */
   const afterClose = useRef<Wanted>(null)
   const [, setFocusRequest] = useState(0)
   function focusLater(target: Wanted) {
@@ -104,7 +97,6 @@ export function InboxScreen({
   useLayoutEffect(() => {
     const before = previous.current
     previous.current = { tab, itemId }
-    // 탭을 옮기면 초점은 누른 탭에 둔다.
     if (before.tab !== tab) wanted.current = null
     else if (before.itemId === itemId) return
     else if (itemId) wanted.current = 'detail'
@@ -128,7 +120,6 @@ export function InboxScreen({
 
   const search = (item?: string) => ({ tab: urlTab, item })
   const close = () => void navigate({ to: '/inbox', search: search(), resetScroll: false })
-  /** 저장한 항목의 상세를 닫고 화면 제목으로 간다. */
   function drop() {
     afterClose.current = 'title'
     void navigate({ to: '/inbox', search: search(), replace: true, resetScroll: false })
@@ -146,11 +137,10 @@ export function InboxScreen({
     return () => document.removeEventListener('keydown', escape)
   }, [panelOpen])
 
-  /** 다른 탭의 값과 건수도 바뀌어, 저장한 뒤에 시작한 조회로 모두 다시 읽는다. */
+  // 저장하면 다른 탭의 건수도 바뀌므로 현재 탭만 갱신하면 목록과 건수가 어긋난다.
   const reload = () => client.invalidateQueries({ queryKey: inboxKey(user, project.id) })
   const reread = () => void reloadSession().catch(() => null)
 
-  // 연 항목은 읽은 것으로 표시한다. 실패는 알리지 않고, 접근을 잃은 것만 화면에 반영한다.
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set())
   const marked = useRef(new Set<string>())
   const unreadId = selected?.unread ? selected.itemId : undefined
@@ -179,7 +169,6 @@ export function InboxScreen({
     shownTab.current = tab
   })
   const mounted = useRef(false)
-  /** 「되돌리기」 안내는 늘 하나다. */
   const undoToast = useRef<string | number>(undefined)
   const dismissUndo = () => {
     // ID 없이 부르면 모든 안내가 닫힌다.
@@ -190,7 +179,6 @@ export function InboxScreen({
     mounted.current = true
     return () => {
       mounted.current = false
-      // 화면을 벗어나거나 프로젝트를 바꾸면 앞 항목을 되돌리는 안내를 거둔다.
       leave()
     }
   }, [])
@@ -202,7 +190,6 @@ export function InboxScreen({
     toast(loginLostMessage)
     reread()
   }
-  /** 다시 읽은 받은 일이 접근 차단으로 바뀌었다. */
   const accessLost = () =>
     client
       .getQueryCache()
@@ -211,14 +198,11 @@ export function InboxScreen({
 
   const busy = useRef(false)
   const [pending, setPending] = useState(false)
-  /** 보낸 뒤의 처리다. */
   interface Outcome {
     done: () => void
-    /** 그 항목을 더 바꿀 수 없다는 답을 받았다. */
     settled?: () => void
     failed: () => void
   }
-  /** 보냈으면 true다. 앞 요청의 답을 기다리는 동안과 화면을 벗어난 뒤에는 보내지 않는다. */
   function send(id: string, change: Mark, { done, settled, failed }: Outcome) {
     if (!mounted.current || busy.current) return false
     if (tabUser() !== user) {
@@ -250,7 +234,6 @@ export function InboxScreen({
           settled?.()
           if (opened.current === id) drop()
           await reload()
-          // 프로젝트 접근을 잃었으면 접근 차단 화면이 알린다.
           if (mounted.current && !accessLost()) toast('더 이상 볼 수 없는 항목입니다.')
         } else failed()
       } finally {
@@ -268,11 +251,9 @@ export function InboxScreen({
       undoToast.current = toast(text, { action: <UndoButton undo={restore} icon={!failed} focused={focused} /> })
     }
     const restore = (button: HTMLElement, keyboard: boolean) => {
-      // 토스트는 안의 초점이 밖으로 나가면 들어오기 전 자리로 되돌린다. 먼저 빼 두어야 되돌린 행에 초점이 간다.
-      // 키보드로 누르면 실패할 수 있어 답이 올 때까지 둔다.
+      // 토스트가 초점을 되돌리므로 행으로 옮기기 전에 버튼에서 초점을 뺀다. 키보드 조작은 실패 시 재시도할 수 있도록 응답까지 기다린다.
       const release = () => button.blur()
       if (!keyboard) release()
-      /** 답을 기다리는 동안 초점이 있을 자리다. */
       const rest = document.activeElement
       const pressedTab = shownTab.current
       send(id, undo, {
@@ -485,7 +466,6 @@ function Row({
   unread: boolean
   search: { tab?: 'snoozed' | 'done'; item?: string }
   link: (node: HTMLAnchorElement | null) => void
-  /** 이미 연 항목을 다시 눌렀다. */
   reopen: () => void
 }) {
   return (

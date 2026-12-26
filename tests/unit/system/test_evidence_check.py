@@ -20,7 +20,6 @@ def _client(marker: str = _ID) -> Mock:
 
 
 async def test_success_is_reused_for_thirty_seconds() -> None:
-    """Read once inside the window and again when it ends."""
     now = 100.0
     client = _client()
     check = storage.EvidenceStorageCheck(client, 'bucket', _ID, clock=lambda: now)
@@ -36,7 +35,6 @@ async def test_success_is_reused_for_thirty_seconds() -> None:
 
 
 async def test_failure_is_not_remembered() -> None:
-    """Read again right after a failure and reuse only the recovery."""
     client = _client()
     recovered = client.get_object.side_effect
     client.get_object.side_effect = OSError
@@ -53,7 +51,6 @@ async def test_failure_is_not_remembered() -> None:
 
 
 async def test_fresh_read_replaces_the_remembered_result() -> None:
-    """Always read, extend the window on success and forget the success on failure."""
     now = 0.0
     client = _client()
     passing = client.get_object.side_effect
@@ -75,7 +72,6 @@ async def test_fresh_read_replaces_the_remembered_result() -> None:
 
 
 async def test_overlapping_calls_share_a_read_that_outlives_a_cancelled_waiter() -> None:
-    """Answer the remaining callers from the one read when another caller leaves."""
     started, release = threading.Event(), threading.Event()
 
     def read(**_kw: object) -> dict[str, BytesIO]:
@@ -100,7 +96,6 @@ async def test_overlapping_calls_share_a_read_that_outlives_a_cancelled_waiter()
 
 
 async def test_older_success_does_not_replace_a_newer_failure() -> None:
-    """Keep nothing when a read that started later has already failed."""
     started, release = threading.Event(), threading.Event()
 
     def slow_success(**_kw: object) -> dict[str, BytesIO]:
@@ -126,7 +121,6 @@ async def test_older_success_does_not_replace_a_newer_failure() -> None:
 
 
 async def test_call_after_a_newer_failure_does_not_join_an_older_read() -> None:
-    """Read again for a later caller while the earlier caller keeps waiting for its own read."""
     started, release = threading.Event(), threading.Event()
 
     def slow_success(**_kw: object) -> dict[str, BytesIO]:
@@ -156,7 +150,6 @@ async def test_call_after_a_newer_failure_does_not_join_an_older_read() -> None:
 
 
 async def test_success_belongs_to_one_client_bucket_and_instance() -> None:
-    """Check another bucket, instance ID or client by itself after one has passed."""
     client = _client()
     await storage.EvidenceStorageCheck(client, 'bucket', _ID)()
     await storage.EvidenceStorageCheck(client, 'other-bucket', _ID)()

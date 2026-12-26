@@ -1,5 +1,3 @@
-"""Contract tables copied from qarness-bmad and read by server tests."""
-
 from pathlib import Path
 from typing import Any
 

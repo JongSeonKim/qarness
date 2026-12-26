@@ -8,8 +8,6 @@ from backend.database.base import Base
 
 
 class InboxItem(Base):
-    """One thing delivered to one recipient, open until it is resolved or withdrawn."""
-
     __tablename__ = 'inbox_item'
     __table_args__ = (
         ForeignKeyConstraint(['project_id', 'round_id'], ['qa_round.project_id', 'qa_round.id']),
@@ -17,7 +15,6 @@ class InboxItem(Base):
             "kind IN ('judgment', 'proposal', 'execution_failed', 'review_failed', 'wait_stalled', 'notice')",
             name='ck_inbox_item_kind',
         ),
-        # Only a notice names its round and run itself; the other kinds find their target through the subject.
         CheckConstraint(
             "CASE WHEN kind = 'notice' THEN notice_code IS NOT NULL AND round_id IS NOT NULL "
             'ELSE num_nonnulls(notice_code, round_id, run_id) = 0 END',
@@ -54,8 +51,6 @@ class InboxItem(Base):
 
 
 class InboxState(Base):
-    """What the recipient did with an item."""
-
     __tablename__ = 'inbox_state'
     item_id: Mapped[UUID] = mapped_column(ForeignKey('inbox_item.id'), primary_key=True)
     recipient_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'), primary_key=True)

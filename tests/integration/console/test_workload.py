@@ -1,5 +1,3 @@
-"""The header chip's totals and job list, and the one signal of every change to what they show."""
-
 import asyncio
 import operator
 
@@ -140,7 +138,6 @@ async def _head(isolated_db: Factory, owner: UUID) -> tuple[int, int]:
 
 
 async def _one_signal[T](person: Person, isolated_db: Factory, impact: str, sending: Awaitable[T]) -> T:
-    """What is sent leaves exactly one signal, at the version the list then reports."""
     before = await _signals(isolated_db, person.owner_id)
     _, order = await _head(isolated_db, person.owner_id)
     answer = await sending
@@ -162,7 +159,6 @@ async def _no_signal[T](person: Person, isolated_db: Factory, sending: Awaitable
 
 
 def _observed(used: int, total: int, **providers: tuple[int, int] | None) -> Edit:
-    """Report this capacity; a provider left out reports none of its own."""
     names = {'claude': 'claude_code', 'codex': 'codex'}
 
     def edit(body: dict[str, Any]) -> None:
@@ -179,10 +175,6 @@ def _observed(used: int, total: int, **providers: tuple[int, int] | None) -> Edi
 
 
 async def _table_jobs(person: Person, project: UUID, isolated_db: Factory) -> tuple[dict[str, UUID], dict[int, UUID]]:
-    """Store the table's TC jobs: its projects by letter and its runs by job number.
-
-    ``a`` is the person who reads the list and ``b`` another member of the first project.
-    """
     other, seen = await other_member(person, project, isolated_db)
     rows = {
         name: sorted((row for row in _JOBS.values() if row[4] == name), key=operator.itemgetter(2)) for name in 'PQR'
@@ -226,7 +218,6 @@ async def test_the_list_holds_the_persons_own_open_work_in_readable_projects(
     waiting: int,
     slots: list[int] | None,
 ) -> None:
-    """Count the table's jobs by requester, readable project and phase."""
     project_ids, runs = await _table_jobs(person, project, isolated_db)
     async with person.sessions.begin() as db:
         await db.execute(
@@ -242,7 +233,6 @@ async def test_the_list_holds_the_persons_own_open_work_in_readable_projects(
     body = await _workload(person, view='jobs')
 
     shown = {row[0]: row for row in _JOBS.values() if row[4] in allowed and row[6] != 'hidden'}
-    # Each job is listed once, however many rows the table or its offers have for it.
     assert len(body['items']) == len(shown)
     assert {UUID(item['runId']): item['state'] for item in body['items']} == {
         runs[number]: row[6] for number, row in shown.items()
@@ -261,7 +251,6 @@ async def test_the_list_holds_the_persons_own_open_work_in_readable_projects(
 
 
 async def test_nothing_is_counted_for_someone_who_may_not_read_qa_work(person: Person, project: UUID) -> None:
-    """Answer with empty totals instead of the work."""
     await queued_world(person, project)
     async with person.sessions.begin() as db:
         db.add(AccountPermission(account_id=person.owner_id, code='console.qa.read', effect='deny'))
@@ -275,10 +264,8 @@ async def test_nothing_is_counted_for_someone_who_may_not_read_qa_work(person: P
 async def test_the_query_names_only_a_view_and_a_page_of_the_jobs(
     person: Person, query: dict[str, str], *, valid: bool
 ) -> None:
-    """Refuse an owner, project or device that the client names."""
     response = await _request(person, person.headers, **query)
 
-    # A well-formed page key that this server did not issue is refused like any other broken one.
     if valid and 'pageAfter' not in query:
         assert response.status_code == 200, response.text
     else:
@@ -289,7 +276,6 @@ async def test_the_query_names_only_a_view_and_a_page_of_the_jobs(
 async def test_each_step_of_a_run_is_signalled_once_at_the_listed_version(
     person: Person, project: UUID, isolated_db: Factory, ending: str
 ) -> None:
-    """Follow one run from acceptance to its end; repeated reports signal nothing."""
     world = await build_world(person, project)
 
     def control(op: str, body: dict[str, Any]) -> Awaitable[dict[str, Any]]:
@@ -333,7 +319,6 @@ async def test_each_step_of_a_run_is_signalled_once_at_the_listed_version(
         else:
             stopping = stop_run(person.client, person.headers, given['attempt_id'])
             assert (await _one_signal(person, isolated_db, 'detail', stopping)).status_code == 202
-            # A stop goes on being said while the files of the ended process are still coming.
             assert (await _no_signal(person, isolated_db, reported))['ok'] is True
             assert await _listed(person) == [('running', 'stopping')]
 
@@ -375,7 +360,6 @@ _LEAVING = {
 async def test_a_run_the_pc_no_longer_holds_is_signalled_to_the_closed_chip(
     person: Person, project: UUID, administrator: UUID, isolated_db: Factory, leaving: str
 ) -> None:
-    """Read the totals again on every way out of the reserved count."""
     world, given = await given_offer(person, project)
     await _reserve(person, isolated_db, given)
     listed, reordered = _LEAVING[leaving]
@@ -392,7 +376,6 @@ async def test_a_run_the_pc_no_longer_holds_is_signalled_to_the_closed_chip(
         cancelled = cancel_run(person.client, person.headers, run_id)
         assert (await _one_signal(person, isolated_db, 'summary', cancelled)).status_code == 200
     else:
-        # The person may no longer run QA work, and still reads it.
         await deny_permission(person)
         if leaving == 'start denied':
             answer = await _one_signal(person, isolated_db, 'summary', start_task(person, given))
@@ -423,7 +406,6 @@ async def test_disabling_the_account_signals_the_totals_of_what_its_pc_held(
 async def test_taking_back_an_offer_the_pc_never_reported_changes_only_the_details(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """An offered run that returns to the queue leaves every total as it is."""
     await given_offer(person, project)
     await deny_permission(person)
 
@@ -433,7 +415,6 @@ async def test_taking_back_an_offer_the_pc_never_reported_changes_only_the_detai
 
 
 async def test_cancelling_a_waiting_run_is_signalled_once(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Signal the work that left the list before the PC was offered it."""
     world = await queued_world(person, project)
     [(run_id, _, _)] = await world.runs()
     assert await _listed(person) == [('waiting', 'queued')]
@@ -452,7 +433,6 @@ async def test_a_change_of_the_pc_or_of_access_is_signalled_once(
     isolated_db: Factory,
     commit: Callable[[Person, UUID, UUID], Coroutine[Any, Any, Callable[[], Coroutine[Any, Any, None]]]],
 ) -> None:
-    """Signal the totals again when the PC or the readable projects change."""
     await queued_world(person, project)
     change = await commit(person, project, administrator)
 
@@ -462,7 +442,6 @@ async def test_a_change_of_the_pc_or_of_access_is_signalled_once(
 async def test_reassigning_an_administrator_signals_nothing_as_every_project_stays_readable(
     person: Person, project: UUID, administrator: UUID, isolated_db: Factory
 ) -> None:
-    """Assignments do not narrow what an administrator reads."""
     await queued_world(person, project)
     async with isolated_db.begin() as db:
         await db.execute(update(AccountRole).where(AccountRole.account_id == person.owner_id).values(role='admin'))
@@ -474,7 +453,6 @@ async def test_reassigning_an_administrator_signals_nothing_as_every_project_sta
 
 
 async def test_the_pc_is_signalled_only_for_slots_that_read_differently(person: Person, isolated_db: Factory) -> None:
-    """Compare each heartbeat with the slots shown before it."""
     await person.report(_observed(1, 3, claude=(1, 2), codex=(0, 1)))
     statements: list[str] = []
 
@@ -491,7 +469,6 @@ async def test_the_pc_is_signalled_only_for_slots_that_read_differently(person: 
 
     busier = person.report(_observed(2, 3, claude=(1, 2), codex=(1, 1)))
     await _one_signal(person, isolated_db, 'summary', busier)
-    # The total stays, and only which subscription holds the slots differs.
     moved = person.report(_observed(2, 3, claude=(2, 2), codex=(0, 1)))
     await _one_signal(person, isolated_db, 'summary', moved)
     signed_out = person.report(_observed(2, 3, claude=(2, 2), codex=(0, 1)), login_expired('codex'))
@@ -506,7 +483,6 @@ async def test_the_pc_is_signalled_only_for_slots_that_read_differently(person: 
 
 
 async def _queued_for(person: Person, project: UUID, provider: str) -> None:
-    """Queue one run whose frozen TC profile is of this provider."""
     world = await build_world(person, project)
     async with person.sessions.begin() as db:
         await accounts.update_profile(
@@ -526,7 +502,6 @@ async def test_waiting_for_a_slot_says_which_limit_is_reached(
     reason: str | None,
     scope: str | None,
 ) -> None:
-    """Judge the PC's and the frozen provider's limits from one observation."""
     await _queued_for(person, project, provider)
     async with isolated_db.begin() as db:
         await db.execute(update(run_model.Job).values(wait_reason=reason))
@@ -549,7 +524,6 @@ async def test_waiting_for_a_slot_says_which_limit_is_reached(
 async def test_waiting_for_the_pc_to_be_ready_names_the_frozen_provider(
     person: Person, project: UUID, isolated_db: Factory, provider: str
 ) -> None:
-    """Name the provider the attempt was accepted with."""
     await _queued_for(person, project, provider)
     async with isolated_db.begin() as db:
         await db.execute(update(run_model.Job).values(wait_reason='not_ready'))
@@ -568,7 +542,6 @@ async def test_a_page_key_fits_only_what_it_was_issued_under(
     changed: list[str],
     status: int,
 ) -> None:
-    """Refuse a key once its session, access, PC or list order differs."""
     monkeypatch.setattr(console_workload, 'PAGE_SIZE', 1)
     world = await build_world(person, project, case_count=3)
     await accept_runs(world, 2)
@@ -609,7 +582,6 @@ async def test_a_page_key_fits_only_what_it_was_issued_under(
 async def test_sixty_jobs_are_read_in_two_pages_with_the_queries_of_one(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Read names for a whole page at once, and count every job beyond it."""
     world = await build_world(person, project, case_count=60)
     await accept_runs(world)
 
@@ -634,7 +606,6 @@ async def test_sixty_jobs_are_read_in_two_pages_with_the_queries_of_one(
 async def test_the_totals_counted_in_the_database_agree_with_the_listed_phases(
     person: Person, project: UUID, isolated_db: Factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The totals and the order come from the query and each phase from the domain rule; both read the same work."""
     world = await build_world(person, project, case_count=len(_PHASES))
     await accept_runs(world, len(_PHASES))
     for age, ((run_id, _, _), phase) in enumerate(zip(await world.runs(), _PHASES, strict=True)):
@@ -656,7 +627,6 @@ async def test_the_totals_counted_in_the_database_agree_with_the_listed_phases(
     order = [(item['state'] == 'waiting', item['since'], item['jobId']) for item in listed]
     assert order == sorted(order)
 
-    # Pages that break inside each group and between them join into the same list.
     monkeypatch.setattr(console_workload, 'PAGE_SIZE', 3)
     paged: list[str] = []
     page = await _workload(person, view='jobs')
@@ -671,7 +641,6 @@ async def test_the_totals_counted_in_the_database_agree_with_the_listed_phases(
 async def test_the_rows_received_do_not_grow_with_the_waiting_work(
     person: Person, project: UUID, isolated_db: Factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Receive one row of totals, and no more jobs than a page and the one that shows another follows."""
     monkeypatch.setattr(console_workload, 'PAGE_SIZE', 5)
     world = await build_world(person, project, case_count=60)
     await accept_runs(world, 6)
@@ -702,7 +671,6 @@ async def test_the_rows_received_do_not_grow_with_the_waiting_work(
 async def test_overlapping_commits_for_one_person_both_keep_their_signals(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Number the second change after the first it waited for."""
     world = await build_world(person, project, case_count=2)
     await accept_runs(world)
     before = await _signals(isolated_db, person.owner_id)
@@ -732,7 +700,6 @@ async def _pending_edit(
     base_revision: int,
     replacement: dict[str, Any],
 ) -> UUID:
-    """Store one author agent's pending edit of a TC."""
     proposal_id = uuid4()
     async with isolated_db.begin() as db:
         author = await db.scalar(select(Account.id).where(Account.owner_id == administrator, Account.kind == 'author'))
@@ -768,7 +735,6 @@ async def test_only_an_approval_that_renames_the_tc_signals_it(
     isolated_db: Factory,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A rejection overlapping someone else's rename leaves only that rename's signal."""
     world = await queued_world(person, project)
     admin = await issue_session_headers(isolated_db, administrator)
     steps = [{'title': 'Open', 'bodyMarkdown': 'The form is shown.'}]
@@ -800,7 +766,6 @@ async def test_only_an_approval_that_renames_the_tc_signals_it(
 async def test_a_new_name_is_signalled_to_whoever_has_it_listed(
     person: Person, project: UUID, administrator: UUID, isolated_db: Factory
 ) -> None:
-    """Signal a renamed project or TC, however it was renamed, and no other edit."""
     world = await queued_world(person, project)
     admin = await issue_session_headers(isolated_db, administrator)
     case_url = f'{API}/projects/{project}/test-cases/{world.cases[0]}'

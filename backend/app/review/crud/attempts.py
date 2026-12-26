@@ -23,7 +23,6 @@ async def insert_initial(
     end_reason: str,
     at: datetime,
 ) -> None:
-    """Add the run's first review unless it has one."""
     await db.execute(
         insert(ReviewAttempt)
         .values(

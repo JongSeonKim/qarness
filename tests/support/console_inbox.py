@@ -1,5 +1,3 @@
-"""Read the home screen and the inbox, and store items the server does not make yet."""
-
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
@@ -34,7 +32,6 @@ _ITEM = _validator('InboxItem')
 
 
 async def read_home(person: Person, project: UUID, headers: dict[str, str] | None = None) -> dict[str, Any]:
-    """Read the home screen and check it against the contract."""
     response = await person.client.get(
         f'{API}/projects/{project}/execution-view', params={'screen': 'S3'}, headers=headers or person.headers
     )
@@ -47,7 +44,6 @@ async def read_home(person: Person, project: UUID, headers: dict[str, str] | Non
 async def read_inbox(
     person: Person, project: UUID, headers: dict[str, str] | None = None, **params: str
 ) -> dict[str, Any]:
-    """Read the inbox and check it against the contract."""
     response = await person.client.get(
         f'{API}/projects/{project}/inbox', params=params, headers=headers or person.headers
     )
@@ -60,7 +56,6 @@ async def read_inbox(
 async def change_item(
     person: Person, project: UUID, item_id: UUID | str, body: dict[str, Any], headers: dict[str, str] | None = None
 ) -> httpx.Response:
-    """Send one mark, checking an accepted answer against the contract."""
     response = await person.client.patch(
         f'{API}/projects/{project}/inbox/{item_id}', json=body, headers=headers or person.headers
     )
@@ -70,7 +65,6 @@ async def change_item(
 
 
 async def stored_items(isolated_db: Factory) -> list[tuple[UUID, str, UUID, bool, bool]]:
-    """Each item's recipient, kind, subject and whether it is resolved and withdrawn, oldest first."""
     async with isolated_db() as db:
         rows = await db.scalars(select(InboxItem).order_by(InboxItem.updated_at, InboxItem.subject_id))
         return [
@@ -86,7 +80,6 @@ async def stored_items(isolated_db: Factory) -> list[tuple[UUID, str, UUID, bool
 
 
 async def inbox_signals(isolated_db: Factory) -> list[UUID]:
-    """Whose inbox was said to read differently, in the order of each person's stream."""
     async with isolated_db() as db:
         query = select(Change.entity_id).where(Change.type == 'inbox.changed').order_by(Change.id, Change.seq)
         return list(await db.scalars(query))
@@ -107,7 +100,6 @@ async def store_item(
     withdrawn: bool = False,
     round_id: str | None = None,
 ) -> UUID:
-    """Store an item as it is, with ``state`` naming the recipient's marks that are set."""
     key = item_id or uuid4()
     owner = recipient or person.owner_id
     now = person.clock[0]
@@ -143,7 +135,6 @@ async def end_run(
     stop_requested: bool = False,
     round_finalized: bool = False,
 ) -> None:
-    """End a running attempt for ``cause`` through the services every end of a run goes through."""
     async with person.sessions.begin() as db:
         run = await db.get_one(run_model.Run, run_id)
         case = await db.get_one(round_model.RoundCase, run.case_id)

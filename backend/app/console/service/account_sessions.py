@@ -39,7 +39,7 @@ class LoginSuccess:
 
 
 class _CommitBeforeRejectError(ContractFailureError):
-    """A rejection whose transaction must commit before the error leaves the use case."""
+    pass
 
 
 @asynccontextmanager
@@ -49,6 +49,7 @@ async def _session_transaction(sessions: SessionFactory) -> AsyncGenerator[Async
         try:
             yield db
         except _CommitBeforeRejectError as exc:
+            # Raising inside the transaction would roll back the failure count and audit record.
             rejection = exc
     if rejection is not None:
         raise rejection
@@ -157,7 +158,7 @@ async def _begin_login(db: AsyncSession, email: str, *, ip: str, request_id: UUI
 async def _finish_login(
     db: AsyncSession, email: str, *, checked_hash: str | None, reservation: UUID, request_id: UUID
 ) -> LoginSuccess:
-    # Leave here before reading the account, so that an unknown email and a wrong password cost the same.
+    # Avoid a second lookup on either failure path so timing reveals less about whether an email exists.
     if checked_hash is None:
         raise _reject_login(db, 'INVALID_CREDENTIALS', request_id=request_id)
     account = await find_human(db, email, lock=True)

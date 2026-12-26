@@ -56,7 +56,6 @@ async def test_cors_uses_one_policy_for_success_preflight_and_500(
 async def test_route_body_limit_refusal_carries_cors(
     fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Collect route limits at assembly and let browsers read a rejection from the outer body gate."""
     from fastapi import APIRouter, Depends
 
     from backend.middleware.body_limit_middleware import RequestBodyLimit

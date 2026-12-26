@@ -23,7 +23,6 @@ pytestmark = pytest.mark.integration
 
 
 async def _projects(isolated_db: async_sessionmaker[AsyncSession]) -> dict[str, UUID]:
-    """The contract's three active projects and one that does not exist."""
     async with isolated_db.begin() as db:
         ids = {name: (await projects.create_project(db, key=name.upper() * 2, name=name)).id for name in 'abc'}
     return ids | {'x': uuid4()}
@@ -58,7 +57,6 @@ async def test_assignments_are_compared_with_the_list_the_administrator_saw(
     saved: list[str],
     audits: int,
 ) -> None:
-    """Save only over the list that was seen, and record and signal nothing unless it changes."""
     ids = await _projects(isolated_db)
     member = await _member(isolated_db, [ids[name] for name in current])
     admin = await issue_session_headers(isolated_db, administrator)
@@ -78,7 +76,6 @@ async def test_assignments_are_compared_with_the_list_the_administrator_saw(
 async def test_only_one_of_two_administrators_saving_together_is_applied(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """The save that waited for the account finds the other administrator's change and leaves it alone."""
     ids = await _projects(isolated_db)
     member = await _member(isolated_db, [ids['a']])
     async with isolated_db.begin() as db:
@@ -110,7 +107,6 @@ async def test_a_role_changed_since_it_was_seen_is_already_the_one_sent(
     saved: str,
     audits: int,
 ) -> None:
-    """Answer 204 without another audit when another administrator already saved the same role."""
     member = await _member(isolated_db, [], role=current)
     admin = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:

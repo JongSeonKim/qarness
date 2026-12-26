@@ -6,19 +6,19 @@ PROJECT_KEY_PATTERN = r'^[A-Z][A-Z0-9]{1,11}$'
 
 
 class ProjectKeyTakenError(Exception):
-    """The prefix is already in use or reserved by a deletion record."""
+    pass
 
 
 class ToolNameTakenError(Exception):
-    """The tool name is already in use within the project."""
+    pass
 
 
 class ToolReferenceMissingError(Exception):
-    """A tool reference is missing inside the project scope."""
+    pass
 
 
 class InvalidSutReferenceError(Exception):
-    """The deployment could not verify the requested test account version."""
+    pass
 
 
 type SutKind = Literal['none', 'account', 'api_key']

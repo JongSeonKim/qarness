@@ -1,9 +1,4 @@
-"""What an end report of work that ran leaves behind, and the verdict or the cause it ends its run with.
-
-The caller holds the locks of ``launches``. A run is concluded once no file its report lists is still to come: the
-files are sealed and the run gets the PC's verdict or, when none can stand, the reason it ends without one. A run
-whose end was confirmed keeps a seal even when it ends without a verdict.
-"""
+# Seal under the round lock once all files settle. A confirmed exit needs a seal even without a verdict.
 
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
@@ -29,14 +24,11 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class Ran:
-    """One launch whose end the PC reported, with what was asked of it."""
-
     job_id: UUID
     assignment_no: int
     run_id: UUID
     requester_id: UUID
     launch_id: UUID
-    # The requested CLI's version as the PC had reported it when the start was allowed.
     cli_version: str | None
     profile_id: UUID
     requested_model: str
@@ -47,23 +39,16 @@ class Ran:
 
 @dataclass(frozen=True, slots=True)
 class Report:
-    """What the PC said happened."""
-
-    # The CLI that made the report, under the name the PC uses, or ``daemon``.
     producer: str
     state: str
     reason: str | None
-    # Only a model the CLI itself reported.
     observed_model: str | None
     applied_config_version: str | None
-    # None when it is not an execution result in the agreed form.
     output: Output | None
 
 
 @dataclass(frozen=True, slots=True)
 class Judged:
-    """A verdict recorded in this transaction, and the seal of the evidence it stands on."""
-
     run_id: UUID
     requester_id: UUID
     seal_hash: bytes
@@ -72,15 +57,12 @@ class Judged:
 @dataclass(frozen=True, slots=True)
 class Taken:
     run_version: int
-    # Whether the run is over; otherwise it keeps running until the listed files are in.
     ended: bool
     judged: Judged | None
-    # Set when the run ended without a verdict.
     ending: Ending | None = None
 
 
 def ran_of(found: Any) -> Ran:
-    """The launch of an offer read together with its launch, run and stop request."""
     assert found.launch_id is not None
     return Ran(
         job_id=found.job_id,
@@ -98,7 +80,6 @@ def ran_of(found: Any) -> Ran:
 
 
 def _applied_revision(config_version: str | None, profile_id: UUID) -> int | None:
-    """The revision in ``{profile}:{revision}``, if the PC applied the profile it was asked to."""
     profile, _, revision = (config_version or '').rpartition(':')
     if profile != str(profile_id) or not (revision.isascii() and revision.isdigit()) or len(revision) > 9:
         return None
@@ -121,7 +102,6 @@ async def _observe(
 
 
 async def seal_items(db: AsyncSession, ran: Ran) -> tuple[list[dict[str, object]], bytes]:
-    """The files of the result in artifact ID order, and the digest of their canonical JSON."""
     rows = await artifacts_crud.artifacts(db, ran.job_id, ran.assignment_no)
     evidence_rows = await artifacts_crud.evidence_for_run(db, ran.run_id)
     items: list[dict[str, object]] = []
@@ -192,9 +172,8 @@ async def _check_output(
 
 
 async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> Taken:
-    """Record the model and the steps, and end the run unless files are still to come."""
     spec = await dispatch_crud.job_spec(db, ran.job_id)
-    # What another CLI made is not a result of the assigned one: neither its output nor the model it names is used.
+    # A different CLI cannot attest to the assigned provider's model or output.
     assigned_provider = str(spec['provider'])
     foreign = report.producer not in (assigned_provider, 'daemon')
     observed_model = None if foreign else rules.normalize_observed_model(report.observed_model)
@@ -203,7 +182,6 @@ async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> 
     await _observe(db, ran, applied_config_version=report.applied_config_version, observed_model=stored_model)
     files: list[result_model.Artifact] = []
     for step in steps or ():
-        # The PC says one text per step: what it saw, or for a step it did not run why not.
         told = 'reason' if step.status == 'not_run' else 'observation'
         await results_crud.set_step_result(
             db,
@@ -226,8 +204,7 @@ async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> 
             for artifact_id in step.artifact_ids
         )
     if files:
-        # A model other than the requested one stays in the stored report, from which the run is concluded once the
-        # files are in, and keeps it from getting a verdict then.
+        # Keep model mismatches in the stored report so delayed judgment after upload still rejects them.
         await results_crud.insert_artifacts(db, files)
         return Taken(await dispatch_crud.bump_run(db, ran.run_id), ended=False, judged=None)
 
@@ -248,10 +225,7 @@ async def take(db: AsyncSession, ran: Ran, report: Report, *, now: datetime) -> 
 
 
 async def take_unconfirmed(db: AsyncSession, ran: Ran, report: Report) -> int:
-    """Record an end the PC could not confirm, without using its output or observed model.
-
-    The run stays running, its slot held and the offer open until a later confirmation ends it.
-    """
+    # The process may still occupy the PC slot. Keep the offer open and defer judgment until exit is confirmed.
     await _observe(db, ran, applied_config_version=report.applied_config_version, observed_model=None)
     return await dispatch_crud.bump_run(db, ran.run_id)
 
@@ -259,7 +233,6 @@ async def take_unconfirmed(db: AsyncSession, ran: Ran, report: Report) -> int:
 async def conclude_files(
     db: AsyncSession, ran: Ran, result: dict[str, object], *, assigned_provider: str, now: datetime
 ) -> Taken:
-    """Conclude a run once every file its stored valid result lists is settled."""
     verdict, summary = rules.stored_answer(result)
     reason = result.get('reason')
     judgment = rules.judge(

@@ -34,7 +34,6 @@ if TYPE_CHECKING:
     from backend.app.console.domain.stream import ScopeName
     from backend.database import AsyncSession
 
-# A stream scope and the account or project it belongs to.
 type Scope = tuple[ScopeName, UUID]
 
 
@@ -49,12 +48,6 @@ async def record_view_changes(
     runs: Sequence[tuple[UUID, UUID, int]] = (),
     inbox: Collection[UUID] = (),
 ) -> None:
-    """Record in one statement everything a transaction that looked at the owner's PC changed.
-
-    ``daemon`` is the type, generation and version of the owner's own view signal and ``workload`` what changed of
-    the work and slots shown to the owner. ``rounds`` and ``runs`` hold each one's project, ID and new version; one
-    named more than once is signalled once with its latest. ``inbox`` holds whose received work changed.
-    """
     latest: dict[tuple[UUID, UUID, str], int] = {}
     for kind, items in (('round.changed', rounds), ('run.changed', runs)):
         for project, key, version in items:
@@ -76,16 +69,13 @@ class _Entry:
     key: UUID
     type: str
     entity_id: UUID
-    # None numbers the signal with its own position in the scope.
     version: int | None
     generation: int | None = None
     impact: str | None = None
-    # Whether the person's work list changed what it lists or in which order.
     reorder: bool = False
 
 
 def _workload_entries(work: Mapping[UUID, Collection[workload_rules.Cause]]) -> list[_Entry]:
-    """One ``workload.changed`` for each owner whose work or slots read differently."""
     return [
         _Entry('self', owner, 'workload.changed', owner, None, impact=signal.impact, reorder=signal.reorder)
         for owner, causes in sorted(work.items())
@@ -94,16 +84,12 @@ def _workload_entries(work: Mapping[UUID, Collection[workload_rules.Cause]]) -> 
 
 
 def _inbox_entries(users: Collection[UUID]) -> list[_Entry]:
-    """One ``inbox.changed`` for each person whose received work reads differently."""
     return [_Entry('self', user, 'inbox.changed', user, None) for user in sorted(users)]
 
 
 async def _record(db: AsyncSession, entries: Sequence[_Entry], now: datetime) -> None:
-    """Number and store any number of changes with one statement, in the order given within each scope.
-
-    Stream heads are taken in scope and ID order, so that projects come before people. The same statement keeps the
-    sequence number of each owner's last workload change; that row is only written under the owner's stream head.
-    """
+    # Lock stream heads last, projects before users and by ID, so positions follow commit order without deadlocks.
+    # Update each workload head under its personal stream lock to keep its cursor consistent.
     if not entries:
         return
     counts = Counter((entry.scope, entry.key) for entry in entries)
@@ -116,14 +102,14 @@ async def _record(db: AsyncSession, entries: Sequence[_Entry], now: datetime) ->
         .returning(StreamHead.scope, StreamHead.id, StreamHead.seq)
         .cte('heads')
     )
-    # How far before the new head of its scope each change sits.
+    # The upsert returns the final position. Count back from it to preserve input order within each scope.
     left = dict(counts)
     back = []
     for entry in entries:
         scope = (entry.scope, entry.key)
         left[scope] -= 1
         back.append(left[scope])
-    # One array for each column, so that no number of changes reaches the limit on statement parameters.
+    # Bind arrays by column so large batches stay within the parameter limit for change rows.
     new = (
         func
         .unnest(
@@ -211,10 +197,6 @@ async def record_run_added(
     requester_id: UUID,
     inbox: Collection[UUID] = (),
 ) -> None:
-    """Signal one new attempt: the run at its first version, the round it changed and the requester's new work.
-
-    ``inbox`` holds whose received work the attempt resolved.
-    """
     entries = [
         _Entry('project', project_id, 'run.changed', run_id, 1),
         _Entry('project', project_id, 'round.changed', round_id, round_version),
@@ -233,10 +215,6 @@ async def record_changes(
     runs: Sequence[tuple[UUID, UUID, int]] = (),
     work: Mapping[UUID, Collection[workload_rules.Cause]] | None = None,
 ) -> None:
-    """Signal what reads differently; ``rounds`` and ``runs`` hold each one's project, ID and new version.
-
-    ``work`` says what changed of each owner's own work.
-    """
     shared = [(*item, 'round.changed') for item in rounds] + [(*item, 'run.changed') for item in runs]
     entries = [_Entry('project', project, kind, key, version) for project, key, version, kind in sorted(shared)]
     entries.extend(_workload_entries(work or {}))
@@ -258,7 +236,6 @@ class ChangeRow:
 
 
 async def read_workload_head(db: AsyncSession, owner_id: UUID) -> tuple[int, int]:
-    """The owner's last workload change and last change of the list's order, zero before the first."""
     row = (
         await db.execute(
             select(WorkloadHead.version, WorkloadHead.order_revision).where(WorkloadHead.owner_id == owner_id)
@@ -268,7 +245,6 @@ async def read_workload_head(db: AsyncSession, owner_id: UUID) -> tuple[int, int
 
 
 async def read_heads(db: AsyncSession, scopes: Collection[Scope]) -> dict[Scope, int]:
-    """The last sequence number of each scope, zero where nothing was ever recorded."""
     rows = await db.execute(
         select(StreamHead.scope, StreamHead.id, StreamHead.seq).where(
             tuple_(StreamHead.scope, StreamHead.id).in_(list(scopes))
@@ -280,7 +256,6 @@ async def read_heads(db: AsyncSession, scopes: Collection[Scope]) -> dict[Scope,
 
 
 async def read_changes(db: AsyncSession, after: Mapping[Scope, int]) -> list[ChangeRow]:
-    """The changes of each scope following its position, in sequence order within a scope."""
     ranges = [and_(Change.scope == scope, Change.id == key, Change.seq > seq) for (scope, key), seq in after.items()]
     rows = await db.scalars(select(Change).where(or_(*ranges)).order_by(Change.scope, Change.id, Change.seq))
     return [

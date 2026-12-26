@@ -25,14 +25,14 @@ WORKDIR /app
 COPY --from=dependencies /app/.venv ./.venv
 COPY pyproject.toml ./
 COPY backend/ ./backend/
-# The runtime user cannot write bytecode, so without this every start compiles in memory and keeps the garbage.
+# The runtime user cannot cache bytecode, so compile it once during the build.
 RUN python -m compileall -q .venv backend
 COPY deploy/supabase-root-2021-ca.crt ./deploy/
 COPY --from=web /web/dist ./frontend/dist
 
 ARG BUILD_COMMIT=dev
 LABEL org.opencontainers.image.revision=$BUILD_COMMIT
-# A fixed MALLOC_MMAP_THRESHOLD_ stops glibc raising it after a password hash, which keeps 19 MB in a thread arena.
+# Pin the glibc threshold so repeated password hashes do not leave large allocations in thread arenas.
 ENV BUILD_COMMIT=$BUILD_COMMIT \
     FRONTEND_DIST_DIR=/app/frontend/dist \
     QARNESS_INSTALL_GUIDE_AUDIT_FILE=/var/lib/qarness/install-guide.jsonl \

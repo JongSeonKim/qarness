@@ -1,5 +1,3 @@
-"""Read a registered evidence original through the console route against real PostgreSQL and S3."""
-
 import asyncio
 import threading
 
@@ -49,8 +47,6 @@ type Factory = async_sessionmaker[AsyncSession]
 
 
 class _BodyReader:
-    """Count what an S3 response body was asked to read and whether it was closed."""
-
     def __init__(self, body: Any) -> None:
         self._body = body
         self.read_count = 0
@@ -67,8 +63,6 @@ class _BodyReader:
 
 
 class _CountingClient:
-    """Wrap the test upload client to observe the streamed body of one read."""
-
     def __init__(self, client: Any) -> None:
         self._client = client
         self.bodies: list[_BodyReader] = []
@@ -88,7 +82,6 @@ def _url(run_id: UUID | str, evidence_id: UUID | str) -> str:
 async def _served(
     person: Person, project: UUID, isolated_db: Factory
 ) -> tuple[Any, dict[str, Any], dict[str, Any], bytes]:
-    """One recorded run with its text file registered."""
     world, given = await granted_run(person, project)
     artifact_id = 's1-t'
     assert (await send_control(person, 'tasks.result', result_with(given, [artifact_id])))['ok'] is True
@@ -118,7 +111,6 @@ async def test_a_registered_original_is_read_or_fails_as_the_table_says(  # ruff
     status: int,
     code: str | None,
 ) -> None:
-    """Relay the verified original, and answer every refusal as the contract names it."""
     world, given, evidence, data = await _served(person, project, isolated_db)
     url = _url(given['attempt_id'], evidence['id'])
     headers = person.headers
@@ -182,7 +174,6 @@ async def test_original_headers_follow_the_contract(
     media: str,
     disposition: str,
 ) -> None:
-    """Send the registered file with its media type, attachment name and no-store headers."""
     _, given = await granted_run(person, project)
     artifact_id = next(entry['artifact_id'] for entry in given['job_spec']['artifacts'] if entry['path'] == path)
     assert (await send_control(person, 'tasks.result', result_with(given, [artifact_id])))['ok'] is True
@@ -205,7 +196,6 @@ async def test_original_headers_follow_the_contract(
 async def test_losing_project_access_closes_the_same_address(
     person: Person, project: UUID, isolated_db: Factory, app: FastAPI
 ) -> None:
-    """Check access again on each read, so a revoked reader gets the same 404 as a missing file."""
     _, given, evidence, data = await _served(person, project, isolated_db)
     url = _url(given['attempt_id'], evidence['id'])
     assert (await person.client.get(url, headers=person.headers)).content == data
@@ -253,7 +243,6 @@ async def test_an_oversized_object_is_read_at_most_one_byte_past_the_registered_
     worker_upload_client: S3Client,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Stop reading an oversized object at registered size + 1 and close the response body."""
     _, given, evidence, data = await _served(person, project, isolated_db)
     huge = data + b'x' * (1024 * 1024)
     await asyncio.to_thread(storage.put_object, worker_upload_client, settings.S3_BUCKET, evidence['object_key'], huge)
@@ -277,7 +266,6 @@ async def test_a_cancelled_read_holds_its_slot_until_the_thread_ends(
     worker_upload_client: S3Client,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Keep the external I/O slot held after cancellation until the S3 read thread finishes."""
     _, given, evidence, _ = await _served(person, project, isolated_db)
     url = _url(given['attempt_id'], evidence['id'])
     started = threading.Event()
@@ -361,7 +349,6 @@ async def test_downloads_wait_in_order_until_send_ends_or_is_cancelled(
 async def test_stalled_body_ends_the_response_and_releases_the_download_slot(
     person: Person, project: UUID, isolated_db: Factory, app: FastAPI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Release the original and the slot even when the transport retains a chunk after timeout."""
     _, given, evidence, data = await _served(person, project, isolated_db)
     url = _url(given['attempt_id'], evidence['id'])
     request = person.client.build_request('GET', url, headers=person.headers)

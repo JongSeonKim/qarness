@@ -1,4 +1,3 @@
-// 증거 창이다. 원본은 한 번 받아 보기와 내려받기에 함께 쓰고, 창을 닫으면 요청을 취소하고 객체 주소를 해제한다.
 import { Download, X } from 'lucide-react'
 import {
   type MouseEvent,
@@ -22,7 +21,6 @@ import { fileLabel, isImage } from './evidence-rules'
 
 type Load = { status: 'loading' } | { status: 'ready'; url: string; text: string | null } | { status: 'failed' }
 
-/** 그림의 원본 좌표다. */
 interface Point {
   x: number
   y: number
@@ -41,10 +39,8 @@ export function EvidenceViewer({
   runId: string
   step: Step
   file: Evidence
-  /** 연 파일 버튼이 없으면 초점을 받는다. */
   fallback: RefObject<HTMLElement | null>
   close: () => void
-  /** 원본을 볼 권한이 사라졌다. 창을 닫고 실행 상세를 다시 읽는다. */
   denied: () => void
 }) {
   const image = isImage(file)
@@ -54,16 +50,13 @@ export function EvidenceViewer({
 
   const [tries, setTries] = useState(0)
   const [load, setLoad] = useState<Load>({ status: 'loading' })
-  /** 파일은 받았지만 그림이 깨져 보이지 않는다. 내려받기는 할 수 있다. */
   const [broken, setBroken] = useState(false)
-  /** 원본이 창에 다 들어가지 않아 키울 수 있다. */
   const [large, setLarge] = useState(false)
   const [original, setOriginal] = useState(false)
   const body = useRef<HTMLDivElement>(null)
   const closeButton = useRef<HTMLButtonElement>(null)
   const retryButton = useRef<HTMLButtonElement>(null)
   const lost = useRef(false)
-  /** 원래 크기로 바꿀 때 창 가운데에 놓을 자리다. 없으면 왼쪽 위에서 시작한다. */
   const center = useRef<Point>(null)
 
   const lose = useEffectEvent(() => {
@@ -95,7 +88,7 @@ export function EvidenceViewer({
   const url = load.status === 'ready' ? load.url : null
   const picture = image && !failed ? url : null
 
-  // 「다시 시도」를 누른 뒤에는 본문에 초점이 있다. 다시 실패하면 「다시 시도」로 옮긴다.
+  // 응답을 기다리며 사용자가 초점을 옮겼다면 다시 시도 버튼이 가져오면 안 된다.
   useLayoutEffect(() => {
     if (failed && document.activeElement === body.current) retryButton.current?.focus()
   }, [failed])
@@ -225,7 +218,6 @@ export function EvidenceViewer({
               original={original}
               measured={(next) => {
                 setLarge(next)
-                // 창이 넓어져 다 들어가면 버튼과 함께 원래 크기 상태도 푼다.
                 if (!next) setOriginal(false)
               }}
               zoom={zoom}
@@ -242,7 +234,6 @@ export function EvidenceViewer({
   )
 }
 
-/** 처음에는 창에 맞춰 줄여 보이고 원본보다 키우지 않는다. */
 function Picture({
   url,
   alt,

@@ -1,5 +1,3 @@
-"""Replacing a PC, disconnecting it and disabling its owner's account."""
-
 import asyncio
 
 from contextlib import asynccontextmanager
@@ -38,7 +36,6 @@ pytestmark = pytest.mark.integration
 async def owner(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], clock: list[datetime]
 ) -> AsyncGenerator[Owner]:
-    """Sign the first administrator in as the person whose PCs connect."""
     async with client_for_console() as client:
         person = Owner(client, isolated_db, administrator, clock)
         await person.sign_in()
@@ -46,7 +43,6 @@ async def owner(
 
 
 async def test_replacement_takes_effect_only_when_the_new_pc_exchanges(owner: Owner) -> None:
-    """Keep the old PC until the exchange, then end its generation in the same commit that starts the next."""
     first = await owner.connect('D2')
     await owner.hello(first)
     request = await owner.approve('D3', 'replace')
@@ -74,7 +70,6 @@ async def test_replacement_takes_effect_only_when_the_new_pc_exchanges(owner: Ow
     assert await owner.signals() == signals + 1
     await owner.assert_stale(first)
     assert (await owner.pairing(first.pairing_id))['phase'] == 'disconnected'
-    # The exchange retired the previous registration, and what the screen says it replaced stays.
     assert (await owner.pairing(request.pairing_id))['replaces'] == 'other_device'
 
     back = await owner.connect('D2', 'replace')
@@ -88,7 +83,6 @@ async def test_replacement_takes_effect_only_when_the_new_pc_exchanges(owner: Ow
 async def test_exchange_keeps_what_the_approval_replaces(
     owner: Owner, device_id: str, replaces: str, elapsed: timedelta
 ) -> None:
-    """An exchange that reads no later than its approval still replaced a PC that was connected."""
     await owner.connect('D2')
     request = await owner.approve(device_id, 'replace')
     assert (await owner.pairing(request.pairing_id))['replaces'] == replaces
@@ -110,7 +104,6 @@ _RULES = [
 
 @pytest.fixture
 def work(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
-    """Stand in for the execution and review services that later own the assigned work."""
     calls: list[tuple[str, int]] = []
     for name, service in (('execution', execution_work), ('review', review_work)):
         pending, stopped = ((2, 1), {1: 2}) if name == 'execution' else ((1, 2), {1: 1})
@@ -134,7 +127,6 @@ def work(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
             _db: object, _owner: UUID, *, generation: int, now: datetime, rule: str = rule
         ) -> Changes | list[object]:
             calls.append((rule, generation))
-            # Ending started TC runs changes their rounds as well, which its rule reports with the runs.
             return Changes() if rule == 'execution.stop_started' else []
 
         monkeypatch.setattr(execution_work if service_name == 'execution' else review_work, function, called)
@@ -147,7 +139,6 @@ _counts = itemgetter('running', 'waiting', 'reviewing', 'waitingReview')
 async def test_each_work_rule_runs_once_when_a_generation_is_replaced(
     owner: Owner, work: list[tuple[str, int]]
 ) -> None:
-    """A first registration and a sign-in again leave work alone; a replacement applies every rule once."""
     first = await owner.connect('D2')
     resume = await owner.approve('D2', 'resume', resumes=first)
     assert _counts(resume.prompt) == (0, 0, 0, 0)
@@ -171,7 +162,6 @@ async def test_each_work_rule_runs_once_when_a_generation_is_replaced(
 async def test_failed_work_cleanup_leaves_the_previous_pc_in_place(
     owner: Owner, work: list[tuple[str, int]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Commit the new registration and the cleanup together or not at all."""
     first = await owner.connect('D2')
     request = await owner.approve('D3', 'replace')
     signals = await owner.signals()
@@ -197,7 +187,6 @@ async def test_failed_work_cleanup_leaves_the_previous_pc_in_place(
 async def test_every_replacement_shows_the_work_it_would_end(
     owner: Owner, work: list[tuple[str, int]], device_id: str, *, disconnect: bool, replaces: str
 ) -> None:
-    """Name what is replaced and count the work in all three cases, before and after the exchange."""
     await owner.connect('D2')
     if disconnect:
         assert (await owner.revoke('D2', 1)).status_code == 204
@@ -212,7 +201,6 @@ async def test_every_replacement_shows_the_work_it_would_end(
 
 
 async def test_disconnect_ends_the_generation_and_closes_only_approved_new_registrations(owner: Owner) -> None:
-    """Block the PC at once, record it once, and leave a resume to learn that its registration is gone."""
     pc = await owner.connect('D2')
     await owner.hello(pc)
     replacing = await owner.approve('D3', 'replace')
@@ -252,7 +240,6 @@ async def test_disconnect_ends_the_generation_and_closes_only_approved_new_regis
 
 
 async def test_disconnect_leaves_an_expired_approval_expired(owner: Owner) -> None:
-    """An approval that already ran out is not reported as changed by the disconnect."""
     await owner.connect('D2')
     request = await owner.approve('D3', 'replace')
     owner.clock[0] += timedelta(seconds=61)
@@ -269,7 +256,6 @@ async def test_disconnect_leaves_an_expired_approval_expired(owner: Owner) -> No
 async def test_disconnect_is_only_for_the_owners_current_pc(
     owner: Owner, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Refuse another generation, device, person or kind of credential without touching the registration."""
     assert_contract_error(await owner.revoke('D2', 1), 409, 'STALE_GENERATION')
     pc = await owner.connect('D2')
     assert_contract_error(await owner.revoke('D2', 2), 409, 'STALE_GENERATION')
@@ -305,7 +291,6 @@ async def _reactivate(person: Owner) -> None:
 
 @pytest.fixture
 async def member(owner: Owner, clock: list[datetime]) -> Owner:
-    """Sign in a second person whose account can be disabled."""
     async with owner.sessions.begin() as db:
         member_id = await add_human(db, email='disabled-pc@example.org', hashed_password='fixture', role='user')
     person = Owner(owner.client, owner.sessions, member_id, clock)
@@ -314,7 +299,6 @@ async def member(owner: Owner, clock: list[datetime]) -> Owner:
 
 
 async def test_disabling_an_account_ends_its_pc_and_open_requests(owner: Owner, member: Owner) -> None:
-    """Record both events as one act, and never bring the registration or an approval back."""
     pc = await member.connect('D2')
     await member.hello(pc)
     resuming = await member.approve('D2', 'resume', resumes=pc)
@@ -356,7 +340,6 @@ async def test_disabling_an_account_ends_its_pc_and_open_requests(owner: Owner, 
 
 
 async def test_disabling_an_account_after_a_disconnect_records_no_second_pc_event(owner: Owner, member: Owner) -> None:
-    """A PC already disconnected keeps its reason, and only the account is recorded as ending."""
     await member.connect('D2')
     assert (await member.revoke('D2', 1)).status_code == 204
 
@@ -371,7 +354,6 @@ async def test_disabling_an_account_after_a_disconnect_records_no_second_pc_even
 
 
 async def test_disabling_an_account_without_a_pc_records_one_event(owner: Owner, member: Owner) -> None:
-    """Close the approved request, which stays closed even within its deadline after reactivation."""
     request = await member.approve('D2', 'register')
 
     event = await _disable(owner, member)
@@ -414,7 +396,6 @@ _OWNER_LOCK = 'select owner_id from daemon_owner where owner_id = :owner for upd
 
 @pytest.mark.parametrize('revoke_first', [True, False])
 async def test_disconnect_and_replacement_exchange_cannot_both_apply(owner: Owner, *, revoke_first: bool) -> None:
-    """Whichever commits first decides, and at most one registration is ever active."""
     await owner.connect('D2')
     request = await owner.approve('D3', 'replace')
     steps = [lambda: owner.revoke('D2', 1), lambda: owner.token(request)]
@@ -436,7 +417,6 @@ async def test_disconnect_and_replacement_exchange_cannot_both_apply(owner: Owne
 
 
 async def test_two_approved_replacements_leave_one_registration(owner: Owner) -> None:
-    """The later exchange is refused once the earlier one moved the generation."""
     await owner.connect('D2')
     requests = [await owner.approve('D3', 'replace'), await owner.approve('D4', 'replace')]
 
@@ -452,7 +432,6 @@ async def test_two_approved_replacements_leave_one_registration(owner: Owner) ->
 
 @pytest.mark.parametrize('revoke_first', [True, False])
 async def test_disconnect_and_a_setting_save_serialize(owner: Owner, *, revoke_first: bool) -> None:
-    """A save that waited for the disconnect writes nothing."""
     pc = await owner.connect('D2')
     await owner.hello(pc)
 

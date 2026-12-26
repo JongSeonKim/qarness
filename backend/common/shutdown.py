@@ -1,5 +1,3 @@
-"""Learn that the server was told to stop while it still serves its open responses."""
-
 import asyncio
 import signal
 import threading
@@ -14,10 +12,7 @@ if TYPE_CHECKING:
 
 @contextmanager
 def on_exit_signal(callback: Callable[[], None]) -> Generator[None]:
-    """Call ``callback`` on the running loop when SIGINT or SIGTERM arrives, then let the server handle it.
-
-    A signal the server left at its default keeps it, and nothing is installed outside the main thread.
-    """
+    # Relay the signal to the server as well so it can finish shutdown after streams close.
     previous = {}
     if threading.current_thread() is threading.main_thread():
         loop = asyncio.get_running_loop()

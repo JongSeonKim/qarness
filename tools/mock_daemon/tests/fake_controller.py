@@ -1,5 +1,3 @@
-"""Fake controller replaying daemon example responses for mock daemon tests."""
-
 import json
 import threading
 import time
@@ -34,7 +32,6 @@ CLAIM_BODY_FIELDS = frozenset(_CLAIM_SAMPLE)
 
 
 def check_control_request(payload: dict[str, Any]) -> None:
-    """Reject a claim body with fields the contract's ClaimBody does not accept."""
     if payload.get('op') != 'tasks.claim':
         return
     body = payload.get('body')
@@ -52,7 +49,6 @@ def _format_time(value: datetime) -> str:
 
 
 def control_response(payload: dict[str, Any]) -> dict[str, Any]:  # ruff:ignore[complex-structure]
-    """Build a contract response for one mock daemon control request."""
     check_control_request(payload)
     op = payload['op']
     request_id = payload['request_id']
@@ -92,7 +88,6 @@ def control_response(payload: dict[str, Any]) -> dict[str, Any]:  # ruff:ignore[
             },
         })
     elif op == 'tasks.reconcile':
-        # Everything held is known and none of it was asked about.
         decisions = [
             {
                 'task_id': task['task_id'],
@@ -216,7 +211,6 @@ class FakeController:
         self.close()
 
     def wait_for(self, predicate: 'Callable[[list[dict[str, Any]]], Any]', timeout: float = 5.0) -> bool:
-        """Poll until the control requests received so far satisfy ``predicate``."""
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             with self._lock:
@@ -287,7 +281,7 @@ class _Handler(BaseHTTPRequestHandler):
     server: ThreadingHTTPServer
 
     def log_message(self, _format: str, *_args: object) -> None:
-        """Keep test traffic quiet."""
+        pass
 
     def do_POST(self) -> None:
         controller = cast('FakeController', self.server.controller)

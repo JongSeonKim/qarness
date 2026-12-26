@@ -5,7 +5,6 @@ import { Button } from '@/ui/button'
 
 import { useServerConnection } from './environment-context'
 
-/** 쓰기 화면 바로가기다. 끊긴 동안에도 Tab과 Enter로 안내에 닿는다. */
 export function WriteLink<const TFrom extends string = string, const TTo extends string | undefined = undefined>({
   button,
   className,

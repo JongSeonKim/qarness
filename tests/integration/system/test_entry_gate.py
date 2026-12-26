@@ -38,7 +38,6 @@ _CASES = yaml.safe_load(
 
 @contextmanager
 def _capture_isolation_warnings(monkeypatch: pytest.MonkeyPatch) -> Generator[list[tuple[str, str]]]:
-    """Capture only instance isolation warnings from an independent process state."""
     monkeypatch.setattr(entry_gate, '_warned_resources', set())
     warnings: list[tuple[str, str]] = []
 
@@ -90,7 +89,6 @@ async def test_instance_and_bucket_entry_gate(
     status: int,
     protected_status: int | Literal['pass'],
 ) -> None:
-    """Observe the gate and S3 marker reader, including the branch that skips the probe."""
     async with isolated_db.begin() as db:
         await add_human(db, email='owner@example.org', hashed_password='fixture', role='admin')
         row = await db.get_one(Instance, True)
@@ -119,10 +117,8 @@ async def test_instance_and_bucket_entry_gate(
     else:
         assert isolation_warnings == ([('evidence_bucket', probe)] if status == 503 else [])
         if status == 200:
-            # After a success the protected request does not read storage again.
             storage.get_object.assert_called_once()
         else:
-            # A failure is not remembered, so the protected request reads storage again.
             assert storage.get_object.call_count == 2
         assert storage.get_object.call_args.kwargs['Key'] == evidence_storage.EVIDENCE_INSTANCE_MARKER
 
@@ -130,7 +126,6 @@ async def test_instance_and_bucket_entry_gate(
 async def test_verified_gate_checks_each_request_in_one_statement(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Keep seed verification but never reuse readiness after the only administrator is disabled."""
     check_storage = AsyncMock()
     async with isolated_db.begin() as db:
         admin = await add_human(db, email='owner@example.org', hashed_password='fixture', role='admin')
@@ -146,7 +141,6 @@ async def test_verified_gate_checks_each_request_in_one_statement(
 
 
 async def test_evidence_marker_accepts_a_slow_storage_response() -> None:
-    """Read an installation marker from a socket after the former read timeout."""
     marker = registrar.settings.INSTANCE_ID.encode()
 
     class MarkerHandler(BaseHTTPRequestHandler):
@@ -170,7 +164,6 @@ async def test_evidence_marker_accepts_a_slow_storage_response() -> None:
 
 
 async def test_entry_gate_times_out_when_storage_never_responds(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Cancel a stalled storage probe three seconds after the database check started."""
     loop = asyncio.get_running_loop()
     started = clock = loop.time()
     monkeypatch.setattr(loop, 'time', lambda: clock)
@@ -210,7 +203,6 @@ async def test_entry_gate_times_out_when_storage_never_responds(monkeypatch: pyt
 async def test_gate_reuses_the_marker_check_and_readiness_reads_it_every_time(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Protect requests from a remembered success until readiness sees the bucket fail."""
     async with isolated_db.begin() as db:
         await add_human(db, email='owner@example.org', hashed_password='fixture', role='admin')
     storage = Mock()
@@ -235,7 +227,6 @@ async def test_gate_reuses_the_marker_check_and_readiness_reads_it_every_time(
 async def test_isolation_warning_rearms_only_after_that_resource_passes(
     isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Suppress changing reasons and skip bucket recovery until it has actually been checked."""
     own_id = registrar.settings.INSTANCE_ID
     async with isolated_db.begin() as db:
         await add_human(db, email='owner@example.org', hashed_password='fixture', role='admin')

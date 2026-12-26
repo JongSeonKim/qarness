@@ -1,5 +1,3 @@
-"""What a person does to their own registered PC."""
-
 from typing import TYPE_CHECKING
 
 from backend.app.console.service import environment, task_wake
@@ -28,10 +26,6 @@ async def revoke(
     review_dispatch_enabled: bool,
     wake: task_wake.Wake,
 ) -> None:
-    """Disconnect the current PC.
-
-    Work it was allowed to start and the evidence it registered stay; what it was only given is queued again.
-    """
     async with request_transaction(sessions) as db:
         actor = await user_sessions.recheck_session(db, identity, lock=True)
         owner_id = actor.account.id
@@ -40,7 +34,7 @@ async def revoke(
         )
         if isinstance(outcome, user_daemon.Refusal):
             raise ContractFailureError('STALE_GENERATION')
-        # The same generation sent again changes nothing.
+        # A retry for an already disconnected generation must not repeat the audit or queue changes.
         if outcome is None:
             return
         returned = await execution_work.withdraw_unstarted(db, owner_id, now=outcome.retired_at)

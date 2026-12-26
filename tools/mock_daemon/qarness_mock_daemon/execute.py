@@ -1,5 +1,3 @@
-"""What the mock says happened to a task it was allowed to start. The scene decides; no CLI runs."""
-
 import hashlib
 import struct
 import zlib
@@ -29,16 +27,12 @@ _OBSERVED = {
 
 @dataclass(frozen=True, slots=True)
 class ArtifactFile:
-    """One file the mock made for a declared artifact slot."""
-
     artifact_id: str
     data: bytes
 
 
 @dataclass(frozen=True, slots=True)
 class Outcome:
-    """How one execution ended."""
-
     state: str
     reason: str | None
     observed_model: str | None
@@ -65,7 +59,6 @@ def _is_png(path: str) -> bool:
 
 
 def _accent_color(artifact_id: str) -> tuple[int, int, int]:
-    """Pick a stable, visibly colored accent for one artifact id."""
     digest = hashlib.sha256(artifact_id.encode('utf-8')).digest()
     hue = int.from_bytes(digest[:2], 'big') / 65536
     saturation = 0.55 + digest[2] / 255 * 0.25
@@ -158,7 +151,6 @@ def _result(job_spec: dict[str, Any], scene: str) -> tuple[dict[str, object], tu
     ids = [step['step_id'] for step in job_spec['input']['steps']]
     paths = {item['artifact_id']: item['path'] for item in job_spec.get('artifacts', [])}
     slots = {step['step_id']: list(step.get('artifact_ids', [])) for step in job_spec['input']['steps']}
-    # The second step, or the only one, is the one that fails or blocks.
     troubled = min(1, len(ids) - 1)
     statuses = ['passed'] * len(ids)
     verdict, summary = 'PASS', '모든 단계가 기대와 같다'
@@ -195,7 +187,6 @@ def _result(job_spec: dict[str, Any], scene: str) -> tuple[dict[str, object], tu
 
 
 def execute(job_spec: dict[str, Any], scene: str) -> Outcome:
-    """End the task as the scene says, with the files each executed step declared."""
     if scene == 'cli-error':
         return Outcome('failed', constants.CLI_ERROR_REASON, None, {})
     observed: str | None = job_spec['requested_model']
@@ -208,7 +199,6 @@ def execute(job_spec: dict[str, Any], scene: str) -> Outcome:
 
 
 def stopped(job_spec: dict[str, Any], *, confirmed: bool) -> Outcome:
-    """End a running task that was stopped, with only the first step and its files when confirmed."""
     observed = job_spec['requested_model']
     if not confirmed:
         return Outcome('canceled', 'cancel', observed, {})
@@ -237,5 +227,4 @@ def stopped(job_spec: dict[str, Any], *, confirmed: bool) -> Outcome:
 
 
 def restarted(job_spec: dict[str, Any]) -> Outcome:
-    """Report the result of a task whose process ended without a known outcome."""
     return Outcome('outcome_unknown', 'restarted', None, {})

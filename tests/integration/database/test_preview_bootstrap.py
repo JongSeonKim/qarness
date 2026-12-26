@@ -1,5 +1,3 @@
-"""Exercise the image's CLI, HTTPS login and catalog routes against disposable services."""
-
 import json
 
 from contextlib import contextmanager, suppress
@@ -27,7 +25,6 @@ COMMENT = f"SELECT obj_description('{SCHEMA}'::regnamespace, 'pg_namespace')"
 
 @pytest.fixture(scope='module')
 def controller_image() -> Generator[tuple[str, str]]:
-    """Build committed sources using the same Dockerfile and platform as Fly."""
     sha = git(ROOT, 'rev-parse', 'HEAD')
     name = f'qarness-preview-test-{uuid4().hex}:local'
     try:
@@ -55,7 +52,6 @@ def controller_image() -> Generator[tuple[str, str]]:
 
 @pytest.fixture
 def controller_network(preview_deployment: PreviewDeployment) -> Generator[str]:
-    """Connect the disposable services to a private Docker network."""
     deployment = preview_deployment
     network = f'qarness-preview-test-{uuid4().hex}'
 
@@ -85,8 +81,6 @@ class PublicScenario:
 def local_controller(
     deployment: PreviewDeployment, tag: str, image: str, network: str, scenario: PublicScenario
 ) -> type[bootstrap.LocalImage]:
-    """Use the real image with only the target connections redirected."""
-
     # The fixture commits vary deploy metadata. Reuse the single built image
     # and expose each selected SHA through its normal BUILD_COMMIT setting.
     class Controller(bootstrap.LocalImage):
@@ -146,7 +140,6 @@ def public_scenario(
     controller_network: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> PublicScenario:
-    """Route the temporary server and the simulated Fly app to the built image."""
     deployment = preview_deployment
     tag, built_sha = controller_image
     deployment.security.items[target.ADMIN_EMAIL] = '-' + deployment.security.items[target.ADMIN_EMAIL]
@@ -226,7 +219,6 @@ def public_scenario(
 
 
 async def catalog_counts(deployment: PreviewDeployment) -> object:
-    """Count the complete catalog, including TC-to-Tool links."""
     return await deployment.scalar(
         f"""SELECT ARRAY[
             (SELECT count(*) FROM {SCHEMA}.account WHERE kind = 'human'),
@@ -246,7 +238,6 @@ async def test_preview_bootstrap_recovers_and_preserves_data(
     capsys: pytest.CaptureFixture[str],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Interrupt each write boundary and use a new selected commit to recover."""
     deployment = preview_deployment
     scenario = public_scenario
 

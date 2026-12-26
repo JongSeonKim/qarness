@@ -11,7 +11,6 @@ pytestmark = pytest.mark.unit
 
 
 async def test_account_password_hashes_use_production_argon2() -> None:
-    """Keep the production Argon2 parameters for new accounts, password changes and unknown emails."""
     value = 'Fixture password 7'
     _, initial_hash = prepare_account('owner@example.org', value)
     changed_hash = await passwords.hash_password(value)
@@ -21,7 +20,6 @@ async def test_account_password_hashes_use_production_argon2() -> None:
 
 
 def test_temporary_password_entropy_after_rejection() -> None:
-    """Count only 16-character passwords that contain an ASCII letter and a digit."""
     alphabet = set(passwords.TEMPORARY_ALPHABET)
     without_digits = alphabet.difference(string.digits)
     without_letters = alphabet.difference(string.ascii_letters)
@@ -42,7 +40,6 @@ def test_temporary_password_entropy_after_rejection() -> None:
 async def test_temporary_password_retries_until_it_contains_a_letter_and_a_digit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Skip candidates that lack either required character class before hashing."""
     expected = 'abcdefghjkmnpq23'
     candidates = iter('a' * 16 + '2' * 16 + expected)
     monkeypatch.setattr(passwords.secrets, 'choice', lambda _: next(candidates))

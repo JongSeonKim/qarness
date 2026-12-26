@@ -27,7 +27,6 @@ pytestmark = pytest.mark.unit
 
 @pytest.fixture(scope='module')
 def workflow_jobs() -> dict:
-    """Load the actual CI step commands for every job."""
     return yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']
 
 
@@ -47,7 +46,6 @@ def _step(workflow_jobs: dict, job: str, name: str, env: dict[str, str]) -> subp
 @pytest.mark.parametrize('job', JOBS)
 @pytest.mark.parametrize('seconds', [1, 120], ids=['within-budget', 'over-budget'])
 def test_all_jobs_report_budget(workflow_jobs: dict, job: str, seconds: int, tmp_path: Path) -> None:
-    """Every job records its elapsed time and warns when it exceeds its budget."""
     (tmp_path / 'sitecustomize.py').write_text('import time\ntime.monotonic_ns = lambda: 200_000_000_000\n')
     summary = tmp_path / 'summary.md'
     outcome = _step(
@@ -68,7 +66,6 @@ def test_all_jobs_report_budget(workflow_jobs: dict, job: str, seconds: int, tmp
 
 @pytest.mark.parametrize('job', JOBS)
 def test_start_time_write_failure_warns(workflow_jobs: dict, job: str, tmp_path: Path) -> None:
-    """A start step that cannot append to GITHUB_ENV still succeeds with a warning."""
     outcome = _step(workflow_jobs, job, 'Record job start time', {'GITHUB_ENV': str(tmp_path)})
     assert outcome.returncode == 0
     assert UNAVAILABLE in outcome.stdout
@@ -87,7 +84,6 @@ def test_start_time_write_failure_warns(workflow_jobs: dict, job: str, tmp_path:
 def test_invalid_start_time_parser(
     start: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Exercise all invalid clock inputs directly through the shared script."""
     summary = tmp_path / 'summary.md'
     monkeypatch.setenv('GITHUB_JOB', 'paths')
     monkeypatch.setenv('CI_JOB_STARTED_NS', start)
@@ -102,7 +98,6 @@ def test_invalid_start_time_parser(
 @pytest.mark.parametrize('job', JOBS)
 @pytest.mark.parametrize('start', ['', 'invalid'], ids=['empty', 'malformed'])
 def test_invalid_start_time_warns(workflow_jobs: dict, job: str, start: str, tmp_path: Path) -> None:
-    """Bad timing data emits a telemetry warning without changing the job conclusion."""
     summary = tmp_path / 'summary.md'
     outcome = _step(
         workflow_jobs,
@@ -118,7 +113,6 @@ def test_invalid_start_time_warns(workflow_jobs: dict, job: str, start: str, tmp
 
 @pytest.mark.parametrize('job', JOBS)
 def test_summary_write_failure_warns(workflow_jobs: dict, job: str, tmp_path: Path) -> None:
-    """Failure to write the summary preserves the measured duration and step success."""
     outcome = _step(
         workflow_jobs,
         job,
@@ -134,7 +128,6 @@ def test_summary_write_failure_warns(workflow_jobs: dict, job: str, tmp_path: Pa
 def test_controller_image_cache_summary(
     workflow_jobs: dict, expected: str, tmp_path: Path, *, cached: bool | None
 ) -> None:
-    """Only completed Dockerfile RUN steps count towards the cache result."""
     vertices = [{'digest': 'internal', 'name': '[internal] load cache', 'cached': True, 'completed': 'done'}]
     if cached is not None:
         vertices.extend([
@@ -164,7 +157,6 @@ def test_controller_image_cache_summary(
 
 @pytest.mark.parametrize('shard', [0, 1])
 def test_controller_tests_summary_labels_shard(workflow_jobs: dict, tmp_path: Path, shard: int) -> None:
-    """The shard's actual matrix value appears in its CI summary."""
     steps = workflow_jobs['controller-tests']['steps']
     test_step = next(step for step in steps if step.get('name') == 'Run PostgreSQL tests and check Alembic drift')
     report_step = next(step for step in steps if step.get('name') == 'Report job time budget')

@@ -1,11 +1,9 @@
 import { cn } from 'cn'
 import * as React from 'react'
 
-// 열 사이는 8px씩이고, 양 끝 여백은 표 감싸개의 --table-inset을 따른다.
 const cellInset = 'px-2 first:pl-(--table-inset) last:pr-(--table-inset)'
 
-// flush는 바깥 테두리 없이 쓰는 표다. 양 끝을 주위 글자 시작선에 맞추고,
-// 초점 테두리가 잘리지 않도록 스크롤 상자를 양옆으로 4px 넓힌다.
+// 표 양쪽의 초점 테두리가 스크롤 상자에 잘리지 않도록 여백을 둔다.
 function Table({ className, flush, ...props }: React.ComponentProps<'table'> & { flush?: boolean }) {
   return (
     <div

@@ -1,5 +1,3 @@
-"""Opt-in tests for the built wheel in a clean environment and a TLS controller."""
-
 import asyncio
 import contextlib
 import fcntl
@@ -72,7 +70,7 @@ class Artifacts:
 
 @pytest.fixture(scope='session')
 def wheel_workspace(tmp_path_factory: pytest.TempPathFactory, request: pytest.FixtureRequest) -> Path:
-    """Share the run's build and installation directories across local xdist workers."""
+    # xdist gives each worker its own base directory. Its parent lets all workers share one locked installation.
     base = tmp_path_factory.getbasetemp()
     return base.parent if hasattr(request.config, 'workerinput') else base
 
@@ -92,7 +90,6 @@ def _prepare_once(folder: Path, prepare: Callable[[], object]) -> None:
 
 @pytest.fixture(scope='session')
 def artifacts(wheel_workspace: Path) -> Artifacts:
-    """Build the author wheel from the pinned build dependencies."""
     folder = wheel_workspace / 'author-artifacts'
     _prepare_once(
         folder, lambda: subprocess.run([str(_ROOT / 'build_verified.sh'), str(folder)], check=True, capture_output=True)
@@ -136,7 +133,6 @@ def _install_wheel(root: Path, artifacts: Artifacts) -> None:
 
 @pytest.fixture(scope='session')
 def installed_wheel(artifacts: Artifacts, wheel_workspace: Path) -> tuple[Path, Path]:
-    """Install from verified artifacts with no controller source in the environment."""
     root = wheel_workspace / 'author-install'
     _prepare_once(root, lambda: _install_wheel(root, artifacts))
     return root / 'venv/bin/qarness-author-mcp', root / 'test_support'
@@ -144,12 +140,10 @@ def installed_wheel(artifacts: Artifacts, wheel_workspace: Path) -> tuple[Path, 
 
 @pytest.fixture
 def installation(installed_wheel: tuple[Path, Path], tmp_path: Path) -> tuple[Path, Path, Path]:
-    """Give each client subprocess its own working directory and config path."""
     return tmp_path, *installed_wheel
 
 
 def test_wheel_harness_detects_key_passed_to_subprocess(installation: tuple[Path, Path, Path]) -> None:
-    """Observe explicit child environments even when the parent never exports the key."""
     root, executable, support = installation
     result = subprocess.run(
         [
@@ -169,7 +163,6 @@ def test_wheel_harness_detects_key_passed_to_subprocess(installation: tuple[Path
 @pytest.mark.parametrize('artifact', ['wheel', 'lock'])
 @pytest.mark.parametrize('damage', ['tampered', 'missing'])
 def test_install_refuses_unverified_artifacts(artifacts: Artifacts, tmp_path: Path, artifact: str, damage: str) -> None:
-    """Reject bad or missing files before invoking any dependency installer."""
     copies = Artifacts(
         tmp_path / artifacts.wheel.name, tmp_path / artifacts.lock.name, artifacts.wheel_hash, artifacts.lock_hash
     )
@@ -186,7 +179,6 @@ def test_install_refuses_unverified_artifacts(artifacts: Artifacts, tmp_path: Pa
 
 @pytest.fixture
 async def vault() -> AsyncIterator[tuple[int, dict[str, str]]]:
-    """Expose a test-only in-memory substitute for the OS keyring."""
     secrets: dict[str, str] = {}
 
     async def exchange(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -229,7 +221,6 @@ class Controller:
 async def controller(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], tmp_path: Path
 ) -> AsyncIterator[Controller]:
-    """Run the real author router over HTTPS with a normal and a hidden project."""
     async with isolated_db.begin() as db:
         writer = await add_human(db, email='wheel-writer@example.org', hashed_password='fixture', role='user')
         project = await projects.create_project(db, key='QA', name='Visible')
@@ -417,8 +408,6 @@ def _child_env(executable: Path, support: Path, controller: Controller, port: in
 
 
 class Stdio:
-    """Exchange typed JSON-RPC messages with the installed executable."""
-
     def __init__(self, process: asyncio.subprocess.Process) -> None:
         self.process = process
         self.number = 0
@@ -543,7 +532,6 @@ async def _issue(controller: Controller) -> tuple[str, str]:
 
 
 async def _refuses_recased_ids(server: Stdio, controller: Controller, request: dict) -> None:
-    """One ID written in two cases is refused before any request leaves the client."""
     before = list(controller.request_targets)
     body = request['replacement']
     for field, repeated in (('categoryIds', controller.categories[0]), ('toolIds', controller.tool)):
@@ -564,7 +552,6 @@ def _is_error(result: dict, status: int, code: str) -> None:
 async def test_installed_stdio_tools_and_controller_boundaries(
     installation: tuple[Path, Path, Path], controller: Controller, vault: tuple[int, dict[str, str]]
 ) -> None:
-    """Call every tool from the wheel and reject scope, size, credential and tool violations."""
     key_id, token = await _issue(controller)
     port, secrets = vault
     secrets[controller.origin] = token
@@ -604,7 +591,6 @@ async def test_installed_stdio_tools_and_controller_boundaries(
             assert not (await server.call('proposal_submit', request))['isError']
             assert submissions[-1][1]['replacement']['categoryIds'] == ordered
             if operation == 'update':
-                # An omitted selection keeps the categories of the base revision.
                 del body['categoryIds']
                 request['idempotency_key'] = str(uuid.uuid4())
                 assert not (await server.call('proposal_submit', request))['isError']
@@ -637,7 +623,6 @@ async def test_installed_stdio_tools_and_controller_boundaries(
 async def test_installed_client_blocks_redirects_and_key_echoes(
     installation: tuple[Path, Path, Path], controller: Controller, vault: tuple[int, dict[str, str]]
 ) -> None:
-    """Keep Bearer credentials away from redirect targets and suppress echoed keys."""
     _, token = await _issue(controller)
     port, secrets = vault
     secrets[controller.origin] = token
@@ -656,7 +641,6 @@ async def test_installed_blank_usage_rejected_before_http_and_readable(
     vault: tuple[int, dict[str, str]],
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Reject blank Tool usage before HTTP and read stored blank usage through the wheel."""
     _, token = await _issue(controller)
     port, secrets = vault
     secrets[controller.origin] = token
@@ -696,7 +680,6 @@ async def test_installed_proposal_rejects_invalid_input_before_http(
     outcome: str,
     added: int,
 ) -> None:
-    """Reject invalid UUIDv4 keys and unknown proposal fields without an HTTP request."""
     _, token = await _issue(controller)
     port, secrets = vault
     secrets[controller.origin] = token
@@ -724,7 +707,6 @@ async def test_installed_proposal_rejects_invalid_input_before_http(
 
 
 def _case_input() -> dict[str, Any]:
-    """Drop the read-only category names from the vector's TC body."""
     body = deepcopy(_VECTORS['mcp_bodies']['tc'])
     del body['categories']
     return body
@@ -748,7 +730,6 @@ async def test_installed_proposal_replay_contract(
     outcome: str,
     added: int,
 ) -> None:
-    """Send the caller's key as a header and verify retries against a real committed proposal."""
     _, token = await _issue(controller)
     port, secrets = vault
     secrets[controller.origin] = token
@@ -848,7 +829,6 @@ async def test_installed_output_projection_contract(
     variation: str,
     outcome: str,
 ) -> None:
-    """Apply the same schema projection to MCP text and structured results."""
     _, token = await _issue(controller)
     port, secrets = vault
     secrets[controller.origin] = token
@@ -884,7 +864,6 @@ async def test_installed_server_error_contract(
     code: str,
     retryable: bool,
 ) -> None:
-    """Preserve the server's supported error triples and reject inconsistent wire values."""
     _, token = await _issue(controller)
     port, secrets = vault
     secrets[controller.origin] = token
@@ -907,7 +886,6 @@ def _read_terminal(master: int) -> bytes:
 async def test_installed_registration_turns_off_terminal_echo(
     installation: tuple[Path, Path, Path], controller: Controller, vault: tuple[int, dict[str, str]]
 ) -> None:
-    """Register into the OS-store substitute using a hidden terminal prompt."""
     _, token = await _issue(controller)
     root, executable, support = installation
     port, secrets = vault
@@ -952,7 +930,6 @@ async def test_installed_registration_turns_off_terminal_echo(
 async def test_installed_key_is_scoped_to_exact_https_origin(
     installation: tuple[Path, Path, Path], controller: Controller, vault: tuple[int, dict[str, str]]
 ) -> None:
-    """Use separate keyring entries for distinct origins, even if both name the same TLS listener."""
     _, token = await _issue(controller)
     port, secrets = vault
     secrets[controller.origin] = token
@@ -965,7 +942,6 @@ async def test_installed_key_is_scoped_to_exact_https_origin(
 async def test_installed_client_requires_https_and_trusted_certificates(
     installation: tuple[Path, Path, Path], controller: Controller, vault: tuple[int, dict[str, str]]
 ) -> None:
-    """Reject an insecure origin and never send the key through a failed TLS handshake."""
     root, executable, support = installation
     port, secrets = vault
     _, token = await _issue(controller)

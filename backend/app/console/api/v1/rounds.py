@@ -53,7 +53,7 @@ router = APIRouter(dependencies=[Depends(require_human_credential)], responses=C
 
 
 def _operation(request: Request, **ids: UUID | str) -> str:
-    """The method and path a request key is bound to, with the IDs in one spelling however the request wrote them."""
+    # Use canonical IDs so alternate URL spellings share the same replay key.
     return f'{request.method} {request.app.url_path_for(request.scope["route"].name, **ids)}'
 
 
@@ -75,7 +75,7 @@ async def execution_view(
 
 
 async def _download_slot(request: Request) -> AsyncIterator[None]:
-    """Wait before authorization and hold the slot through the last ASGI send."""
+    # Queue before authorization so it stays fresh. Hold the slot through the last send to bound buffered downloads.
     async with request.app.state.evidence_download_slots:
         yield
 
@@ -92,11 +92,10 @@ async def _verified_chunks(content: bytes) -> AsyncIterator[bytes]:
 
 
 class _EvidenceResponse(StreamingResponse):
-    """Allow a slow download to continue as long as each send makes progress."""
-
     async def stream_response(self, send: Send) -> None:
         async def send_chunk(message: Message) -> None:
             if message['type'] == 'http.response.body':
+                # Time out each send separately so slow clients can finish while they keep making progress.
                 async with asyncio.timeout(_CHUNK_SEND_TIMEOUT_SECONDS):
                     await send(message)
             else:

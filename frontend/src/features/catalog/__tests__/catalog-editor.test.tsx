@@ -218,7 +218,6 @@ test('TC 상세 재조회가 접근 거절이면 편집 폼을 숨기고 목록�
   expect(alert).toHaveTextContent('접근이 필요하면 관리자에게 문의하세요.')
   expect(document.title).toBe('접근 권한이 없습니다. | qarness')
   expect(screen.queryByRole('heading', { name: `${item.key} ${item.name} 편집`, level: 1 })).not.toBeInTheDocument()
-  // 입력하던 값을 되살릴 수 있게 폼은 남기되 보이지 않는다.
   expect(screen.getByLabelText('이름')).not.toBeVisible()
 })
 
@@ -817,7 +816,6 @@ test('목록을 다시 읽어 가리킨 분류의 자리가 바뀌면 따라가�
   await input.click(screen.getByRole('combobox', { name: '분류 (선택)' }))
   await screen.findByRole('option', { name: '라' })
   const listbox = screen.getByRole('listbox', { name: '분류 (선택) 후보' })
-  // 한 줄이 32px이고 두 줄만 보이는 목록이다.
   const rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
     if (this === listbox) return new DOMRect(0, 0, 200, 64)
     const index = [...listbox.children].indexOf(this)
@@ -827,7 +825,6 @@ test('목록을 다시 읽어 가리킨 분류의 자리가 바뀌면 따라가�
     await input.keyboard('{ArrowDown}')
     expect(listbox.scrollTop).toBe(0)
 
-    // 가리킨 「가」가 뒤로 밀리는 이름으로 바뀐다.
     categories = rows.map((row, index) => (index === 0 ? { ...row, name: '하' } : row))
     visibilityRefetch()
     await waitFor(() => expect(screen.getByRole('option', { name: '하' })).toBeInTheDocument())
@@ -869,7 +866,6 @@ test.each([403, 404])('Tool 편집 중 상세 조회가 %s이면 폼을 감추�
   expect(await screen.findByRole('textbox', { name: '이름' })).toHaveValue('입력하던 이름')
 })
 
-/** 감춘 폼의 입력과 태그는 보이지도, 조작되지도 않는다. */
 function expectFormWithheld() {
   for (const field of screen.queryAllByLabelText('이름')) expect(field).not.toBeVisible()
   expect(screen.queryByRole('button', { name: '결제 빼기' })).not.toBeInTheDocument()
@@ -1000,7 +996,6 @@ test.each(['저장', '덮어쓰기'])('감춘 TC 폼은 %s 요청을 보내지 �
   visibilityRefetch()
   expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
 
-  // 감춘 폼에 남은 버튼과 제출 처리기를 직접 부른다.
   if (action === '저장') fireEvent.submit(form)
   else fireEvent.click(within(form).getByText('내 수정으로 덮어쓰기'))
   await new Promise((resolve) => setTimeout(resolve, 50))

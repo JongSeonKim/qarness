@@ -1,5 +1,3 @@
-"""Attempts, the definition they freeze and the work they queue for the requester's PC."""
-
 import secrets
 import string
 
@@ -51,28 +49,21 @@ class Attempt:
     verdict_reason: str | None
     requested_at: datetime
     started_at: datetime | None
-    # Why it ended without a verdict.
     end_cause: str | None
-    # Whether a PC has been given the work and not yet allowed to start it, and why it was last not given to one.
     offered: bool
     wait_reason: str | None
-    # What that PC reports it is waiting for.
     offer_wait_reason: str | None
-    # The provider of the TC profile the attempt was accepted with.
     tc_provider: str
     launch_granted: bool
     stop_requested: bool
     stop_received: bool
     exit_state: str | None
     pending_files: int
-    # While this one waits on a cleanup, the PC of the newest earlier attempt of the TC that was cleaned up.
     cleaned_device_name: str | None
 
 
 @dataclass(frozen=True, slots=True)
 class Cleanup:
-    """A person ending a run without its PC."""
-
     recorded_by: UUID
     recorded_at: datetime
     reason: str | None
@@ -82,8 +73,6 @@ class Cleanup:
 
 @dataclass(frozen=True, slots=True)
 class Offer:
-    """The PC a run was given to and the profile asked of it, as recorded then."""
-
     device_id: str
     generation: int
     assignment_no: int
@@ -99,8 +88,6 @@ class Offer:
 
 @dataclass(frozen=True, slots=True)
 class StepResult:
-    """What the end report said of one step: what was seen, or for a step that was not run why not."""
-
     outcome: StepStatus
     observation: str | None
     reason: str | None
@@ -112,8 +99,6 @@ class StepResult:
 
 @dataclass(frozen=True, slots=True)
 class EvidenceItem:
-    """One registered original file as the run screen lists it."""
-
     evidence_id: UUID
     name: str
     media_type: str
@@ -134,13 +119,10 @@ class Observation:
 
 @dataclass(frozen=True, slots=True)
 class Record:
-    """What one run keeps beyond what the list of attempts says."""
-
     run_id: UUID
     run_status: Status
     tc_revision: int
     step_titles: tuple[tuple[int, str], ...]
-    # The requested profile of each role, as stored at acceptance.
     profiles: dict[str, dict[str, object] | None]
     offer: Offer | None
     launch_id: UUID | None
@@ -152,23 +134,17 @@ class Record:
     assigned_provider: str
     requested_model: str
     ended_at: datetime | None
-    # The person who ended it and what they wrote; neither when the PC or the server did.
     ended_by: UUID | None
     end_reason: str | None
-    # By step ID; empty until an end report with a result in the agreed form is taken.
     step_results: dict[str, StepResult]
-    # Registered originals by step ID, in artifact ID order.
     step_evidence: dict[str, tuple[EvidenceItem, ...]]
     observations: tuple[Observation, ...]
-    # The listed files that are neither registered, quarantined nor missing.
     pending_evidence: int
     cleanup: Cleanup | None
 
 
 @dataclass(frozen=True, slots=True)
 class NewRun:
-    """Everything a new attempt is made of, apart from the definition it freezes."""
-
     project_id: UUID
     case_id: UUID
     tc_id: UUID
@@ -243,10 +219,7 @@ def _case(snapshot: run_model.Snapshot) -> job_spec.Case:
 
 
 async def queue(db: AsyncSession, new: NewRun, *, now: datetime) -> UUID:
-    """Add one waiting attempt and its work; the first attempt of a case freezes the definition.
-
-    The caller holds the requester's account lock and the round, case and latest run locks.
-    """
+    # The caller locks the account, round, case and latest run so concurrent requests cannot both create an attempt.
     snapshot = await runs_crud.find_snapshot(db, new.case_id)
     if snapshot is None:
         snapshot = await _freeze(db, new.project_id, new.case_id, new.tc_id)
@@ -325,7 +298,6 @@ def _attempt(row: Any) -> Attempt:
 
 
 async def round_attempts(db: AsyncSession, round_id: UUID) -> dict[UUID, list[Attempt]]:
-    """Each TC's attempts in the round, in attempt order."""
     found: dict[UUID, list[Attempt]] = {}
     for row in await runs_crud.round_runs(db, round_id, results.STEPS_DONE):
         found.setdefault(row.tc_id, []).append(_attempt(row))
@@ -335,7 +307,6 @@ async def round_attempts(db: AsyncSession, round_id: UUID) -> dict[UUID, list[At
 async def latest_run_groups(
     db: AsyncSession, round_ids: Collection[UUID]
 ) -> dict[UUID, list[summary_rules.LatestRuns]]:
-    """Each round's cases grouped by their newest attempt; a round without a case is left out."""
     found: dict[UUID, list[summary_rules.LatestRuns]] = {}
     for row in await runs_crud.latest_run_groups(db, round_ids):
         found.setdefault(row.round_id, []).append(
@@ -354,8 +325,6 @@ async def latest_run_groups(
 
 @dataclass(frozen=True, slots=True)
 class Target:
-    """What names one attempt to a person: its round, its case as the round froze it, and how it ended."""
-
     round_id: UUID
     round_no: int
     tc_key: str
@@ -366,9 +335,6 @@ class Target:
 
 @dataclass(frozen=True, slots=True)
 class Waiting:
-    """A person's runs of one project that wait for a PC."""
-
-    # The one first in the queue.
     run_id: UUID
     count: int
 
@@ -387,14 +353,12 @@ async def waiting_by_project(db: AsyncSession, owner_id: UUID) -> dict[UUID, Wai
 
 
 async def attempts_by_id(db: AsyncSession, run_ids: Collection[UUID]) -> dict[UUID, Attempt]:
-    """The same view of runs picked from any rounds the caller may read."""
     if not run_ids:
         return {}
     return {row.run_id: _attempt(row) for row in await runs_crud.runs_by_id(db, run_ids, results.STEPS_DONE)}
 
 
 async def observations(db: AsyncSession, job_ids: Collection[UUID]) -> dict[UUID, tuple[Observation, ...]]:
-    """What each job's launch was observed to run with; a job without an observation is left out."""
     if not job_ids:
         return {}
     return {
@@ -413,7 +377,6 @@ async def observations(db: AsyncSession, job_ids: Collection[UUID]) -> dict[UUID
 
 
 async def read_record(db: AsyncSession, run_id: UUID) -> Record:
-    """The record of a run the caller found in a round it may read."""
     row = await runs_crud.run_record(db, run_id)
     offer = await runs_crud.shown_offer(db, row.job_id)
     spec = cast('dict[str, object]', row.spec)
@@ -494,8 +457,6 @@ async def read_record(db: AsyncSession, run_id: UUID) -> Record:
 
 @dataclass(frozen=True, slots=True)
 class StopDisplay:
-    """What a stop view shows at read time."""
-
     run_id: UUID
     phase: stop_rules.StopPhase
     exit_unconfirmed: bool
@@ -513,7 +474,6 @@ def stop_display(
     termination: str | None,
     pending_count: int,
 ) -> StopDisplay | None:
-    """The stop view of one attempt, or nothing when no stop was requested."""
     if not stop_requested:
         return None
     ended = run_status in ('recorded', 'aborted')
@@ -576,7 +536,6 @@ def exit_unconfirmed_for_record(record: Record, connection: str) -> bool:
 
 
 def cleanup_denial_for_record(record: Record, connection: str, *, can_write: bool) -> action_rules.CleanupDenial | None:
-    """Why the reader cannot clean the run up now, or nothing when it can be."""
     return action_rules.cleanup_denial(
         status=record.run_status, connection=connection, termination=record.exit_state, can_write=can_write
     )
@@ -594,7 +553,6 @@ def pending_evidence_for_record(record: Record) -> int | None:
 def evidence_recovery_for_record(
     record: Record, connection: str, *, session_started_at: datetime | None
 ) -> stop_rules.RecoveryState:
-    """Whether files of a running attempt are being recovered in a new session of its PC."""
     after_result = (
         record.result_at is not None and session_started_at is not None and session_started_at > record.result_at
     )
@@ -608,7 +566,6 @@ def evidence_recovery_for_record(
 
 
 def stopping_cause_for_record(record: Record) -> str | None:
-    """RunDetail.abortCause while a stopped run's files are still coming."""
     if record.run_status != 'running' or not record.stop_requested or record.stored_result is None:
         return None
     result = record.stored_result

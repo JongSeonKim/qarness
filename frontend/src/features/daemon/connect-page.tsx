@@ -121,8 +121,7 @@ export function ConnectPage({
   const [changed, setChanged] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [formSent, setFormSent] = useState(false)
-  // 확인을 건너뛰는 승인은 요청마다 한 번이다. 콜백을 보내지 못했거나 새로 고친 화면에는 확인 화면을 보인다.
-  // 저장이 막힌 브라우저에서는 한 화면에 한 번이다.
+  // 새로고침이나 콜백 실패로 자동 승인을 반복하지 않도록 시도를 기록한다. 저장이 막히면 현재 화면에서만 막을 수 있다.
   const [sentBefore] = useState(() => readRequestMark(user.id, request) !== null)
   const [unaskedFailed, setUnaskedFailed] = useState(sentBefore)
   const unaskedTried = useRef(sentBefore)
@@ -162,11 +161,9 @@ export function ConnectPage({
     setBusy(true)
     setActionError(null)
     setChanged(false)
-    // 사람이 확인한 연결은 알림에 PC 이름을 적지 않는다.
     noteAutoSignIn(user.id, unasked?.name ?? null)
     if (kind === 'approve') markRequest(user.id, request, 'sent')
     let sent = false
-    // 자동 승인의 실패에는 오류 문장을 더하지 않고 확인 화면만 보인다.
     const fail = () => {
       if (!unasked) setActionError(actionFailedMessage)
     }
@@ -208,7 +205,6 @@ export function ConnectPage({
         await refetch()
         return
       }
-      // 승인 응답을 받지 못했습니다. 성공으로 보이지 않고 요청 상태를 다시 읽습니다.
       fail()
       await refetch()
     } finally {
@@ -218,7 +214,7 @@ export function ConnectPage({
     }
   }
 
-  // 캐시에 남은 값이 아니라 이 화면이 방금 읽은 값으로만 묻지 않고 승인하거나 화면을 떠난다.
+  // 캐시에는 승인 전에 읽은 값이 남을 수 있어 새 응답을 확인해야 자동 승인하거나 이동할 수 있다.
   const justRead = view.isFetchedAfterMount && !view.isError
   const unaskedPrompt = justRead && view.data?.phase === 'awaiting_approval' && view.data.autoApprove ? view.data : null
   const approveUnasked = useEffectEvent((prompt: ApprovalPrompt) => {
@@ -237,8 +233,7 @@ export function ConnectPage({
     view.data && 'previousName' in view.data && view.data.replaces === 'other_device' ? view.data.previousName : null
   useEffect(() => {
     if (!leaveTo) return
-    // 이 탭이 승인했거나 「연결 중」을 읽은 요청을 처음 떠날 때만 연결 알림과 이전 PC 안내를 남긴다.
-    // 다시 연 주소와 처리한 적 없는 끝난 요청은 옮기기만 한다.
+    // 같은 주소를 다시 열 때 연결 알림이 반복되지 않도록 이 탭에서 처음 떠나는지 확인한다.
     const mark = readRequestMark(user.id, request)
     const first = mark !== 'left' && (mark === 'sent' || connecting)
     if (first && previousPc) rememberPreviousPc(user.id, previousPc)
@@ -324,7 +319,6 @@ export function ConnectPage({
     }
   }
 
-  // 떠나는 상태는 그리지 않는다. 다시 읽은 뒤에 다음 화면으로 넘어간다.
   if (!data || target) {
     if (target && view.isError) return retryCard(loadFailedMessage)
     return card(<p role="status">연결 요청을 확인하는 중</p>)
@@ -439,7 +433,6 @@ function PromptView({
   )
 }
 
-/** 교체하면 이전 연결과 그 작업이 어떻게 되는지다. 이전 PC를 끄라는 안내는 다른 PC일 때만 한다. */
 function ReplacementImpact({
   prompt,
   replaces,

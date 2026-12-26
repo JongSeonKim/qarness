@@ -22,10 +22,7 @@ async def project_for(
 
 
 async def require_qa(db: AsyncSession, actor: Principal, *, write: bool = False, lookup: bool = False) -> bool:
-    """Require QA access to rounds and runs, and report whether the person may also change them.
-
-    A lookup of a stored request answers as if it did not exist.
-    """
+    # Hide the existence of stored requests from callers who have lost access.
     permissions = await user_sessions.effective_permissions(db, actor)
     if 'console.qa.read' not in permissions or (write and 'console.qa.write' not in permissions):
         raise ContractFailureError('NOT_FOUND' if lookup else 'FORBIDDEN')

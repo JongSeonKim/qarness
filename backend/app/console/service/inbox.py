@@ -1,8 +1,4 @@
-"""A person's inbox: what the commits that cause items deliver and take back, and what the person reads and marks.
-
-Items are written in the transaction that causes them, after its business rows and before its stream heads. Whoever
-writes returns whose inbox reads differently, to be signalled with the rest of the transaction.
-"""
+# Write inbox items after business rows but before stream heads. Return recipients to lock all heads in one pass.
 
 from datetime import datetime
 from typing import TYPE_CHECKING, cast
@@ -33,11 +29,7 @@ PREVIEW_SIZE = 3
 
 
 async def note_runs(db: AsyncSession, owner_id: UUID, changes: Sequence[RunChange], now: datetime) -> set[UUID]:
-    """Deliver and take back what changes of the owner's runs cause, and return whose inbox reads differently.
-
-    A run that ended without a verdict may be delivered to its requester, and work that stopped waiting may end or
-    recount the owner's stalled wait. The caller holds the owner's daemon owner lock.
-    """
+    # The daemon owner lock keeps the waiting count stable while we update stalled items.
     told: set[UUID] = set()
     failed = [
         (change.project_id, ended.requester_id, change.run_id)
@@ -67,10 +59,7 @@ async def deliver_stalled(
     approved_at: datetime,
     now: datetime,
 ) -> set[UUID]:
-    """Tell the owner of waiting work in each project once the PC has been lost for long enough.
-
-    The caller holds the owner's daemon owner lock and may not hold the account's: new items only check its key.
-    """
+    # The sweep holds the daemon owner lock. Taking an account lock here would reverse the lock order.
     if not rules.stalled_wait_due(connection, heard_at=heard_at, approved_at=approved_at, now=now):
         return set()
     waiting = await runs.waiting_by_project(db, owner_id)
@@ -80,20 +69,17 @@ async def deliver_stalled(
 
 
 async def withdraw_stalled(db: AsyncSession, owner_id: UUID, now: datetime) -> set[UUID]:
-    """Take back the owner's stalled waits now that the PC is connected again."""
     return {owner_id} if await inbox_crud.withdraw_stalled(db, owner_id, now) else set()
 
 
 async def resolve_failure(
     db: AsyncSession, project_id: UUID, *, requester_id: UUID, run_id: UUID, now: datetime
 ) -> set[UUID]:
-    """Resolve what was delivered of a failed run that a newer attempt replaces."""
     found = await inbox_crud.resolve_failure(db, project_id, requester_id, run_id, now)
     return {requester_id} if found else set()
 
 
 def _run_of(row: inbox_crud.Listed, waiting: dict[UUID, runs.Waiting]) -> UUID | None:
-    """The run an item is about: a notice names it, a stalled wait takes it from the queue, the rest are about it."""
     if row.kind == 'notice':
         return row.run_id
     return waiting[row.subject_id].run_id if row.kind == 'wait_stalled' else row.subject_id
@@ -137,7 +123,6 @@ def _item(
 
 
 async def _items(db: AsyncSession, owner_id: UUID, rows: Sequence[inbox_crud.Listed]) -> dict[UUID, schema.InboxItem]:
-    """Each row with what it points at, with a number of queries that does not depend on how many rows there are."""
     stalled = any(row.kind == 'wait_stalled' for row in rows)
     waiting = await runs.waiting_by_project(db, owner_id) if stalled else {}
     run_of = {row.id: _run_of(row, waiting) for row in rows}
@@ -159,10 +144,8 @@ async def _read(
     tab: str | None = None,
     after: tuple[datetime, UUID] | None = None,
 ) -> tuple[schema.InboxSummary, list[schema.InboxItem], inbox_crud.Listed | None]:
-    """The counts and preview, and one page of ``tab`` with the row to continue after, if more follow."""
     action_required, snoozed = await inbox_crud.counts(db, project_id, owner_id)
     preview = await inbox_crud.page(db, project_id, owner_id, tab='inbox', action_only=True, limit=PREVIEW_SIZE)
-    # One more than a page says whether another one follows.
     found = []
     if tab is not None:
         found = await inbox_crud.page(db, project_id, owner_id, tab=tab, after=after, limit=PAGE_SIZE + 1)
@@ -177,7 +160,6 @@ async def _read(
 
 
 async def summary(db: AsyncSession, owner_id: UUID, project_id: UUID) -> schema.InboxSummary:
-    """The counts and preview the home screen, the sidebar and the inbox share."""
     shown, _, _ = await _read(db, owner_id, project_id)
     return shown
 
@@ -194,11 +176,9 @@ async def read(
     await project_access.project_for(db, actor, project_id)
     owner = actor.account.id
     now = daemon_control.now_utc()
-    # A key answers only the account, project and tab it was issued for.
     context = msgspec.json.encode(['qarness-web/inbox-cursor/v1', instance_id, owner, project_id, query.tab])
     after = None
     if query.page_after is not None:
-        # Only this server writes a payload that its signature accepts.
         payload = page_cursor.unseal(cursor_key, context, query.page_after)
         after = msgspec.json.decode(payload, type=tuple[datetime, UUID])
     counted, items, last = await _read(
@@ -226,12 +206,11 @@ async def change(
     item_id: UUID,
     body: schema.InboxChange,
 ) -> schema.InboxItem:
-    """Set one of the person's own marks; sending the same value again changes nothing."""
     field = cast('rules.Field', next(iter(body.model_fields_set)))
     wanted = bool(getattr(body, field))
     owner = identity.account_id
     async with request_transaction(factory) as db:
-        # The account comes first: storing a mark checks its key, and a commit holding it may resolve this item.
+        # Lock the account first. A mark checks its key, and a transaction holding that lock may resolve this item.
         actor = await sessions.recheck_session(db, identity, lock=True)
         await project_access.require_qa(db, actor)
         await project_access.project_for(db, actor, project_id)

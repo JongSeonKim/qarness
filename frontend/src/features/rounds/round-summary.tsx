@@ -1,4 +1,3 @@
-// S6의 요약 줄, 「실행 끝남」 안내와 격자의 범례다.
 import { ChevronDown } from 'lucide-react'
 import { useId, useState } from 'react'
 

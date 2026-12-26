@@ -1,4 +1,4 @@
-// jsdom에 없는 EventSource의 대역이다. 시험이 여는 시점, 신호, 끊김을 정한다.
+// jsdom에는 EventSource가 없어 연결과 신호 순서를 시험에서 제어한다.
 import { act } from '@testing-library/react'
 import { vi } from 'vitest'
 
@@ -8,11 +8,8 @@ export const streamPosition = { cursor: 'cursor', projectSeq: 0, selfSeq: 0 }
 
 export const streams = {
   all: [] as FakeEventSource[],
-  /** 만들면 곧 열린다. 끄면 시험이 `open`을 부른다. */
   autoOpen: true,
-  /** 열린 연결은 서버처럼 5초마다 신호를 보낸다. 무신호를 볼 때 끈다. */
   heartbeat: true,
-  /** 지금 열려 있거나 여는 중인 연결이다. */
   current() {
     return this.all.findLast((source) => !source.closed)
   },
@@ -80,7 +77,6 @@ export class FakeEventSource {
 
 let sequence = 0
 
-/** 열린 연결로 변경 신호 하나를 보낸다. `projectId`가 없으면 개인 신호다. */
 export function signal(
   change: { type: string; entityId: string; projectId?: string; impact?: string; version?: number },
   seq?: number,
@@ -102,7 +98,6 @@ export const roundChanged = (projectId: string, roundId: string) =>
 
 export const environmentChanged = (userId: string) => signal({ type: 'daemon.readiness_changed', entityId: userId })
 
-/** 숨었던 탭으로 돌아온다. 신호 연결을 새로 열고 열린 화면을 다시 읽는다. */
 export function returnToTab() {
   const visibility = vi.spyOn(document, 'visibilityState', 'get')
   for (const state of ['hidden', 'visible'] as const) {

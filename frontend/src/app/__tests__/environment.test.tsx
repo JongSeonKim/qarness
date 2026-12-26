@@ -48,7 +48,6 @@ let view = connected
 let reads = 0
 const server = setupServer(
   inboxHandler,
-  // 슬롯과 연결은 같은 PC의 값이다.
   http.get(endpoint('/me/workload'), () =>
     HttpResponse.json<Workload>({ ...noWorkload, connection: view.connection, slots: view.slots }),
   ),
@@ -92,7 +91,6 @@ afterAll(() => {
 
 const chip = (name: string | RegExp) => screen.findByRole('button', { name })
 const lost = () => screen.queryByText(/^서버 연결 끊김/)
-/** PC 상태가 바뀌었다는 신호다. */
 const changed = () => environmentChanged(user.id)
 
 test('현황과 칩이 한 조회를 함께 쓰고 이전 PC를 따로 보인다', async () => {
@@ -133,7 +131,6 @@ test('서버에 닿지 않으면 띠와 슬롯 미확인을 보이고 다시 시
   expect(main.getByText('PC 연결')).toBeVisible()
   expect(main.getByText('연결됨')).toBeVisible()
 
-  // 중계기가 계약의 오류 코드 없이 답한 경우다.
   server.use(http.get(endpoint('/me/daemon'), () => new HttpResponse('Bad Gateway', { status: 502 })))
   changed()
   expect(await screen.findByText(/^서버 연결 끊김/)).toHaveTextContent(/서버 연결 끊김 · \d\d:\d\d 기준/)
@@ -302,7 +299,6 @@ test('AI 검토 설명은 눌러서 열고, Esc나 바깥을 눌러 닫으면 �
   expect(popover()).not.toBeInTheDocument()
   await waitFor(() => expect(icon).toHaveFocus())
 
-  // 다른 조작을 눌러 닫으면 초점을 빼앗지 않는다.
   await input.click(icon)
   await input.click(await chip('실행 환경 · 슬롯 0/2'))
   expect(popover()).not.toBeInTheDocument()
@@ -382,7 +378,6 @@ test('브라우저가 먼저 돌아오고 서버가 나중에 살아나도 열�
   act(() => onlineManager.setOnline(true))
   expect(await screen.findByText(/^서버 연결 끊김/)).toBeVisible()
 
-  // 서버가 아직 죽어 있으면 다시 여는 간격이 늘고 띠 문구는 그대로다.
   for (const delay of [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]) {
     await act(() => vi.advanceTimersByTimeAsync(10))
     const opened = streams.all.length

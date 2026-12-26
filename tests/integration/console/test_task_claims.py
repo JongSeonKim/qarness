@@ -1,5 +1,3 @@
-"""Give accepted runs to the requester's PC against a real PC report and PostgreSQL."""
-
 import asyncio
 import json
 
@@ -66,7 +64,6 @@ type Factory = async_sessionmaker[AsyncSession]
 async def test_lost_claim_answers_are_recovered_as_the_example_shows(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Put the example's specification in the queued job and compare both answers as written."""
     await queued_world(person, project)
     example = 'task-start-recovery.json'
     lost, restore = example_step(example, 'claim-lost'), example_step(example, 'claim-restore')
@@ -94,9 +91,7 @@ async def test_lost_claim_answers_are_recovered_as_the_example_shows(
 async def test_an_assignment_keeps_the_pc_and_the_accepted_profile(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Record the offer with what was true then, and send the queued specification without any credential."""
     world = await queued_world(person, project)
-    # A later change of the profile does not reach what was accepted.
     async with isolated_db.begin() as db:
         await accounts.update_profile(
             db, person.owner_id, world.profiles['C'], provider='codex', model='mock-review', effort='high'
@@ -132,7 +127,6 @@ async def test_an_assignment_keeps_the_pc_and_the_accepted_profile(
 
 
 async def test_what_the_pc_holds_is_not_sent_again(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Resend an unheld offer under its number before adding another."""
     await queued_world(person, project, 2)
 
     [first] = await claim_work(person)
@@ -147,7 +141,6 @@ async def test_what_the_pc_holds_is_not_sent_again(person: Person, project: UUID
 
 
 async def test_asking_for_no_work_assigns_nothing(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Leave the queue as it is for a claim of no new work."""
     await queued_world(person, project)
 
     assert await claim_work(person, limit=0) == []
@@ -180,14 +173,12 @@ def _full(body: dict[str, Any]) -> None:
 async def test_an_unready_pc_is_given_nothing_and_the_run_says_why(
     person: Person, project: UUID, isolated_db: Factory, edit: Callable[[dict[str, Any]], None], reason: str
 ) -> None:
-    """Keep the frozen profile and wait until the PC can run it."""
     await queued_world(person, project)
     await person.report(edit)
 
     assert await claim_work(person) == []
     assert await claim_work(person) == []
 
-    # One change of the screen is signalled once, however often the PC asks.
     assert await job_rows(isolated_db) == [('queued', reason, 2)]
     assert [version for _, version in await run_signals(isolated_db)] == [1, 2]
     async with isolated_db() as db:
@@ -200,7 +191,6 @@ async def test_an_unready_pc_is_given_nothing_and_the_run_says_why(
 async def test_a_full_pc_is_told_about_slots_and_still_given_what_it_asks_for(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Leave the slot limit to the PC."""
     await queued_world(person, project)
     await person.report(_full)
 
@@ -213,7 +203,6 @@ async def test_a_full_pc_is_told_about_slots_and_still_given_what_it_asks_for(
 async def test_a_pc_that_is_not_connected_is_given_nothing_and_no_reason_changes(
     person: Person, project: UUID, isolated_db: Factory, silence: int
 ) -> None:
-    """The screens say the connection is lost when they are read, so it is not stored."""
     await queued_world(person, project)
     await person.report(login_expired('claude'))
     assert await claim_work(person) == []
@@ -231,7 +220,6 @@ async def test_a_pc_that_is_not_connected_is_given_nothing_and_no_reason_changes
 async def test_the_person_limit_holds_and_lowering_it_keeps_what_was_given(
     app: FastAPI, person: Person, project: UUID, isolated_db: Factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Count every slot the person holds against the deployment setting."""
     await queued_world(person, project, 6)
     held: list[str] = []
     for _ in range(6):
@@ -247,7 +235,6 @@ async def test_the_person_limit_holds_and_lowering_it_keeps_what_was_given(
 
 
 async def test_nothing_overtakes_a_waiting_exclusive_run(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """The second case of three runs alone, so the third waits behind it until it has run."""
     await queued_world(person, project, 3)
     async with isolated_db.begin() as db:
         await db.execute(
@@ -265,7 +252,6 @@ async def test_nothing_overtakes_a_waiting_exclusive_run(person: Person, project
 
 
 async def _ask_for_model(isolated_db: Factory, model: str) -> None:
-    """Change the model the oldest queued run was accepted with."""
     async with isolated_db.begin() as db:
         job = (await db.scalars(select(run_model.Job).order_by(run_model.Job.queue_no).limit(1))).one()
         profile = await db.get_one(run_model.RunProfile, (job.run_id, 'tc'))
@@ -276,7 +262,6 @@ async def _ask_for_model(isolated_db: Factory, model: str) -> None:
 async def test_an_unready_exclusive_run_is_passed_over_until_it_can_run(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Keep the rest of the queue moving while the PC cannot run it, and hold it back again once it can."""
     await queued_world(person, project, 3)
     async with isolated_db.begin() as db:
         await db.execute(
@@ -354,7 +339,6 @@ async def test_a_review_goes_first_and_then_the_roles_take_turns(
 async def test_a_round_that_needs_a_test_account_is_left_out(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Give out no work of a round whose target has a test account."""
     world = await queued_world(person, project)
     await link_account(isolated_db, world)
 
@@ -366,7 +350,6 @@ async def test_a_round_that_needs_a_test_account_is_left_out(
 async def test_a_person_who_lost_the_permission_is_given_nothing(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Judge the requester again at the time of the claim."""
     await queued_world(person, project)
     async with isolated_db.begin() as db:
         db.add(AccountPermission(account_id=person.owner_id, code='console.qa.write', effect='deny'))
@@ -377,7 +360,6 @@ async def test_a_person_who_lost_the_permission_is_given_nothing(
 
 
 async def test_another_persons_pc_is_given_nothing(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Offer work only to the requester's own PC."""
     await queued_world(person, project)
     async with isolated_db.begin() as db:
         other = await add_human(db, email='other@example.org', hashed_password='fixture', role='user')
@@ -394,7 +376,6 @@ async def test_another_persons_pc_is_given_nothing(person: Person, project: UUID
 async def test_claims_sent_at_once_and_after_reconnecting_give_one_slot(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Hold one slot however often the same offer is asked for."""
     await queued_world(person, project, 3)
     repeated = str(uuid4())
 
@@ -426,7 +407,6 @@ async def test_a_claim_and_a_loss_of_access_take_turns(
     *,
     claim_first: bool,
 ) -> None:
-    """Whichever commits first, nothing is given after the loss."""
     await queued_world(person, project)
     change = await prepare(person, project, administrator)
 
@@ -450,7 +430,6 @@ async def test_a_claim_and_a_loss_of_access_take_turns(
 async def test_a_new_pc_is_given_the_unstarted_work_under_the_next_number(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Free the old slot at replacement and offer the unchanged work to the new PC."""
     await queued_world(person, project)
     [first] = await claim_work(person)
     old_token = person.token
@@ -496,7 +475,6 @@ async def test_redelivery(
     *,
     held: bool,
 ) -> None:
-    """Send the specification again only to someone who may still see it, and otherwise withdraw the offer."""
     await queued_world(person, project)
     [first] = await claim_work(person)
     for loss in lost:
@@ -530,7 +508,6 @@ _ENDS = {
 
 
 async def _queued_as(isolated_db: Factory) -> tuple[int, datetime, dict[str, object]]:
-    """What fixes a job's place in the queue and what it runs."""
     async with isolated_db() as db:
         job = (await db.scalars(select(run_model.Job))).one()
         return job.queue_no, job.queued_at, job.spec
@@ -547,7 +524,6 @@ async def test_return_to_queue(
     *,
     run_ended: bool,
 ) -> None:
-    """Close what was never allowed to start, and queue it again unless its run is already over."""
     await queued_world(person, project)
     queued = await _queued_as(isolated_db)
     await claim_work(person)
@@ -572,7 +548,6 @@ async def test_return_to_queue(
 async def test_returned_work_waits_for_access_and_keeps_its_place(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Leave the run waiting while its requester cannot see the project, and offer it first once they can."""
     await queued_world(person, project, 2)
     [first] = await claim_work(person)
     await leave_project(person)
@@ -631,5 +606,4 @@ async def test_disabling_locks_the_rounds_it_replaces_and_returns_in_one_pass(
         assignees = await db.execute(select(RoundAssignee.round_id, RoundAssignee.user_id))
         assert sorted(assignees.all()) == [(low, administrator), (high, administrator)]
         signals = list(await db.scalars(select(Change.type).where(Change.scope == 'project').order_by(Change.seq)))
-    # One run returned to the queue and one round given another assignee.
     assert sorted(signals[-2:]) == ['round.changed', 'run.changed']

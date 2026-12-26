@@ -134,7 +134,6 @@ async def exchange(
 
 
 async def _end_previous_device_work(db: AsyncSession, issued: IssuedToken) -> launches.Changes:
-    """End or hand over what the replaced PC held, and return what that changed on the screens."""
     owner_id, generation, now = issued.owner_id, issued.device_epoch, issued.exchanged_at
     stopped = await execution_work.stop_started(db, owner_id, generation=generation, now=now)
     await execution_work.release_started_occupancy(db, owner_id, generation=generation, now=now)

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 
-// 429의 Retry-After 동안 남은 초를 센다. 가려졌던 탭으로 돌아오면 지금 시각으로 다시 맞춘다.
+// 숨은 탭에서는 타이머가 늦어질 수 있어 돌아오면 현재 시각으로 남은 시간을 다시 계산한다.
 export function useRetryCountdown() {
   const [retryAt, setRetryAt] = useState<number | null>(null)
   const [now, setNow] = useState(() => Date.now())

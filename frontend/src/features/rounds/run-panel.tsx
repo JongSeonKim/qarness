@@ -1,4 +1,3 @@
-// 실행 상세(S7)다. 시도 한 건의 머리, 안내, 단계·증거·환경 탭을 보인다.
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronRight, Maximize2, Minimize2, X } from 'lucide-react'
 import {
@@ -85,19 +84,15 @@ export function RunPanel({
   attemptNo: number
   tab: RunTab
   full: boolean
-  /** 폭이 좁아 상세가 이미 목록을 덮을 때는 전체 화면 버튼을 숨긴다. */
   hideFull: boolean
   title: RefObject<HTMLHeadingElement | null>
   choose: (attemptNo: number) => void
   changeTab: (tab: RunTab) => void
   toggleFull: () => void
   close: () => void
-  /** 받은 일에서 연 상세라 닫으면 그리로 돌아간다. */
   toInbox: boolean
-  /** 목록이 덮였을 때 목록 대신 보이는 접수 안내다. */
   notices: ReactNode
   canWriteRounds: boolean
-  /** 끝난 최신 시도에 두는 「이 TC 실행」과 그것이 막힌 사유다. */
   execute: ReactNode
   blocked: ReactNode
 }) {
@@ -117,7 +112,7 @@ export function RunPanel({
   const wait = attempt.status === 'waiting' ? shortWait(attempt, mine) : null
   const ended = attempt.status === 'recorded' || attempt.status === 'aborted'
   const hideStatus = ended && (detail?.attempt.status === 'waiting' || detail?.attempt.status === 'running')
-  // 접수한 요청이 읽은 내용에 아직 없다. 접수 전에 보낸 조회는 늦게 와도 옛 내용이라 시각으로 가르지 않는다.
+  // 접수 전에 보낸 조회가 늦게 도착할 수 있어 응답 시각으로 접수 반영 여부를 판단할 수 없다.
   const unread =
     (accepted === 'cancel' && attempt.status === 'waiting') ||
     (accepted === 'stop' && !attempt.stop && !ended) ||
@@ -355,7 +350,6 @@ export function RunPanel({
   )
 }
 
-/** 전체 화면 버튼이 숨겨질 때 초점을 둔 채 숨겨지면 상세 제목이 초점을 받는다. */
 function FullButtonSlot({ fallback, children }: { fallback: RefObject<HTMLElement | null>; children: ReactNode }) {
   const slot = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -372,7 +366,6 @@ function FullButtonSlot({ fallback, children }: { fallback: RefObject<HTMLElemen
   )
 }
 
-/** 머리 상태 줄과 안내 상자의 동작 버튼이 초점을 둔 채 꺼지거나 사라지면 상세 제목이 초점을 받는다. */
 function ExecuteSlot({
   fallback,
   className = 'ml-auto',
@@ -423,7 +416,6 @@ function ExecuteSlot({
   )
 }
 
-/** 머리 상태 줄의 「실행 취소」와 「실행 중단」이다. */
 function HaltButton({
   fallback,
   unread,
@@ -431,7 +423,6 @@ function HaltButton({
   children,
 }: {
   fallback: RefObject<HTMLElement | null>
-  /** 접수한 요청이 읽은 내용에 아직 없다. */
   unread: boolean
   onClick: MouseEventHandler<HTMLButtonElement>
   children: ReactNode
@@ -504,7 +495,7 @@ function AttemptPicker({
   useLayoutEffect(() => {
     const node = list.current
     const previousTop = node?.querySelector<HTMLElement>(`button[value="${previousNewest.current}"]`)
-    // 새 시도가 위에 붙으면 맨 위를 보던 경우에만 새 행을 보여 준다.
+    // 새 시도가 맨 위에 추가돼도 아래로 스크롤해 보던 행이 밀리지 않도록 한다.
     if (node?.scrollTop && previousTop) node.scrollTop += previousTop.offsetTop
     previousNewest.current = newest
   }, [newest])
@@ -512,7 +503,7 @@ function AttemptPicker({
   useLayoutEffect(() => {
     const node = list.current
     if (!open || !node) return
-    // Popover가 배치된 뒤 높이가 줄면 초점 행을 새 높이에 맞춰 보인다.
+    // 팝오버는 배치 후 높이가 줄어 이미 초점을 둔 행이 가려질 수 있다.
     let height = node.clientHeight
     const observer = new ResizeObserver(() => {
       const active = document.activeElement
@@ -649,9 +640,8 @@ function revealAttemptRow(list: HTMLDivElement, row: HTMLButtonElement) {
   else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight
 }
 
-/** 분 단위로 갱신한다. 다시 읽은 값이 같으면 화면을 다시 그리지 않으므로 시계를 따로 둔다. */
+// 재조회한 값이 같으면 다시 그리지 않으므로 경과 시간을 갱신할 시계가 따로 필요하다.
 function Elapsed({ startedAt, endedAt, ended }: { startedAt: string | null; endedAt?: string; ended: boolean }) {
-  // 서버 연결이 끊긴 동안에는 마지막으로 보인 값에서 멈춘다.
   const { disconnected, lostAsOf } = useEnvironment()
   const [now, setNow] = useState(() => (disconnected && lostAsOf) || Date.now())
   const running = !!startedAt && !ended && !disconnected
@@ -665,12 +655,10 @@ function Elapsed({ startedAt, endedAt, ended }: { startedAt: string | null; ende
       clearInterval(timer)
     }
   }, [running])
-  // 끝난 시각을 아직 읽지 않았으면 걸린 시간을 적지 않는다.
   const label = ended && !endedAt ? null : elapsedLabel(startedAt, endedAt, now)
   return label ? <span className="tabular-nums">{label}</span> : null
 }
 
-/** 연 시도의 상태가 바뀔 때만 낭독한다. */
 function Announcement({ attempt, name }: { attempt: Attempt; name: string }) {
   const state = attemptState(attempt)
   const [seen, setSeen] = useState({ runId: attempt.runId, state, text: '' })
@@ -707,7 +695,6 @@ function Body({
   cleanupButton: ReactNode
 }) {
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
-  /** 증거 창에 연 파일이다. 창의 값은 지금 상세에서 읽는다. */
   const [openedId, open] = useState<string | null>(null)
   const opened = openedId ? findFile(detail.steps, openedId) : null
   const toggle = (stepId: string, open: boolean) => {
@@ -946,7 +933,6 @@ function Steps({
   )
 }
 
-/** 결과를 받은 단계 줄의 번호, 제목, 결과다. */
 function StepHead({ step, outcome }: { step: Step; outcome: NonNullable<Step['outcome']> }) {
   return (
     <>
@@ -975,7 +961,6 @@ function EvidenceTab({
   )
   if (neverStarted(detail.attempt)) return note('TC를 시작하지 않아 증거가 없습니다.')
   const { status } = detail.attempt
-  // 결과를 받은 뒤에는 파일을 올리는 중이어도 올라온 파일을 보인다.
   if ((status === 'waiting' || status === 'running') && !detail.steps.some((step) => step.outcome)) {
     return note('증거는 실행이 끝나면 확인할 수 있습니다.')
   }
@@ -983,7 +968,6 @@ function EvidenceTab({
   return <EvidenceList steps={detail.steps} numbered open={open} />
 }
 
-/** 값이 없는 줄은 두지 않는다. */
 function Environment({ detail }: { detail: RunDetail }) {
   const { assignment, profiles } = detail
   const { name, revision, requestedModel, reasoningEffort } = profiles.tc

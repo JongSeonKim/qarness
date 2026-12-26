@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 # Assignment numbers are stored as 32-bit integers; a larger one names no offer.
 _LAST_ASSIGNMENT_NO = 2**31 - 1
 
-# Columns are selected rather than rows of the models, so that a second read sees what was committed in between.
+# Select columns so rereading an offer after locking the round bypasses the ORM identity map.
 
 
 def _offer_columns() -> tuple[InstrumentedAttribute | Label, ...]:
@@ -64,7 +64,6 @@ def _offer_columns() -> tuple[InstrumentedAttribute | Label, ...]:
 
 
 def _generation_offers(*columns: InstrumentedAttribute | Label, owner_id: UUID, generation: int) -> Select:
-    """``columns`` of the TC runs offered to this generation of the owner's PC, with their jobs, runs and rounds."""
     return (
         select(*columns)
         .select_from(Job)
@@ -82,7 +81,6 @@ def _generation_offers(*columns: InstrumentedAttribute | Label, owner_id: UUID, 
 def offer_query(
     *columns: InstrumentedAttribute | Label, owner_id: UUID, generation: int, job_id: UUID, run_id: UUID, no: int
 ) -> Select:
-    """``columns`` of one TC run offered to this generation of the owner's PC, with its job, run and round."""
     query = _generation_offers(*columns, owner_id=owner_id, generation=generation).where(
         Job.id == job_id, Job.run_id == run_id
     )
@@ -92,7 +90,6 @@ def offer_query(
 
 
 async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID, run_id: UUID, no: int) -> Row | None:
-    """One TC run offered to this generation of the owner's PC, open or closed, with its run and round."""
     query = offer_query(
         *_offer_columns(),
         owner_id=owner_id,
@@ -107,7 +104,6 @@ async def offer(db: AsyncSession, owner_id: UUID, generation: int, job_id: UUID,
 async def offers(
     db: AsyncSession, owner_id: UUID, generation: int, keys: Sequence[tuple[UUID, UUID, int]]
 ) -> Sequence[Row]:
-    """The offers these keys name for this owner's PC in one query, in queue order."""
     pairs = [(job_id, run_id, no) for job_id, run_id, no in keys if 0 <= no <= _LAST_ASSIGNMENT_NO]
     if not pairs:
         return []
@@ -126,7 +122,6 @@ async def record_exit_state(db: AsyncSession, launch_id: UUID, *, state: str, co
 
 
 async def open_offers(db: AsyncSession, owner_id: UUID, generation: int) -> Sequence[Row[UUID, UUID, int, str | None]]:
-    """Every offer this generation of the PC holds open, in queue order."""
     return (
         await db.execute(
             select(Job.id, Job.run_id, Assignment.no, Assignment.start_decision)
@@ -143,7 +138,7 @@ async def record_decision(
     await db.execute(
         update(Assignment)
         .where(Assignment.job_id == job_id, Assignment.no == no)
-        # What the PC reported before the decision keeps its sequence, and says nothing about work after it.
+        # Keep the sequence to reject old reports. Pre-grant progress cannot prove the PC received the decision.
         .values(start_request_id=request_id, start_decision=decision, start_reason=reason, daemon_state=None)
     )
 
@@ -196,7 +191,6 @@ async def abort_run(
     preserved_count: int | None = None,
     retry_open_at: datetime | None = None,
 ) -> int:
-    """End the run without a verdict, record why, and return its new version."""
     version = await db.scalar(
         update(Run)
         .where(Run.id == run_id)
@@ -222,10 +216,6 @@ async def abort_run(
 async def kept_offers(
     db: AsyncSession, owner_id: UUID, *, before: int
 ) -> Sequence[Row[UUID, int, UUID, str, UUID, UUID, UUID]]:
-    """Open offers of earlier generations of the PC that are not waiting to be handed over.
-
-    They are those allowed to start, and those refused whose end the PC never reported.
-    """
     return (
         await db.execute(
             select(
@@ -255,7 +245,6 @@ async def kept_offers(
 
 
 async def ended_counts(db: AsyncSession, owner_id: UUID, cause: str) -> dict[int, int]:
-    """How many of the owner's started runs ended for ``cause``, by the generation of the PC that ran them."""
     rows = await db.execute(
         select(Assignment.generation, func.count().label('ended'))
         .join(Launch, (Launch.job_id == Assignment.job_id) & (Launch.assignment_no == Assignment.no))

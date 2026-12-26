@@ -18,7 +18,8 @@ _KEY = re.compile(r'qwa_[A-HJ-NP-Za-km-z2-9_-]{44}')
 
 
 class ConfigurationError(Exception):
-    """A configuration message safe to show without echoing user input."""
+    # The CLI displays this message directly, so it must not echo configuration values.
+    pass
 
 
 def https_origin(value: str) -> str:

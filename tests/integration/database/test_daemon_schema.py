@@ -45,18 +45,15 @@ async def _owner(db: AsyncSession) -> tuple[UUID, DaemonOwner]:
 async def test_account_creation_inserts_the_daemon_owner_row(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Create the daemon owner in the same transaction as a human account."""
     async with isolated_db.begin() as db:
         owner_id = await add_human(db, email='owner-row@example.org', hashed_password='fixture', role='admin')
     async with isolated_db() as db:
         row = await db.get_one(DaemonOwner, owner_id)
         assert (row.last_epoch, row.view_version, row.setup_completed_at) == (0, 1, None)
-        # The values of an account that never connected, so that its first connection counts as a change.
         assert (row.announced_connection, row.announced_session_id, row.view_due_at) == ('none', None, None)
 
 
 async def test_daemon_owner_epoch_cannot_be_negative(isolated_db: async_sessionmaker[AsyncSession]) -> None:
-    """Reject a negative owner generation counter."""
     async with isolated_db.begin() as db:
         owner_id, _ = await _owner(db)
     with pytest.raises(IntegrityError):
@@ -67,7 +64,6 @@ async def test_daemon_owner_epoch_cannot_be_negative(isolated_db: async_sessionm
 async def test_the_announced_connection_is_one_the_view_shows(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Accept each connection of the console view, and no session while there is no connection."""
     async with isolated_db.begin() as db:
         owner_id, _ = await _owner(db)
 
@@ -88,7 +84,6 @@ async def test_the_announced_connection_is_one_the_view_shows(
 async def test_pairing_state_and_failure_reason_constraints(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Accept a failed pairing with a reason and reject a mismatched failure record."""
     now = datetime.now(UTC)
     pairing = DaemonPairing(
         id=uuid4(),
@@ -128,7 +123,6 @@ async def test_pairing_state_and_failure_reason_constraints(
 async def test_pairing_resume_reference_requires_a_positive_epoch(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Accept a resume owner and generation and reject a non-positive resume epoch."""
     now = datetime.now(UTC)
     async with isolated_db.begin() as db:
         owner_id, _ = await _owner(db)
@@ -153,7 +147,6 @@ async def test_pairing_resume_reference_requires_a_positive_epoch(
 async def test_pairing_resume_reference_is_a_pair_on_resume_requests_only(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Reject a lone resume owner or epoch and a resume reference on another intent."""
     now = datetime.now(UTC)
     async with isolated_db.begin() as db:
         owner_id, _ = await _owner(db)
@@ -182,7 +175,6 @@ async def test_pairing_resume_reference_is_a_pair_on_resume_requests_only(
 async def test_pairing_code_hashes_are_unique_when_present(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Reject duplicate code, device-code and user-code hashes across pairings."""
     now = datetime.now(UTC)
     base = {
         'intent': 'register',
@@ -207,7 +199,6 @@ async def test_pairing_code_hashes_are_unique_when_present(
 async def test_active_registration_is_unique_per_owner(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Allow one active registration while retaining retired generation history."""
     now = datetime.now(UTC)
     async with isolated_db.begin() as db:
         owner_id, _ = await _owner(db)
@@ -260,7 +251,6 @@ async def test_active_registration_is_unique_per_owner(
 async def test_daemon_session_requires_its_registration(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Enforce the registration foreign key."""
     now = datetime.now(UTC)
     with pytest.raises(IntegrityError):
         async with isolated_db.begin() as db:
@@ -292,7 +282,6 @@ async def test_daemon_session_requires_its_registration(
 async def test_profile_values_and_names_are_constrained(
     isolated_db: async_sessionmaker[AsyncSession], values: dict[str, object]
 ) -> None:
-    """Require a complete value once saved, and one built-in and one live custom name each."""
     async with isolated_db.begin() as db:
         owner_id, _ = await _owner(db)
     custom = {'kind': 'custom', 'revision': 1, 'name_key': 'taken', 'provider': 'codex', 'model': 'a'}
@@ -309,7 +298,6 @@ async def test_profile_values_and_names_are_constrained(
 async def test_provider_policy_uses_web_provider_names_and_counts_up(
     isolated_db: async_sessionmaker[AsyncSession], provider: str, revision: int
 ) -> None:
-    """Store a policy per web provider with a non-negative revision."""
     async with isolated_db.begin() as db:
         owner_id, _ = await _owner(db)
         db.add(ProviderPolicy(owner_id=owner_id, provider='claude', revision=0, enabled=True))
@@ -320,7 +308,6 @@ async def test_provider_policy_uses_web_provider_names_and_counts_up(
 
 
 async def test_observation_sequence_cannot_be_negative(isolated_db: async_sessionmaker[AsyncSession]) -> None:
-    """Keep zero for a session without an adopted heartbeat."""
     now = datetime.now(UTC)
     async with isolated_db.begin() as db:
         owner_id, _ = await _owner(db)
@@ -362,7 +349,6 @@ async def test_observation_sequence_cannot_be_negative(isolated_db: async_sessio
 async def test_only_pc_changes_carry_a_generation(
     isolated_db: async_sessionmaker[AsyncSession], change_type: str, generation: int | None
 ) -> None:
-    """Require a positive generation on PC changes and none on the others."""
     now = datetime.now(UTC)
     async with isolated_db.begin() as db:
         owner_id, _ = await _owner(db)
@@ -385,7 +371,6 @@ async def test_only_pc_changes_carry_a_generation(
 
 
 async def test_a_provider_never_saved_cannot_be_off(isolated_db: async_sessionmaker[AsyncSession]) -> None:
-    """Accept a switched-off provider from its first revision and refuse one at revision zero."""
     async with isolated_db.begin() as db:
         owner_id, _ = await _owner(db)
         db.add(ProviderPolicy(owner_id=owner_id, provider='claude', revision=1, enabled=False))
@@ -395,7 +380,6 @@ async def test_a_provider_never_saved_cannot_be_off(isolated_db: async_sessionma
 
 
 async def test_only_added_profiles_can_be_archived(isolated_db: async_sessionmaker[AsyncSession]) -> None:
-    """Keep the two built-in profiles of an account from being archived."""
     async with isolated_db.begin() as db:
         owner_id, _ = await _owner(db)
         db.add(
@@ -421,8 +405,6 @@ async def test_only_added_profiles_can_be_archived(isolated_db: async_sessionmak
 
 
 async def test_one_account_keeps_one_settings_answer_per_key(isolated_db: async_sessionmaker[AsyncSession]) -> None:
-    """Refuse a second settings answer under a key, whatever the operation, but not another owner's or a proposal's."""
-
     def answer(owner_id: UUID, operation: str, proposal_id: UUID | None = None) -> RequestReplay:
         return RequestReplay(
             owner_id=owner_id,

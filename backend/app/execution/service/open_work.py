@@ -1,5 +1,3 @@
-"""The open runs of a person's own work, told as the round screens tell them."""
-
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -16,8 +14,6 @@ if TYPE_CHECKING:
     from backend.database import AsyncSession
 
 
-# Where a run stands in the list: running work comes first, then each group from the oldest, and the job settles
-# equal times.
 type Position = tuple[bool, datetime, UUID]
 
 
@@ -25,7 +21,6 @@ type Position = tuple[bool, datetime, UUID]
 class Totals:
     running: int
     waiting: int
-    # Of the waiting, what the PC holds and has not been allowed to start.
     reserved: int
 
 
@@ -41,11 +36,8 @@ class Work:
     tc_id: UUID
     phase: Phase
     waiting: bool
-    # When a waiting one was queued, and when a running one was allowed to start.
     since: datetime
-    # Why a waiting one has not started.
     wait_reason: str | None
-    # The provider of the TC profile the attempt was accepted with.
     provider: str
 
     @property
@@ -54,7 +46,6 @@ class Work:
 
 
 async def totals(db: AsyncSession, owner_id: UUID, projects: Sequence[UUID]) -> Totals:
-    """Count the owner's open work in ``projects`` without reading it."""
     row = await runs_crud.open_work_totals(db, owner_id, projects)
     return Totals(row.running, row.waiting, row.reserved)
 
@@ -68,7 +59,6 @@ async def read(
     after: Position | None,
     limit: int,
 ) -> list[Work]:
-    """At most ``limit`` of the owner's open work following ``after``, in order, with one query."""
     found: list[Work] = []
     for row in await runs_crud.open_work(db, owner_id, projects, after=after, limit=limit):
         phase = rules.phase(
@@ -111,5 +101,4 @@ async def read(
 
 
 async def owners(db: AsyncSession, project_id: UUID, *, tc_id: UUID | None = None) -> Sequence[UUID]:
-    """Who has open work in the project, or on one TC of it."""
     return await runs_crud.open_work_owners(db, project_id, tc_id)

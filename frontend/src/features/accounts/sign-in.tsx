@@ -11,7 +11,6 @@ import { useRetryCountdown } from '@/ui/use-retry-countdown'
 
 type Notice = { kind: 'danger'; message: string } | { kind: 'warning'; message: string } | { kind: 'rate-limited' }
 
-/** 로그인 폼과 오류 안내다. `fixedEmail`을 주면 그 계정으로만 다시 로그인한다. */
 export function SignInForm({
   fixedEmail,
   locked = false,
@@ -19,7 +18,6 @@ export function SignInForm({
   onSignedIn,
 }: {
   fixedEmail?: string
-  /** 보내는 중이 아니어도 잠근다. */
   locked?: boolean
   onPendingChange?: (pending: boolean) => void
   onSignedIn: () => Promise<void>

@@ -10,8 +10,7 @@ ENV_FILE_PATH = BASE_PATH / '.env'
 
 ALEMBIC_VERSION_DIR = BASE_PATH / 'alembic' / 'versions'
 
-# The built web screen, which the controller serves; the image build puts it here.
 FRONTEND_DIST_DIR = PROJECT_ROOT / 'frontend' / 'dist'
 
-# Probes bypass the request concurrency cap.
+# Probes must stay reachable when request slots are exhausted.
 PROBE_REQUEST_PATHS = frozenset({'/health', '/health/', '/ready', '/ready/'})

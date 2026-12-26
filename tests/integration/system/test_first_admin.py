@@ -126,7 +126,6 @@ def _read_tty_prompt(master: int, output: bytearray, prompt: bytes) -> None:
 
 
 async def test_first_admin_uses_hidden_tty_prompt(isolated_db: async_sessionmaker[AsyncSession]) -> None:
-    """Create the first admin through a real terminal without echoing either password input."""
     master, slave = pty.openpty()
     output = bytearray()
     process = None
@@ -183,7 +182,6 @@ async def test_first_admin_rejects_invalid_inputs_without_echo(
     password: bytes,
     extra_env: dict[str, str],
 ) -> None:
-    """Reject unsupported credential sources and invalid input before creating an account."""
     status, output = await _run_cli(
         isolated_db,
         'users',
@@ -208,7 +206,6 @@ async def test_first_admin_rejects_invalid_inputs_without_echo(
 async def test_empty_instance_and_concurrent_cli(
     isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Move a real empty stack to ready after exactly one CLI command commits."""
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=registrar.register_app()), base_url='http://test'
@@ -275,7 +272,6 @@ async def test_empty_instance_and_concurrent_cli(
 
 @pytest.mark.fresh_db
 async def test_failed_audit_rolls_back_admin_creation(isolated_db: async_sessionmaker[AsyncSession]) -> None:
-    """Keep the instance empty if its admin creation audit write cannot commit."""
     async with isolated_db.begin() as db:
         await db.execute(text("ALTER TABLE audit ADD CHECK (event <> 'first_admin_created')"))
 
@@ -287,7 +283,6 @@ async def test_failed_audit_rolls_back_admin_creation(isolated_db: async_session
 
 
 async def test_local_migration_binds_instance_on_fresh_database(empty_db: str) -> None:
-    """Apply baseline 0001 and confirm a restart preserves the instance."""
     engine = engine_for(empty_db)
     try:
         async with engine.begin() as connection:
@@ -303,7 +298,6 @@ async def test_local_migration_binds_instance_on_fresh_database(empty_db: str) -
 async def test_readiness_rejects_another_instance_or_missing_bucket(
     isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Reject an instance mismatch and fail readiness if the evidence bucket is missing."""
     with monkeypatch.context() as settings:
         settings.setattr(registrar.settings, 'INSTANCE_ID', 'another-ci-instance')
         async with client_for_console() as client:
@@ -321,7 +315,6 @@ async def test_readiness_rejects_another_instance_or_missing_bucket(
 async def test_readiness_rejects_excess_seed_grants(
     role: str, permission: str, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Reject unauthorized role grants even when an active administrator exists."""
     status, _ = await _run_cli(isolated_db, 'users', 'create', '--role', 'admin', '--email', 'owner@example.org')
     assert status == 0
     async with isolated_db.begin() as db:

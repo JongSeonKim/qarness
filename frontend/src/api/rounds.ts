@@ -29,17 +29,13 @@ import type {
 
 export const roundKey = (user: string, project: string) => ['rounds', user, project] as const
 
-/** 그 프로젝트에서 읽어 둔 회차 값을 버린다. 보고 있는 조회는 스스로 거절을 보인다. */
 export function discardRounds(client: QueryClient, user: string, project: string) {
   for (const kind of ['rounds', 'round-options', 'run-accepted']) {
     client.removeQueries({ queryKey: [kind, user, project], type: 'inactive' })
   }
 }
 
-/**
- * 프로젝트 접근이 거절됐는지다. 권한이 없으면 403, 할당이 없으면 404로 답한다.
- * 주소의 회차를 찾지 못해 여기서 만든 `NOT_FOUND`는 상태가 0이다.
- */
+// 할당이 없을 때의 404와 화면에서 만든 NOT_FOUND(상태 0)를 구별해야 한다.
 const isProjectDenied = (error: unknown) =>
   error instanceof AccountError && (error.code === 'FORBIDDEN' || (error.code === 'NOT_FOUND' && error.status === 404))
 
@@ -85,7 +81,6 @@ export function roundList(user: string, project: string, q: string, filter?: Rou
     refetchOnWindowFocus: false,
   })
 }
-/** 홈의 카드를 한 번에 읽는다. 회차와 받은 일 건수가 같은 스냅샷이다. */
 export function homeView(user: string, project: string) {
   return queryOptions({
     queryKey: [...roundKey(user, project), 'home'],
@@ -98,13 +93,11 @@ export function homeView(user: string, project: string) {
     refetchOnWindowFocus: false,
   })
 }
-/** 신호를 이어받을 위치와, 이 값이 반영한 순번이다. */
 type Position = Pick<ExecutionView, 'cursor' | 'projectSeq' | 'selfSeq'>
 const position = ({ cursor, projectSeq, selfSeq }: ExecutionView): Position => ({ cursor, projectSeq, selfSeq })
 
 export type RoundDetailRow = RoundView & Position & { canWriteRounds: boolean }
 
-/** 서버가 받는 가장 큰 회차 번호다. */
 const maxRoundNo = 2_147_483_647
 
 export function detail(user: string, project: string, no: string, id?: string) {
@@ -127,10 +120,7 @@ export function detail(user: string, project: string, no: string, id?: string) {
 
 export type HaltKind = 'cancel' | 'stop' | 'cleanup'
 
-/**
- * 취소·중단·기록 바꾸기를 접수한 시도에 남기는 요청의 종류다.
- * 옛 상세처럼 캐시에 남아 상세를 닫았다 열어도 따라간다.
- */
+// 상세를 닫았다 열어도 접수한 요청이 남도록 조회 캐시에 둔다.
 export function acceptedRun(user: string, project: string, round: string, run: string) {
   return queryOptions<HaltKind>({
     queryKey: ['run-accepted', user, project, round, run],
@@ -138,7 +128,7 @@ export function acceptedRun(user: string, project: string, round: string, run: s
   })
 }
 
-/** 실행 상세의 시도 한 건이다. 시도 목록도 같은 응답에서 읽어 패널 안의 값이 서로 어긋나지 않게 한다. */
+// 패널의 시도 목록과 상세가 어긋나지 않도록 같은 응답을 사용한다.
 export function runDetail(user: string, project: string, round: string, run: string) {
   return queryOptions<Position & { round: RoundView; detail: RunDetail }>({
     queryKey: [...roundKey(user, project), 'run', round, run],
@@ -161,8 +151,7 @@ export function runDetail(user: string, project: string, round: string, run: str
         // 이 조회의 404는 회차에 없는 시도일 수 있다.
         (error) => error instanceof AccountError && error.code === 'FORBIDDEN',
       ),
-      // 실행 상세가 거절되면 회차의 값도 바로 가리고, 회차를 다시 읽는 데 성공해야 보인다.
-      // 새 거절에만 가려야 상세만 거절되는 동안 가리기와 다시 읽기가 되풀이되지 않는다.
+      // 상세만 계속 거절될 때 회차를 가리고 다시 읽는 일이 반복되지 않도록 첫 거절에만 처리한다.
       (client, error) => {
         const details = [...roundKey(user, project), 'detail']
         blockQueries(
@@ -179,12 +168,10 @@ export function runDetail(user: string, project: string, round: string, run: str
   })
 }
 
-/** 이미 적용한 값보다 앞서 읽은 응답이다. 버리고 적용한 값을 둔다. */
 function older(next: Position, applied: Position) {
   return next.projectSeq < applied.projectSeq || next.selfSeq < applied.selfSeq
 }
 
-/** 실행한 적이 있는 TC마다의 최근 실행이다. 신호가 와도 5초에 한 번만 다시 읽는다. */
 export function caseRuns(user: string, project: string) {
   return queryOptions<CaseRuns>({
     queryKey: [...roundKey(user, project), 'case-runs'],
@@ -201,18 +188,14 @@ export function caseRuns(user: string, project: string) {
   })
 }
 
-/** 한 번에 더 보이는 실행 수이며 서버의 한 쪽과 같다. */
 const historyPage = 50
 
-/** 읽어 둔 TC 한 건의 실행 이력이다. */
 export type CaseHistory = RunHistory & {
-  /** 처음 읽었을 때 맨 위였던 실행이다. 그 위에 새로 생긴 만큼 더 보인다. */
   anchor: string | null
-  /** 「더 보기」로 고른 데까지의 쪽 수다. */
   pages: number
 }
 
-/** 화면에 보일 실행 수다. 새 실행이 앞에 더해져도 보던 행은 밀려나지 않는다. */
+// 새 실행이 앞에 들어와도 보던 행이 밀려나지 않도록 처음 맨 위였던 실행을 기준으로 센다.
 export function shownRuns({ items, anchor, pages }: Pick<CaseHistory, 'items' | 'anchor' | 'pages'>) {
   return (
     pages * historyPage +
@@ -233,13 +216,8 @@ function readHistory(project: string, tc: string, after: string | null, signal?:
   )
 }
 
-/** 「더 보기」가 답을 기다리는 동안 바라는 쪽 수다. 읽는 중인 이력 조회도 그만큼 읽는다. */
 const wantedPages = new WeakMap<object, number>()
 
-/**
- * TC 한 건의 실행 이력이다. 다시 읽기와 「더 보기」가 모두 이 조회로 앞에서부터 보일 데까지 이어 읽는다.
- * 신호가 와도 1초에 한 번만 다시 읽는다.
- */
 export function caseHistory(user: string, project: string, tc: string) {
   return queryOptions<CaseHistory>({
     queryKey: [...roundKey(user, project), 'case-history', tc],
@@ -281,7 +259,6 @@ export function caseHistory(user: string, project: string, tc: string) {
   })
 }
 
-/** 「더 보기」다. 받은 행으로 모자라면 이력 조회가 읽게 하고, 읽는 중이면 그 답을 기다린다. */
 export async function showOlderRuns(client: QueryClient, user: string, project: string, tc: string) {
   const config = caseHistory(user, project, tc)
   const query = client.getQueryCache().find({ queryKey: config.queryKey, exact: true })
@@ -303,7 +280,6 @@ export async function showOlderRuns(client: QueryClient, user: string, project: 
   }
 }
 
-/** 등록된 증거의 원본이다. 서버는 읽을 때마다 권한을 확인한다. */
 export function evidenceFile(runId: string, evidenceId: string, signal: AbortSignal) {
   return consoleFile(`/runs/${encodeURIComponent(runId)}/evidence/${encodeURIComponent(evidenceId)}`, signal)
 }
@@ -345,7 +321,6 @@ export function requestRuns(round: string, body: Batch, key: string) {
   )
 }
 
-/** 대기 실행 취소, 실행 중단, 기록만 중단으로 바꾸기를 요청한다. `kind`가 경로다. */
 export function haltRun(kind: HaltKind, run: string, body: CancelWaiting | Reason, key: string) {
   return consoleRequest<WaitingCancelled | StopView | Cleanup>(
     `/runs/${encodeURIComponent(run)}/${kind}`,
@@ -356,7 +331,6 @@ export function haltRun(kind: HaltKind, run: string, body: CancelWaiting | Reaso
   )
 }
 
-/** 같은 요청 키로 처리한 결과다. 서버에 남지 않았으면 NOT_FOUND다. */
 export function requestResult(key: string) {
   return consoleRequest<BatchResult>(
     `/me/requests/${encodeURIComponent(key)}`,

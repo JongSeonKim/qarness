@@ -8,10 +8,8 @@ import { openWindows, returnFocus } from './return-focus'
 const width = 320
 const gap = 8
 
-/** 토스트가 가리면 안 되는 창의 제목과 닫기 버튼이다. */
 const windowHeads = '[data-slot="dialog-title"], [data-slot="sheet-title"], button[aria-label*="닫기"]'
 
-/** 토스트가 열린 창의 제목이나 닫기 버튼과 겹치면 그 아래로 내린 위쪽 거리다. */
 function clearOfWindows(height: number) {
   const left = (document.documentElement.clientWidth - width) / 2
   const heads = Array.from(document.querySelectorAll(openWindows), (opened) =>
@@ -31,7 +29,6 @@ function clearOfWindows(height: number) {
 
 const windowContents = '[data-slot="dialog-content"], [data-slot="sheet-content"]'
 
-/** 토스트가 떠 있는 동안에만 창이 열리고 닫히는 것을 지켜본다. */
 function useToastTop() {
   const [top, setTop] = useState(gap)
   const { toasts } = useSonner()
@@ -41,13 +38,13 @@ function useToastTop() {
       const toast = document.querySelector<HTMLElement>('[data-sonner-toast]:not([data-removed="true"])')
       if (toast) setTop(clearOfWindows(toast.offsetHeight))
     }
-    // 창이 열리는 동안의 확대·이동이 끝난 자리로 다시 잰다.
+    // 창이 열리는 동안에는 크기와 위치가 변하므로 애니메이션이 끝난 뒤 다시 잰다.
     function settle(event: Event) {
       if (event.target instanceof Element && event.target.matches(windowContents)) measure()
     }
-    // 토스트가 그려진 뒤에 첫 자리를 잰다.
+    // 토스트가 그려지기 전에는 높이를 잴 수 없다.
     const frame = requestAnimationFrame(measure)
-    // 창과 막은 body 바로 아래에 붙고 떨어진다.
+    // 창과 배경이 body 바로 아래에 붙으므로 하위 트리 전체를 관찰할 필요가 없다.
     const observer = new MutationObserver(measure)
     observer.observe(document.body, { childList: true })
     document.addEventListener('animationend', settle)
@@ -64,7 +61,6 @@ function useToastTop() {
 
 const toaster = '[data-sonner-toaster]'
 
-/** 초점이 토스트 안에 있을 때 닫으면 들어오기 전 자리로 돌린다. */
 function useFocusReturn() {
   // 토스트가 바뀌어도 남도록 토스트 밖에서 마지막으로 초점을 받은 것을 기억한다.
   const before = useRef<HTMLElement>(null)
@@ -130,10 +126,8 @@ function Toaster({ ...props }: ToasterProps) {
           style: toastStyle,
           closeButtonAriaLabel: '닫기',
           classNames: {
-            // 여백은 테두리 1px을 뺀 값이다. 닫기까지의 간격은 글자 동작이 8px, 아이콘 동작이 12px이다.
             toast:
               'py-[7px]! pl-[15px]! pr-[7px]! [&>:is(button,a):not([data-close-button])]:-mr-2 [&>[data-icon-action]]:-mr-1!',
-            // sonner가 왼쪽 위에 원으로 두는 닫기를 맨 오른쪽의 아이콘 버튼으로 바꾼다.
             closeButton:
               'static! order-last size-8! shrink-0 transform-none! rounded-md! border-0! bg-transparent! text-muted-foreground! hover:bg-accent! hover:text-foreground! focus-visible:shadow-none!',
             content: 'min-w-0 flex-1',

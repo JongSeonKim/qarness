@@ -13,7 +13,6 @@ pytestmark = pytest.mark.unit
 
 @pytest.mark.parametrize('row', STREAM['stream_resume'])
 def test_resume_decision(row: list) -> None:
-    """Decide one scope as the contract table does, whose oldest row is the oldest kept at all."""
     matches, after, oldest, head, expected = row
     later = None if oldest is None or after >= head else max(oldest, after + 1)
     assert stream.resume(matches=matches, after=after, oldest=later, head=head) == expected
@@ -21,7 +20,6 @@ def test_resume_decision(row: list) -> None:
 
 @pytest.mark.parametrize('project', [None, uuid4()])
 def test_cursor_round_trip(project: UUID | None) -> None:
-    """A cursor reads back as it was written."""
     cursor = stream.Cursor(uuid4(), project, 7, 2**62)
     text = stream.encode(cursor)
     assert stream.decode(text) == cursor
@@ -40,6 +38,5 @@ def test_cursor_round_trip(project: UUID | None) -> None:
     ],
 )
 def test_text_the_server_did_not_issue_is_no_cursor(values: object) -> None:
-    """Malformed positions are refused rather than queried."""
     text = urlsafe_b64encode(json.dumps(values).encode()).decode().rstrip('=')
     assert stream.decode(text) is None

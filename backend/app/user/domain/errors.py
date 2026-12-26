@@ -1,10 +1,10 @@
 class AccountEmailInUseError(Exception):
-    """Another account already owns this normalized email."""
+    pass
 
 
 class AccountLockBusyError(Exception):
-    """A requested account lock could not be acquired immediately."""
+    pass
 
 
 class LastAdminRequiredError(Exception):
-    """At least one active human administrator must remain."""
+    pass

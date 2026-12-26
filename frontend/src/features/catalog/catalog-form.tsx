@@ -353,9 +353,8 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   saveDisabled?: boolean
   loadError?: unknown
   onError?: (error: unknown) => boolean
-  /** 폼을 감춘 동안에는 화면 위에 따로 뜬 비교 창도 닫는다. */
+  // 비교 창은 폼 밖에 렌더링되므로 폼을 감춰도 내용이 남을 수 있다.
   withheld?: boolean
-  /** 입력이 폼을 연 시점과 다르다. */
   dirty: boolean
   children: ReactNode | ((saving: boolean) => ReactNode)
 }) {
