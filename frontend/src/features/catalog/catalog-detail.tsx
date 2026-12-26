@@ -540,7 +540,12 @@ function CaseDetail({
     <DetailFrame kind="tc" project={project} itemId={definition.id}>
       <SectionCard>
         <div className="flex min-w-0 flex-col gap-3">
-          <h1 className="min-w-0 text-lg leading-7 font-semibold [overflow-wrap:anywhere]">{definition.name}</h1>
+          <h1
+            className="min-w-0 text-lg leading-7 font-semibold [overflow-wrap:anywhere]"
+            data-browser-title={`${definition.key} ${definition.name}`}
+          >
+            {definition.name}
+          </h1>
           <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-4">
             <div className="min-w-0 flex-1 basis-[220px]">
               <DefinitionMeta
@@ -792,7 +797,12 @@ function ToolDetail({
     <DetailFrame kind="tool" project={project} itemId={definition.id}>
       <SectionCard>
         <div className="flex min-w-0 flex-col gap-3">
-          <h1 className="min-w-0 text-lg leading-7 font-semibold [overflow-wrap:anywhere]">{definition.name}</h1>
+          <h1
+            className="min-w-0 text-lg leading-7 font-semibold [overflow-wrap:anywhere]"
+            data-browser-title={definition.key ? `${definition.key} ${definition.name}` : undefined}
+          >
+            {definition.name}
+          </h1>
           <div className="flex min-w-0 flex-wrap items-start justify-between gap-x-4 gap-y-4">
             <div className="min-w-0 flex-1 basis-[220px]">
               <DefinitionMeta

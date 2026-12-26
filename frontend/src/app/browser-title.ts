@@ -1,7 +1,5 @@
 import { useLayoutEffect } from 'react'
 
-export const checkingSessionTitle = '세션 확인 중'
-
 export function useBrowserTitle() {
   useLayoutEffect(() => {
     const previous = document.title
@@ -11,8 +9,8 @@ export function useBrowserTitle() {
         document.querySelector('[data-relogin][open] h1') ??
         document.querySelector('h1:not([hidden], [hidden] *, [data-markdown-heading])') ??
         document.querySelector(':is([data-slot="empty-title"], [data-screen-message]):not([hidden], [hidden] *)')
-      const headingText = heading?.textContent?.trim()
-      const title = `${headingText?.length ? headingText : checkingSessionTitle} | qarness`
+      const headingText = (heading?.getAttribute('data-browser-title') ?? heading?.textContent)?.trim()
+      const title = headingText?.length ? `${headingText} | qarness` : 'qarness'
       if (document.title !== title) document.title = title
     }
 
@@ -22,7 +20,7 @@ export function useBrowserTitle() {
       childList: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ['hidden', 'open'],
+      attributeFilter: ['hidden', 'open', 'data-browser-title'],
     })
     update()
     return () => {

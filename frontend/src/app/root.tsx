@@ -14,7 +14,7 @@ import {
   takeUnsent,
   type UnsentAction,
 } from '@/api/accounts'
-import { checkingSessionTitle, useBrowserTitle } from '@/app/browser-title'
+import { useBrowserTitle } from '@/app/browser-title'
 import { HelpPage, HelpProvider } from '@/app/help'
 import { clearAccountCaches, isScreenAccess, isSessionKey, useSession } from '@/app/session'
 import { Shell } from '@/app/shell'
@@ -182,7 +182,9 @@ export function Root() {
   if (session.isPending && session.errorUpdateCount === 0)
     return (
       <main className="entry-layout">
-        <p role="status">{checkingSessionTitle}</p>
+        <p role="status" data-screen-message="">
+          세션 확인 중
+        </p>
       </main>
     )
   if (!current) {
