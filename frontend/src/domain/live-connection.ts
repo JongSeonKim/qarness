@@ -211,7 +211,7 @@ export function createLiveConnection(client: QueryClient, user: string) {
         }),
         heartbeat: mine(heard),
         reset: mine((reason: ResetReason) => {
-          // 처음부터 다시 열어도 거절되면 즉시 재연결을 반복하지 않도록 간격을 둔다.
+          // 지금부터 받도록 다시 여는 것까지 거절되면 바로 다시 열기를 되풀이하지 않도록 간격을 둔다.
           const again = fromHead
           applied = null
           fromHead = true

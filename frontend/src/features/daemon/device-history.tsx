@@ -143,7 +143,7 @@ function Disconnect({
     if (returned) trigger.current?.focus()
   }, [returned])
 
-  // 해제 중 세션 만료로 화면이 사라지면 로그인 후 돌아온 화면에서만 알릴 수 있다.
+  // 해제 창을 연 채 세션이 끝나 화면이 사라지면, 요청을 보내지 않았어도 로그인하고 돌아온 화면에서 알린다.
   useEffect(
     () => () => {
       if (openRef.current && tabUser() === null) noteInterruptedDisconnect(userId)

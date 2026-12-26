@@ -296,6 +296,7 @@ export function NewProject({ userId }: { userId: string }) {
   const targetsDeferred = action.isSuccess && action.data === null
   const targetsConflict =
     created !== null && action.error instanceof AccountError && action.error.code === 'STALE_REVISION'
+  // 만료로 거절된 쓰기는 다시 로그인한 뒤에 알린다.
   const failure = isSessionExpired(action.error) ? '' : catalogError(action.error)
   const keyError =
     created === null && action.error instanceof AccountError && action.error.code === 'PROJECT_KEY_TAKEN' ? failure : ''

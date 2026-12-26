@@ -67,6 +67,7 @@ function TabsTrigger({
       onClick={(event) => {
         onClick?.(event)
         if (event.defaultPrevented) return
+        // 마우스로 누른 탭에는 키보드용 테두리를 보이지 않고, 키보드·합성 클릭은 기본 초점 표현을 따른다.
         if (event.detail > 0) event.currentTarget.focus({ preventScroll: true, focusVisible: false })
         else event.currentTarget.focus({ preventScroll: true })
       }}

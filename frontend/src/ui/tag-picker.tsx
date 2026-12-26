@@ -392,6 +392,7 @@ export function TagPicker({
               place.up ? 'bottom-full mb-1' : 'top-full mt-1',
             )}
             onPointerDown={(event) => {
+              // 후보와 빈 곳을 눌러도 초점은 입력에 남는다. 링크는 눌러서 옮겨 갈 수 있다.
               if (!(event.target as Element).closest('a')) event.preventDefault()
             }}
           >

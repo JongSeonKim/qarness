@@ -331,6 +331,7 @@ async function parseJson<T>(response: Response) {
 
 export const writeTimeout = 10_000
 
+// 만료되면 바로 세션을 다시 확인한다. 만료를 직접 처리하는 화면은 consoleRequest를 쓴다.
 export function consoleWrite<T>(
   path: string,
   method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',

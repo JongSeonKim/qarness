@@ -292,6 +292,7 @@ export function InboxScreen({
   const reading = !!list && list.pages > list.read && query.isFetching
   async function readMore() {
     if (reading) return
+    // 주소의 항목이 이 쪽에 있어 상세가 열려도 초점은 새로 나온 첫 행에 둔다.
     wanted.current = null
     const first = await showMoreInbox(client, user, project.id, tab)
     if (first && mounted.current) focusLater({ row: first })

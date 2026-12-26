@@ -34,6 +34,7 @@ async function readList(
   for (let attempt = 1; ; attempt += 1) {
     const first = await request(project, tab, null, signal)
     const applied = held()
+    // 이미 적용한 값보다 앞서 읽은 답은 버린다.
     if (applied && (first.projectSeq < applied.projectSeq || first.selfSeq < applied.selfSeq)) {
       return { ...applied, pages: applied.read }
     }

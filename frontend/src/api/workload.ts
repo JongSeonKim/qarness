@@ -46,6 +46,7 @@ type Read = Pick<Workload, 'version' | 'asOf'>
 function replaces(required: number, applied: Read | undefined, response: Read) {
   // 계정과 접근 범위가 바뀌면 값을 지우고 다시 읽으므로, 남아 있는 값은 같은 범위다.
   if (!applies(applied?.version ?? 0, required, response.version, true)) return false
+  // 같은 버전이면 더 오래전에 센 값으로 돌아가지 않는다.
   return !applied || response.version > applied.version || Date.parse(response.asOf) >= Date.parse(applied.asOf)
 }
 
@@ -159,6 +160,7 @@ export const workloadListQuery = (userId: string) =>
   queryOptions({
     ...onSignalOnly,
     queryKey: workloadKey(userId, 'jobs'),
+    // 펼칠 때마다 첫 페이지를 새로 읽도록 닫으면 캐시를 버린다.
     gcTime: 0,
     queryFn: async ({ client, queryKey, signal }): Promise<WorkloadList> => {
       // 목록도 합계를 읽으므로 진행 중인 요약과 경합하지 않게 한다.
