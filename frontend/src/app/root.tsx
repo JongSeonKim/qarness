@@ -6,8 +6,8 @@ import { toast } from 'sonner'
 import {
   isUnreachable,
   mayRestoreSession,
+  onLogin,
   onReadRefused,
-  onSessionKnown,
   onUnsent,
   resetTabUserPage,
   tabUser,
@@ -16,7 +16,7 @@ import {
 } from '@/api/accounts'
 import { useBrowserTitle } from '@/app/browser-title'
 import { HelpPage, HelpProvider } from '@/app/help'
-import { clearAccountCaches, isScreenAccess, isSessionKey, useSession } from '@/app/session'
+import { clearAccountCaches, isScreenAccess, isSessionKey, SessionErrorDuringEdit, useSession } from '@/app/session'
 import { Shell } from '@/app/shell'
 import { SessionCovered } from '@/domain/unsent'
 import { PasswordForm } from '@/features/accounts/password-form'
@@ -64,7 +64,7 @@ export function Root() {
   const {
     query: session,
     refresh,
-    reload,
+    recheckLogin,
     expire,
     resume,
     confirmUserId,
@@ -114,8 +114,10 @@ export function Root() {
     return () => window.removeEventListener('pageshow', restore)
   }, [help, refresh, session.data, skipSession])
 
-  // 서버에 닿지 않을 뿐이면 들어와 있던 화면을 두고, 끊김 안내는 셸이 보인다. 덮은 화면은 어떻게 실패해도 둔다.
-  const keepScreen = session.data?.state === 'full' && (!!session.data.ended || isUnreachable(session.error))
+  // 덮은 화면은 그대로 둔다. 편집 중에는 서버가 5xx로 답해도 쓰던 입력을 지킨다.
+  const keepScreen =
+    session.data?.state === 'full' &&
+    (!!session.data.ended || isUnreachable(session.error) || session.error instanceof SessionErrorDuringEdit)
   const current = !session.isPending && (!session.isError || keepScreen) ? session.data : undefined
   // 세션의 계정이 이 탭의 계정과 다르면 비공개 화면을 열지 않는다.
   const cover = current?.state === 'full' ? current.ended : undefined
@@ -130,11 +132,11 @@ export function Root() {
 
   const lastFocused = useLastFocused()
   const resumed = !!user && !ended
+  const checkLogin = useEffectEvent(recheckLogin)
   useEffect(() => {
-    if (!ended) return
-    // 다른 탭에서 로그인하면 누구인지 읽는다. 같은 계정이면 이어 쓰고, 다른 계정이면 입력을 버린다.
-    return onSessionKnown(() => void reload())
-  }, [ended, reload])
+    if (skipSession) return
+    return onLogin((userId) => void checkLogin(userId))
+  }, [skipSession])
   const confirming = cover === 'confirming' && !!user
   const [accessUnread, setAccessUnread] = useState(false)
   const readAccess = useEffectEvent(confirmAccess)
@@ -202,7 +204,7 @@ export function Root() {
     )
   }
 
-  if (current.state === 'anonymous') return <SignIn refresh={refresh} />
+  if (current.state === 'anonymous' || current.state === 'switched') return <SignIn refresh={refresh} />
   if (current.state === 'expired') {
     return (
       <EntryCard>
