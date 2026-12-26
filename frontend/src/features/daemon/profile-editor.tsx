@@ -161,6 +161,7 @@ export function ProfileEditor({
   const failureBox = useRef<HTMLDivElement>(null)
   const status = useRef<HTMLParagraphElement>(null)
   const deleteButton = useRef<HTMLButtonElement>(null)
+  const closedDeleteForLeave = useRef(false)
   const mounted = useMountedRef()
   useEffect(() => {
     if (focusStatus) status.current?.focus()
@@ -382,19 +383,24 @@ export function ProfileEditor({
       const next = code === 'STALE_REVISION' || code === 'STALE_GENERATION' ? await reread() : undefined
       if (!mounted.current || stale()) return
       const current = next?.profiles.find((item) => item.profileId === profile.profileId)
-      if (next && current) {
+      const message = current
+        ? '프로필 또는 실행 환경이 바뀌었습니다. 내용을 확인하고 다시 눌러 주세요.'
+        : problemText(code)
+      if (closedDeleteForLeave.current) {
+        setFailure({ text: message })
+      } else if (next && current) {
         // 확인하는 사이 바뀌었으면 다시 읽은 값으로 다시 확인한다.
         setDeleting({
           revision: current.revision,
           deviceId: next.deviceId,
           generation: next.generation,
-          message: '프로필 또는 실행 환경이 바뀌었습니다. 내용을 확인하고 다시 눌러 주세요.',
+          message,
         })
       } else if (code === null || code === 'UNAVAILABLE') {
-        setDeleting({ ...deleting, message: writeProblem(code) })
+        setDeleting({ ...deleting, message })
       } else {
         setDeleting(null)
-        setFailure({ text: problemText(code) })
+        setFailure({ text: message })
       }
     } finally {
       mark(false)
@@ -612,13 +618,15 @@ export function ProfileEditor({
               aria-describedby={disconnected ? sheetNoticeId : !connected ? reasonId : undefined}
               onClick={() => {
                 if (disconnected) document.getElementById(sheetNoticeId)?.focus()
-                else if (connected && !sending.current)
+                else if (connected && !sending.current) {
+                  closedDeleteForLeave.current = false
                   setDeleting({
                     revision: current.revision,
                     deviceId: view.deviceId,
                     generation: view.generation,
                     message: null,
                   })
+                }
               }}
             >
               프로필 삭제
@@ -640,14 +648,23 @@ export function ProfileEditor({
           저장
         </Button>
       </SheetFooter>
-      <LeaveGuard dirty={dirty} onStay={route.stay} />
+      <LeaveGuard
+        dirty={dirty}
+        onBlock={() => {
+          if (!confirming) return null
+          closedDeleteForLeave.current = true
+          setDeleting(null)
+          return () => deleteButton.current
+        }}
+        onStay={route.stay}
+      />
       <Dialog open={confirming} onOpenChange={(next) => !next && !sending.current && setDeleting(null)}>
         {deleting && current && (
           <DialogContent
             aria-describedby={undefined}
             onCloseAutoFocus={(event) => {
               event.preventDefault()
-              deleteButton.current?.focus()
+              if (!closedDeleteForLeave.current) deleteButton.current?.focus()
             }}
           >
             <DialogHeader>

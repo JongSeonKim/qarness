@@ -2,7 +2,7 @@ import '@testing-library/jest-dom/vitest'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
@@ -454,6 +454,30 @@ test('좁은 화면에서 전환 목록을 키보드로 열어 이동하고 Esc�
   expect(railButton).toBeVisible()
   act(() => railButton.focus())
   expect(await screen.findByRole('tooltip')).toHaveTextContent(projectB.name)
+})
+
+test('프로젝트 메뉴가 닫힐 때 화면을 넓혀도 선택을 적용하고 다시 좁히면 사이드바를 열 수 있다', async () => {
+  setViewportWidth(640)
+  const { queryClient, input } = show('/inbox')
+  await waitForProjects(queryClient, member.id)
+  await input.click(await screen.findByRole('button', { name: '사이드바 펼치기' }))
+  const sheet = await screen.findByRole('dialog', { name: '사이드바' })
+  await input.click(within(sheet).getByRole('button', { name: `${projectA.name} · 프로젝트 선택` }))
+  const menu = await screen.findByRole('menu')
+  act(() => {
+    fireEvent.click(within(menu).getByRole('menuitemradio', { name: projectB.name }))
+    setViewportWidth(1280)
+  })
+
+  expect(await screen.findByRole('button', { name: `${projectB.name} · 프로젝트 선택` })).toBeVisible()
+  expect(sheet).not.toBeInTheDocument()
+  act(() => setViewportWidth(640))
+  await input.click(screen.getByRole('button', { name: '사이드바 펼치기' }))
+  await screen.findByRole('dialog', { name: '사이드바' })
+  await input.keyboard('{Escape}')
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: '사이드바' })).not.toBeInTheDocument())
+  await input.keyboard('{Control>}b{/Control}')
+  expect(await screen.findByRole('dialog', { name: '사이드바' })).toBeVisible()
 })
 
 test('프로젝트 목록을 불러오지 못하면 다시 시도는 목록만 한 번 더 읽고 빈 목록과 관리자 관리 링크를 보여 준다', async () => {

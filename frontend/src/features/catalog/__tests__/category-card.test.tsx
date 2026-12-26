@@ -23,7 +23,7 @@ import { makeRouter } from '@/app/router'
 import { refusal } from '@/test/contract-error'
 import { environmentHandler, workloadHandler } from '@/test/environment'
 import { forbidWrite, sessions } from '@/test/forbidden-write'
-import { holdResponse } from '@/test/hold-response'
+import { holdRequest, holdResponse } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -378,6 +378,133 @@ test.each(writes)(
     if (!screen.queryByRole('dialog')) expect(card.getByDisplayValue('배송')).toBeVisible()
   },
 )
+
+test('삭제 제한 시간이 지나면 목록을 읽는 중에도 삭제 확인을 닫을 수 있다', async () => {
+  const deadline = new AbortController()
+  const write = holdResponse()
+  const reading = holdResponse()
+  const response = holdResponse()
+  let sent = false
+  server.use(
+    http.get(endpoint(base), async () => {
+      if (sent) {
+        reading.release()
+        await response.pending
+      }
+      return HttpResponse.json([order])
+    }),
+    http.post(endpoint(`${base}/${order.id}/delete`), async () => {
+      sent = true
+      write.release()
+      await response.pending
+      return HttpResponse.json({ removedCount: 0 })
+    }),
+  )
+  const { card, input } = await showCard()
+  const opener = await card.findByRole('button', { name: '주문 삭제' })
+  await input.click(opener)
+  const dialog = within(screen.getByRole('dialog'))
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal)
+  try {
+    await input.click(dialog.getByRole('button', { name: '삭제' }))
+    await write.pending
+    deadline.abort(new DOMException('', 'TimeoutError'))
+    await reading.pending
+    expect(await dialog.findByRole('alert')).toBeVisible()
+    await input.click(dialog.getByRole('button', { name: '취소' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(opener).toHaveFocus()
+  } finally {
+    response.release()
+    timeout.mockRestore()
+  }
+})
+
+test.each(['취소', 'Esc', '머무르기', '다른 입력', '다른 삭제 창'])(
+  '삭제 창을 닫은 뒤(%s) 삭제가 확인되면 알리고 해당 행에서 잃을 초점만 옮긴다',
+  async (close) => {
+    const reread = holdRequest()
+    let sent = false
+    server.use(
+      http.get(endpoint(base), async () => {
+        if (!sent) return HttpResponse.json([payment, order])
+        await reread.waitForRelease()
+        return HttpResponse.json([payment])
+      }),
+      http.post(endpoint(`${base}/${order.id}/delete`), () => {
+        sent = true
+        return refusal('UNAVAILABLE', 503)
+      }),
+    )
+    const { card, input, router } = await showCard()
+    await input.click(await card.findByRole('button', { name: '분류 추가' }))
+    const draft = card.getByLabelText('새 분류 이름')
+    await input.type(draft, '편집 중')
+    await input.click(card.getByRole('button', { name: '주문 삭제' }))
+    const dialog = within(screen.getByRole('dialog'))
+    try {
+      await input.click(dialog.getByRole('button', { name: '삭제' }))
+      await reread.started
+      await dialog.findByRole('alert')
+      if (close === '머무르기') {
+        act(() => {
+          void router.navigate({ to: '/admin/projects' })
+        })
+        await input.click(await screen.findByRole('button', { name: '머무르기' }))
+      } else if (close === '취소') {
+        await input.click(dialog.getByRole('button', { name: '취소' }))
+      } else {
+        await input.keyboard('{Escape}')
+      }
+      if (close === '다른 입력') await input.type(draft, ' 그대로')
+      if (close === '다른 삭제 창') await input.click(card.getByRole('button', { name: '결제 삭제' }))
+    } finally {
+      reread.release()
+    }
+    if (close === '다른 삭제 창') {
+      const next = screen.getByRole('dialog', { name: '‘결제’ 삭제' })
+      const focused = document.activeElement
+      await waitFor(() => expect(card.queryByText('주문')).not.toBeInTheDocument())
+      expect(next).toBeVisible()
+      expect(focused).toHaveFocus()
+      return
+    }
+    expect(await screen.findByText('‘주문’을 삭제했습니다.')).toBeVisible()
+    expect(draft).toHaveValue(close === '다른 입력' ? '편집 중 그대로' : '편집 중')
+    const expected = close === '다른 입력' ? draft : card.getByRole('button', { name: '결제 삭제' })
+    await waitFor(() => expect(expected).toHaveFocus())
+  },
+)
+
+test('삭제 충돌 뒤 닫은 창의 분류가 목록에서 빠지면 다른 사람이 삭제했음을 알리고 옆 행으로 돌아온다', async () => {
+  const reread = holdRequest()
+  let sent = false
+  server.use(
+    http.get(endpoint(base), async () => {
+      if (!sent) return HttpResponse.json([payment, order])
+      await reread.waitForRelease()
+      return HttpResponse.json([payment])
+    }),
+    http.post(endpoint(`${base}/${order.id}/delete`), () => {
+      sent = true
+      return refused('STALE_REVISION')
+    }),
+  )
+  const { card, input } = await showCard()
+  await input.click(await card.findByRole('button', { name: '주문 삭제' }))
+  const dialog = within(screen.getByRole('dialog'))
+  try {
+    await input.click(dialog.getByRole('button', { name: '삭제' }))
+    await reread.started
+    await dialog.findByRole('alert')
+    await input.click(dialog.getByRole('button', { name: '취소' }))
+  } finally {
+    reread.release()
+  }
+
+  expect(await screen.findByText('다른 사람이 이 분류를 먼저 삭제했습니다.')).toBeVisible()
+  await waitFor(() => expect(card.getByRole('button', { name: '결제 삭제' })).toHaveFocus())
+})
 
 test('오프라인이 되어 목록을 읽을 수 없으면 기다리지 않고 실패를 알린다', async () => {
   server.use(

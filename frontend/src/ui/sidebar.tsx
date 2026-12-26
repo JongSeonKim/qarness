@@ -68,7 +68,14 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
 
   const afterMobileClose = React.useRef<(() => void) | null>(null)
   const closeMobile = React.useCallback((afterClose?: () => void) => {
-    if (afterClose) afterMobileClose.current = afterClose
+    if (afterClose) {
+      // 시트가 닫히는 중이면 마지막 동작을 남기고, 폭 전환 등으로 시트가 사라졌으면 바로 실행한다.
+      if (!document.querySelector('[data-sidebar-sheet]')) {
+        afterClose()
+        return
+      }
+      afterMobileClose.current = afterClose
+    }
     setOpenMobile(false)
   }, [])
 
@@ -85,6 +92,7 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
     (returnTo?: HTMLElement | null) => {
       if (isNarrow) {
         if (!openMobile) {
+          if (afterMobileClose.current) return
           returnFocus.current =
             returnTo ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
           setOpenMobile(true)
@@ -378,11 +386,13 @@ function SidebarMenuButton({
   className,
   children,
   onClick,
+  onMobileSelect,
   ...props
 }: React.ComponentProps<'button'> & {
   asChild?: boolean
   active?: boolean
   tooltip?: string
+  onMobileSelect?: () => void
 }) {
   const { compact, sheet } = useSidebarAppearance()
   const { closeMobile } = useSidebar()
@@ -399,7 +409,10 @@ function SidebarMenuButton({
       )}
       onClick={(event) => {
         onClick?.(event)
-        if (sheet) closeMobile()
+        if (!sheet || event.defaultPrevented || event.button !== 0) return
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+        if (onMobileSelect) event.preventDefault()
+        closeMobile(onMobileSelect)
       }}
       {...props}
     >
