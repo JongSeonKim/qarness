@@ -1,5 +1,3 @@
-"""Exercise transaction outcomes on the disposable qarness-web-ci PostgreSQL service."""
-
 from contextlib import aclosing
 from typing import TYPE_CHECKING
 from unittest.mock import Mock
@@ -24,7 +22,6 @@ pytestmark = pytest.mark.integration
 async def test_commit_outcome_controls_rollback_cleanup(
     isolated_db: async_sessionmaker[AsyncSession], *, refused: bool
 ) -> None:
-    """Keep committed side effects and undo them when a deferred constraint refuses the commit."""
     undo = Mock()
     async with isolated_db() as session:
         await session.execute(text('CREATE TEMP TABLE evidence (id int UNIQUE DEFERRABLE INITIALLY DEFERRED)'))
@@ -48,7 +45,6 @@ async def test_commit_outcome_controls_rollback_cleanup(
 
 @pytest.mark.usefixtures('isolated_db')
 async def test_read_session_is_repeatable_read_and_read_only() -> None:
-    """Open a consistent read-only snapshot through the app's default engine outside the template."""
     from backend.database.db import get_session_factory
 
     async with aclosing(get_read_db(get_session_factory())) as sessions:

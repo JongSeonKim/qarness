@@ -89,7 +89,6 @@ async def test_operations_permissions(
     status: int,
     code: str,
 ) -> None:
-    """Apply entry, active human session, role and effective permission checks to both views."""
     if entry != 'ready':
         monkeypatch.setattr(registrar.entry_gate, 'read_entry_state', AsyncMock(return_value=EntryState(entry)))
     async with isolated_db.begin() as db:
@@ -136,7 +135,6 @@ async def test_audit_access_vectors(
     session: str,
     status: int,
 ) -> None:
-    """Require the instance-wide system permission even for people assigned to the audited project."""
     role = 'user' if subject == 'project_assignee' else subject
     permissions = [] if session == 'permission_denied' else ['console.system.read']
     async with isolated_db.begin() as db:
@@ -174,7 +172,6 @@ async def test_audit_filter_vectors(
     include_cli: bool,
     include_access: bool,
 ) -> None:
-    """Return exactly the rows selected by each filter combination in the contract."""
     audit_time = datetime(2026, 12, 17, 12, tzinfo=UTC)
     monkeypatch.setattr(audit_route, 'datetime', SimpleNamespace(now=lambda tz: audit_time.astimezone(tz)))
     first, second = (AuditItem.model_validate(row) for row in _CASES['audit_rows'])
@@ -206,7 +203,6 @@ async def test_audit_snapshot_vectors(
     current: dict[str, str],
     expected: list[str | None],
 ) -> None:
-    """Return the stored role and project name instead of current account or project values."""
     item = AuditItem.model_validate(row)
     async with isolated_db.begin() as db:
         if 'actorRole' in current:
@@ -236,7 +232,6 @@ async def test_audit_snapshot_vectors(
 async def test_audit_snapshot_survives_rename_and_self_role_change(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Capture project names and the actor's pre-change role at each event through the real API."""
     second_admin_email = 'second-admin@example.org'
     member_email = 'assignee@example.org'
     async with isolated_db.begin() as db:
@@ -305,7 +300,6 @@ async def test_audit_snapshot_survives_rename_and_self_role_change(
 async def test_audit_default_period_and_retained_request_lookup(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Default to the exact 720-hour window and allow request lookup across the full retention period."""
     now = datetime.now(UTC).replace(microsecond=0)
     monkeypatch.setattr(audit_route, 'datetime', SimpleNamespace(now=lambda tz: now.astimezone(tz)))
     request = uuid4()
@@ -338,7 +332,6 @@ async def test_audit_default_period_and_retained_request_lookup(
 async def test_audit_database_failure_is_sanitized(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Keep database errors in the typed HTTP envelope when the audit query fails after the gate."""
     headers = await issue_session_headers(isolated_db, administrator)
     async with isolated_db.begin() as db:
         await db.execute(text('ALTER TABLE audit RENAME COLUMN reason_code TO private_fixture_detail'))
@@ -354,7 +347,6 @@ async def test_audit_database_failure_is_sanitized(
 async def test_account_creation_audits_assignments_separately(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Record one instance event and one exact-scope event for each assigned project."""
     first, second = uuid4(), uuid4()
     async with isolated_db.begin() as db:
         db.add_all([
@@ -400,7 +392,6 @@ async def test_account_creation_audits_assignments_separately(
 async def test_audit_period_vectors(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], days: int, status: int
 ) -> None:
-    """Accept positive intervals up to ninety days."""
     headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         response = await client.get(
@@ -433,7 +424,6 @@ async def test_audit_period_vectors(
 async def test_audit_rejects_invalid_filters(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], params: httpx.QueryParams
 ) -> None:
-    """Reject unsupported fields, noncanonical times, malformed values and ambiguous duplicates."""
     headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         response = await client.get(f'{API}/audit-events', params=params, headers=headers)
@@ -454,7 +444,6 @@ async def test_audit_cursors(
     change: str,
     status: int,
 ) -> None:
-    """Keep tied timestamps in UUID order and reject a mismatched or modified cursor."""
     first = UUID(int=2)
     second = UUID(int=1)
     async with isolated_db.begin() as db:
@@ -505,7 +494,6 @@ async def test_audit_cursors(
 async def test_audit_cursor_reauthorizes_after_permission_revocation(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Refuse a valid continuation once its original reader loses the permission."""
     headers = await issue_session_headers(isolated_db, administrator)
     async with isolated_db.begin() as db:
         db.add_all([_event(), _event()])
@@ -533,7 +521,6 @@ async def test_system_uses_startup_checks_across_tabs(
     used_bytes: int | None,
     last_second: int | None,
 ) -> None:
-    """Publish retained evidence usage through the cached storage check."""
     headers = await issue_session_headers(isolated_db, administrator)
     if rows:
         _, given = await granted_run(person, project)
@@ -613,7 +600,6 @@ async def test_system_uses_startup_checks_across_tabs(
     factory.assert_not_called()
     assert (
         storage_probe.await_args_list
-        # The startup check and readiness read the marker; the console requests reuse that success.
         == [call(evidence, registrar.settings.S3_BUCKET, registrar.settings.INSTANCE_ID)] * 2
     )
     database.assert_awaited_once()

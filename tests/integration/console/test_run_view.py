@@ -1,5 +1,3 @@
-"""Read a round's attempts and one run of it, as they stand in real PostgreSQL."""
-
 import hashlib
 import json
 import operator
@@ -83,7 +81,6 @@ async def _read(
 
 
 async def _detail(person: Person, project: UUID, world: World, run_id: str) -> dict[str, Any]:
-    """The run screen's detail, whose attempt is the one the round's list shows."""
     response = await _read(person, project, world.round_id, run_id)
     assert response.status_code == 200, response.text
     body = response.json()
@@ -102,7 +99,6 @@ async def _runs(isolated_db: Factory) -> list[str]:
 
 
 async def _run_of(person: Person, project: UUID, isolated_db: Factory, steps: int) -> tuple[World, str]:
-    """One queued run of a TC with this many steps."""
     world = await build_world(person, project)
     content = test_cases.CaseContent(
         'Shown', 'Sign in', False, tuple(test_cases.Step(f'Step {number}', '') for number in range(steps)), ()
@@ -133,7 +129,6 @@ async def _member(isolated_db: Factory, email: str, project: UUID | None) -> UUI
 async def test_a_run_is_shown_as_it_goes_from_the_queue_to_its_start(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Name the PC once it is offered and the launch once it may start, and send no result before one is taken."""
     world = await queued_world(person, project)
     [run_id] = await _runs(isolated_db)
 
@@ -231,7 +226,6 @@ async def test_a_run_is_shown_as_it_goes_from_the_queue_to_its_start(
 
 
 async def test_the_wait_reason_follows_the_requesters_pc(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Show others the connection of the requester's PC and nothing else of it."""
     world = await queued_world(person, project)
     [run_id] = await _runs(isolated_db)
     viewer = await issue_session_headers(isolated_db, await _member(isolated_db, 'viewer@example.org', project))
@@ -274,7 +268,6 @@ async def test_the_wait_reason_follows_the_requesters_pc(person: Person, project
 async def test_an_offer_taken_back_names_no_pc(
     person: Person, project: UUID, administrator: UUID, isolated_db: Factory
 ) -> None:
-    """Queue the run again as if it had never been given out."""
     world = await queued_world(person, project)
     [run_id] = await _runs(isolated_db)
     await claim_work(person)
@@ -290,7 +283,6 @@ async def test_an_offer_taken_back_names_no_pc(
 async def test_a_new_sign_in_keeps_when_the_pc_was_last_heard(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """A PC that signed in again and has not spoken yet was still last heard before that."""
     world, given = await given_offer(person, project)
     [run_id] = await _runs(isolated_db)
     assert (await start_task(person, given))['body'] == {'granted': True}
@@ -316,7 +308,6 @@ async def test_a_new_sign_in_keeps_when_the_pc_was_last_heard(
 async def test_each_cause_ends_a_run_the_same_way_on_both_screens(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Name the person and their words only when a person ended it, and follow no PC afterwards."""
     world, given = await given_offer(person, project)
     [run_id] = await _runs(isolated_db)
     assert (await start_task(person, given))['body'] == {'granted': True}
@@ -347,7 +338,6 @@ async def test_each_cause_ends_a_run_the_same_way_on_both_screens(
 
 
 async def test_what_the_pc_said_and_was_sent_is_not_shown(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Keep the PC's own words and the specification out of both screens."""
     world, given = await given_offer(person, project)
     [run_id] = await _runs(isolated_db)
     secret = 'spawn failed with token=sk-live-4f9a'
@@ -372,7 +362,6 @@ async def test_what_the_pc_said_and_was_sent_is_not_shown(person: Person, projec
 async def test_only_a_run_of_this_round_in_a_project_the_reader_sees(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Answer any other run and any other reader as if there were nothing."""
     world = await queued_world(person, project)
     [run_id] = await _runs(isolated_db)
     other = await person.client.post(
@@ -409,8 +398,6 @@ async def _more_cases(isolated_db: Factory, project: UUID, owner: UUID) -> list[
 
 
 async def test_more_attempts_take_no_more_queries(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Read every attempt, its result and every requester's PC at once."""
-    # One run with a result, and one still waiting for the requester's PC.
     world = await queued_world(person, project, 2)
     [given] = await claim_work(person)
     await start_task(person, given)
@@ -427,7 +414,6 @@ async def test_more_attempts_take_no_more_queries(person: Person, project: UUID,
     one = await count()
     assert all(one)
 
-    # Two more cases, and a second person whose PC the screens also follow.
     member = await _member(isolated_db, 'second@example.org', project)
     other = await with_pc(person.client, isolated_db, member, person.clock, token='second-device-token')
     await other.connect()
@@ -467,7 +453,6 @@ async def test_the_one_text_of_a_step_is_shown_on_one_side(
     observation: str | None,
     reason: str | None,
 ) -> None:
-    """Say what was seen, or for a step that was not run why not, and never both."""
     world, given = await given_offer(person, project)
     [run_id] = await _runs(isolated_db)
     await start_task(person, given)
@@ -492,7 +477,6 @@ async def test_a_run_shows_of_its_result_what_the_table_says(  # ruff:ignore[com
     files: list[list[str]],
     expected: dict[str, Any],
 ) -> None:
-    """Show the steps as soon as a result is taken, and the verdict only once it is recorded."""
     world, run_id = await _run_of(person, project, isolated_db, len(outcomes) or 2)
     listed: dict[str, str] = {}
     step_ids: dict[str, str] = {}
@@ -516,7 +500,7 @@ async def test_a_run_shows_of_its_result_what_the_table_says(  # ruff:ignore[com
                 selected.append(slot)
             steps.append(step_body(step['step_id'], outcome, artifact_ids=selected))
         assert (await send_control(person, 'tasks.result', ran_report(given, output=output_body(*steps))))['ok'] is True
-        # Files are not received yet, so their states and the end that follows them are written as they will be.
+        # Write the file states and the run's end directly to reach each row of the table without uploading.
         async with isolated_db.begin() as db:
             for artifact_id, state in listed.items():
                 values = {'state': state}
@@ -596,7 +580,6 @@ async def test_a_run_shows_of_its_result_what_the_table_says(  # ruff:ignore[com
 async def test_a_recorded_run_shows_its_verdict_steps_and_observed_model(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Follow the PC's wait and start, then show what the agent wrote and none of its evidence complaints."""
     world, given = await given_offer(person, project)
     [run_id] = await _runs(isolated_db)
     await send_control(
@@ -652,7 +635,6 @@ async def test_a_recorded_run_shows_its_verdict_steps_and_observed_model(
 async def test_exit_unconfirmed_follows_only_the_connection_without_raising_the_run(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Show the same exit state on both screens from a cut connection, without a run version or signal."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
     stopped = await stop_run(person.client, person.headers, run_id, 1, reason='연결 확인', key='conn-stop')
@@ -697,7 +679,6 @@ async def test_exit_unconfirmed_follows_only_the_connection_without_raising_the_
 async def test_exit_unconfirmed_from_the_report_is_shared_and_late_confirmation_clears_it(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Keep the report, the stop view and the detail equal until the confirmed end has no verdict."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
     assert (
@@ -764,7 +745,6 @@ async def test_exit_unconfirmed_from_the_report_is_shared_and_late_confirmation_
 async def test_evidence_recovery_follows_the_pc_and_unsettled_files(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Show recovery only while a new session is connected or unknown while it is cut."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
     artifact_id = given['job_spec']['input']['steps'][0]['artifact_ids'][0]

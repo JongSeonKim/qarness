@@ -1,5 +1,3 @@
-"""One signed-in person and the PCs and connection requests they approve."""
-
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
@@ -33,8 +31,6 @@ HELLO = {
 
 @dataclass
 class Request:
-    """A connection request the person has approved but the PC has not exchanged."""
-
     pairing_id: str
     device_id: str
     form: dict[str, str]
@@ -53,8 +49,6 @@ class Pc:
 
 
 class Owner:
-    """One signed-in person and the PCs that ask to connect to their account."""
-
     def __init__(
         self,
         client: httpx.AsyncClient,

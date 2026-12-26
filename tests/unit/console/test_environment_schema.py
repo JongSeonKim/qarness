@@ -16,6 +16,5 @@ _VIEWS = [
 
 @pytest.mark.parametrize('payload', _VIEWS)
 def test_contract_views_round_trip_on_the_wire(payload: dict[str, object]) -> None:
-    """Accept every valid console view of the contract and write it back unchanged."""
     view = EnvironmentView.model_validate(payload)
     assert view.model_dump(mode='json', by_alias=True, exclude_unset=True) == payload

@@ -1,5 +1,3 @@
-"""ASGI contracts for draining unread request bodies before a response starts."""
-
 from typing import TYPE_CHECKING
 
 import pytest
@@ -13,7 +11,6 @@ _WITH_BODY = {'type': 'http', 'headers': [(b'content-length', b'3')]}
 
 
 async def test_a_refusal_starts_only_after_the_unread_body_is_drained() -> None:
-    """Verify a response sent before the body was read reaches the server with the body consumed."""
     from backend.middleware.body_drain_middleware import RequestBodyDrainMiddleware
 
     chunks = [b'a', b'b', b'c']
@@ -35,7 +32,6 @@ async def test_a_refusal_starts_only_after_the_unread_body_is_drained() -> None:
 
 
 async def test_an_unhandled_error_drains_before_the_server_error_response() -> None:
-    """Verify the body is consumed before the error reaches the handler that answers outside this middleware."""
     from backend.middleware.body_drain_middleware import RequestBodyDrainMiddleware
 
     chunks = [b'a', b'b', b'c']
@@ -57,7 +53,6 @@ async def test_an_unhandled_error_drains_before_the_server_error_response() -> N
 
 @pytest.mark.parametrize('stop', ['disconnect', 'timeout'])
 async def test_an_unfinished_sender_cannot_prevent_the_response(stop: str) -> None:
-    """Verify disconnected and stalled senders release the pending response."""
     import asyncio
 
     from backend.middleware.body_drain_middleware import RequestBodyDrainMiddleware

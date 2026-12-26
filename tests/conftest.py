@@ -64,7 +64,6 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def pytest_unconfigure(config: pytest.Config) -> None:
-    """Drop the run template after the workers finish."""
     global _template_built
     if hasattr(config, 'workerinput') or not _template_built:
         return

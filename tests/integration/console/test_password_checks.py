@@ -1,5 +1,3 @@
-"""Password checks run between two short transactions, so other requests can commit while a hash is computed."""
-
 import asyncio
 
 from dataclasses import dataclass, field
@@ -47,8 +45,6 @@ pytestmark = pytest.mark.integration
 
 @dataclass
 class _HashProbe:
-    """Record how many pooled connections are in use each time Argon2 runs."""
-
     hasher: PasswordHash
     pool: QueuePool
     in_use: list[int] = field(default_factory=list)
@@ -89,7 +85,6 @@ def _run_after_check(
 async def test_hashing_holds_no_database_connection(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Return the connection, and with it every lock, before each hash of a login, change or issue."""
     probe = _HashProbe(passwords.password_hash, isolated_db.kw['bind'].pool)
     monkeypatch.setattr(passwords, 'password_hash', probe)
 
@@ -126,7 +121,6 @@ async def test_hashing_holds_no_database_connection(
 async def test_cancelled_login_leaves_the_hash_queue_without_holding_a_connection(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Wait outside the database pool and let a later login use the released hash slot."""
     started = asyncio.Event()
     release = Event()
     verify = passwords.password_hash.verify
@@ -163,7 +157,6 @@ async def test_concurrent_failures_stay_within_the_limit(
     shared: str,
     limit: int,
 ) -> None:
-    """Refuse the attempts beyond the limit while the earlier ones are still being checked."""
     excess = 3
     checked = 0
     refused = asyncio.Event()
@@ -201,7 +194,6 @@ async def test_concurrent_failures_stay_within_the_limit(
 async def test_only_failed_checks_count_toward_the_limit(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Give the place back after a login, and after a change whose current password was right."""
     async with client_for_console() as client:
         for _ in range(6):
             assert (await log_in(client, ADMIN_EMAIL, PASSWORD)).status_code == 200
@@ -221,7 +213,6 @@ async def test_login_rejects_a_check_that_became_stale(
     monkeypatch: pytest.MonkeyPatch,
     change: str,
 ) -> None:
-    """Recheck the account after a matching password, and count the stale login as a failure."""
     async with client_for_console() as admin, client_for_console() as member, client_for_console() as other:
         assert (await log_in(admin, ADMIN_EMAIL, PASSWORD)).status_code == 200
         issued = await create_member(admin, administrator)
@@ -265,7 +256,6 @@ async def test_login_rejects_a_check_that_became_stale(
 async def test_password_change_rejects_a_check_that_became_stale(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Keep the password an administrator set while the old one was being checked."""
     headers = await issue_session_headers(isolated_db, administrator)
     _, replacement = prepare_account(ADMIN_EMAIL, 'Reset fixture 7!')
 
@@ -289,7 +279,6 @@ async def test_password_change_rejects_a_check_that_became_stale(
 async def test_unknown_email_and_wrong_password_do_the_same_work(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Run the same statements for an unknown, a disabled and an active account, so timing tells none apart."""
     statements: list[str] = []
 
     def record(_connection: object, _cursor: object, statement: str, *_: object) -> None:

@@ -25,7 +25,6 @@ _TYPES = {
 
 @pytest.mark.parametrize(('name', 'valid', 'value'), _VECTORS['cases'])
 def test_proposal_contract_schema(name: str, *, valid: bool, value: dict) -> None:
-    """Validate the planning examples with the actual request and response types."""
     adapter = TypeAdapter(_TYPES[name])
     if valid:
         adapter.validate_python(value)
@@ -36,7 +35,6 @@ def test_proposal_contract_schema(name: str, *, valid: bool, value: dict) -> Non
 
 @pytest.mark.parametrize(('size', 'valid'), _VECTORS['reason_lengths'])
 def test_rejection_reason_code_points(size: int, *, valid: bool) -> None:
-    """Measure the trimmed reason in Unicode code points, including supplementary characters."""
     adapter = TypeAdapter(ProposalDecision)
     reason = '🧪' * size
     payload = {'decision': 'reject', 'reason': f'  {reason}  '}

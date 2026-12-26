@@ -1,5 +1,3 @@
-"""Unit tests for the PC control contract middleware behavior."""
-
 from __future__ import annotations
 
 import asyncio
@@ -37,7 +35,6 @@ def _status_and_body(sent: list[Message]) -> tuple[int, bytes]:
 
 @pytest.mark.parametrize('state', ['admin_required', 'unavailable'])
 async def test_entry_gate_returns_the_plain_error_for_v1_while_not_ready(state: str) -> None:
-    """Gate PC control requests with 503 unavailable instead of the console contract error."""
     from backend.middleware.entry_gate_middleware import EntryGateMiddleware
 
     app = AsyncMock()
@@ -61,7 +58,6 @@ async def test_entry_gate_returns_the_plain_error_for_v1_while_not_ready(state: 
 
 @pytest.mark.parametrize('state', ['admin_required', 'unavailable'])
 async def test_entry_gate_denies_v1_websockets_with_a_503_response(state: str) -> None:
-    """Apply the entry gate to WebSocket upgrades and preserve the 503 plain error."""
     from backend.middleware.entry_gate_middleware import EntryGateMiddleware
 
     app = AsyncMock()
@@ -95,7 +91,6 @@ async def test_entry_gate_denies_v1_websockets_with_a_503_response(state: str) -
 
 
 async def test_contract_cache_marks_every_v1_response_no_store() -> None:
-    """Add no-store even to a v1 response that did not match a route."""
     from backend.middleware.contract_cache_middleware import ContractCacheMiddleware
 
     async def not_found(scope: Scope, receive: Receive, send: Send) -> None:
@@ -110,7 +105,6 @@ async def test_contract_cache_marks_every_v1_response_no_store() -> None:
 
 
 async def test_concurrency_refusal_uses_the_plain_error_for_v1() -> None:
-    """Return 503 unavailable, not the console envelope, when PC control is busy."""
     from backend.middleware.concurrency_limit_middleware import RequestConcurrencyLimitMiddleware
 
     class GatedApp:
@@ -151,7 +145,6 @@ async def test_concurrency_refusal_uses_the_plain_error_for_v1() -> None:
 
 
 async def test_body_limit_closes_an_oversized_v1_websocket_frame_with_1009() -> None:
-    """Apply the control body byte limit to WebSocket text frames as well."""
     from backend.middleware.body_limit_middleware import RequestBodyLimitMiddleware
 
     class FrameApp:
@@ -200,7 +193,6 @@ async def test_body_limit_closes_an_oversized_v1_websocket_frame_with_1009() -> 
 
 
 async def test_websocket_limit_is_separate_from_http_requests() -> None:
-    """Cap open WebSockets separately without taking HTTP slots; closing frees a slot."""
     from backend.middleware.concurrency_limit_middleware import RequestConcurrencyLimitMiddleware
 
     class WebSocketApp:

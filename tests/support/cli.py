@@ -9,7 +9,6 @@ if TYPE_CHECKING:
 
 
 def cli_environment(sessions: async_sessionmaker[AsyncSession]) -> dict[str, str]:
-    """Point a product CLI subprocess to the isolated test database and instance."""
     return os.environ | {
         'TEST_ENV': 'false',
         'DATABASE_NAME': str(sessions.kw['bind'].url.database),

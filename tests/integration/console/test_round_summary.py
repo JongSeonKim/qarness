@@ -1,5 +1,3 @@
-"""Count the cases of rounds by their newest attempts, as they stand in real PostgreSQL."""
-
 import operator
 
 from collections import Counter
@@ -56,7 +54,6 @@ async def _view(person: Person, project: UUID, **params: str) -> dict[str, Any]:
 
 
 def _counted(cases: list[dict[str, Any]]) -> dict[str, Any]:
-    """The known part of a summary, counted from the attempts a round screen lists."""
     latest = [case['attempts'][-1] for case in cases if case['attempts']]
     statuses = Counter(item['status'] for item in latest)
     verdicts = Counter(item['verdict'] for item in latest)
@@ -73,7 +70,6 @@ def _counted(cases: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 async def _round(person: Person, world: World) -> dict[str, Any]:
-    """The round as S6 shows it, after checking that the list says the same and that both add up."""
     [shown] = (await _view(person, world.project_id, screen='S6', roundId=world.round_id))['rounds']
     listing = (await _view(person, world.project_id, screen='S4'))['rounds']
     [listed] = [row for row in listing if row['roundId'] == world.round_id]
@@ -87,7 +83,6 @@ async def _round(person: Person, world: World) -> dict[str, Any]:
 
 @pytest.mark.parametrize('sample', ROUND_SUMMARY['home_aggregates'])
 async def test_the_contract_table(person: Person, project: UUID, isolated_db: Factory, sample: dict[str, Any]) -> None:
-    """Add up each row's attempts as the table says, leaving what reviews and judgements decide unknown."""
     world = await build_world(person, project, case_count=sample['tcCount'])
     names: list[str] = sorted({row[0] for row in sample['attempts']})
     for tc, number, status, verdict, _review, _history, _reviewing, stopping, unconfirmed in sorted(
@@ -111,7 +106,6 @@ async def test_the_contract_table(person: Person, project: UUID, isolated_db: Fa
 async def test_every_stored_state_is_counted_the_same_on_both_screens(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Count one case in each state a run can be stored in, and one never run."""
     phases = ['queued', 'offered', 'reserved', 'starting', 'executing', 'finishing', 'stopping']
     phases += ['exit_unconfirmed', 'recorded', 'aborted']
     world = await build_world(person, project, case_count=len(phases) + 1)
@@ -134,7 +128,6 @@ async def test_every_stored_state_is_counted_the_same_on_both_screens(
 async def test_a_cut_connection_makes_a_running_case_one_to_check(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Count the exit as unconfirmed once the requester's PC is cut off."""
     world = await build_world(person, project)
     await place_attempt(world, isolated_db, 0, 'executing')
 
@@ -143,7 +136,6 @@ async def test_a_cut_connection_makes_a_running_case_one_to_check(
         return summary['running'], summary['stopping'], summary['unconfirmed']
 
     assert await stopped() == (1, 0, 0)
-    # Unheard for a while is not yet cut off.
     person.clock[0] += timedelta(seconds=45)
     assert await stopped() == (1, 0, 0)
     person.clock[0] += timedelta(seconds=45)
@@ -153,7 +145,6 @@ async def test_a_cut_connection_makes_a_running_case_one_to_check(
 async def test_a_round_awaits_review_until_a_case_is_open_again(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Leave the phase when a case is run again or a case is added."""
     world = await build_world(person, project, case_count=2)
     await place_attempt(world, isolated_db, 0, 'recorded', verdict='PASS')
     assert (await _round(person, world))['phase'] == 'in_progress'
@@ -164,10 +155,8 @@ async def test_a_round_awaits_review_until_a_case_is_open_again(
     await place_attempt(world, isolated_db, 0, 'queued', expected=1)
     rerun = await _round(person, world)
     assert rerun['phase'] == 'in_progress'
-    # The verdict of the earlier attempt no longer counts.
     assert rerun['summary']['verdictCounts']['PASS'] == 0
 
-    # Another round whose one case ended, given one more case.
     other = await another_round(person, world, name='Added', cases=world.cases[:1])
     await place_attempt(other, isolated_db, 0, 'recorded', verdict='FAIL')
     assert (await _round(person, other))['phase'] == 'awaiting_review'
@@ -183,9 +172,7 @@ async def test_a_round_awaits_review_until_a_case_is_open_again(
 async def test_the_list_is_narrowed_by_phase_and_search_together(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Keep only the rounds that match both."""
     world = await build_world(person, project)
-    # Round 1 has no name and nothing run.
     ended = await another_round(person, world, name='Release one')
     await place_attempt(ended, isolated_db, 0, 'recorded', verdict='PASS')
     await another_round(person, world, name='Release two')
@@ -210,7 +197,6 @@ async def test_the_list_is_narrowed_by_phase_and_search_together(
 async def test_the_view_query_table(
     person: Person, project: UUID, isolated_db: Factory, *, valid: bool, query: dict[str, str]
 ) -> None:
-    """Take a filter with the list only, and nothing with the home screen."""
     world = await build_world(person, project)
     await accept_runs(world)
     async with isolated_db() as db:
@@ -218,7 +204,6 @@ async def test_the_view_query_table(
     real = {'roundId': world.round_id, 'runId': run_id}
     params = {name: real.get(name, value) for name, value in query.items()}
     if valid and 'roundNo' in params:
-        # The table's number stands for a round that exists; this project has only its first.
         params['roundNo'] = '1'
 
     response = await person.client.get(
@@ -232,7 +217,6 @@ async def test_the_view_query_table(
 
 
 async def test_more_rounds_take_no_more_queries(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Count every listed round and follow its PCs at once."""
     world = await build_world(person, project, case_count=2)
     await place_attempt(world, isolated_db, 0, 'executing')
 

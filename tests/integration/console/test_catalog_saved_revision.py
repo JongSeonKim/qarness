@@ -89,7 +89,6 @@ async def _stored_revision(db: AsyncSession, entity: str, item_id: UUID, revisio
 async def test_catalog_saved_revision_sequence(  # ruff:ignore[complex-structure]
     entity: str, administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Expose revision saver and DB time through HTTP across save, approval and read paths."""
     assert administrator
     async with isolated_db.begin() as db:
         project = await projects.create_project(db, key='QA', name='Saved revision')
@@ -241,7 +240,6 @@ async def test_catalog_saved_revision_sequence(  # ruff:ignore[complex-structure
 async def test_catalog_saved_email_preserves_email_norm(
     entity: str, raw_email: str, administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Round-trip account emails through save and read without re-normalizing them."""
     assert administrator
     stored_email = normalize_human_email(raw_email)
     async with isolated_db.begin() as db:

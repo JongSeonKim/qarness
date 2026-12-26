@@ -100,7 +100,6 @@ def _command(
 
 
 async def test_preview_access(preview_deployment: PreviewDeployment) -> None:
-    """Require TLS at the product entry points and exercise privileges after each baseline install."""
     assert await preview_deployment.call() == 0
     server = preview_deployment.server
     keychain = preview_deployment.security
@@ -151,7 +150,6 @@ async def test_preview_access(preview_deployment: PreviewDeployment) -> None:
 
 
 async def test_preview_role_isolation(preview_deployment: PreviewDeployment) -> None:
-    """Deny schema changes and extra table operations to the app and all access to other roles."""
     assert await preview_deployment.call() == 0
     server = preview_deployment.server
     app_password = preview_deployment.security.items[preview.APP_PASSWORD]
@@ -166,7 +164,6 @@ async def test_preview_role_isolation(preview_deployment: PreviewDeployment) -> 
     application = await server.connect(preview.PREVIEW_APP_ROLE, app_password)
     try:
         assert await application.fetchval('SELECT current_schema()') == preview.PREVIEW_SCHEMA
-        # New tables inherit the application grants.
         await application.execute('INSERT INTO created_after_install VALUES (1)')
         assert await application.fetchval('SELECT id FROM created_after_install') == 1
         await application.execute('UPDATE created_after_install SET id = 2')

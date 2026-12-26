@@ -87,7 +87,6 @@ class World:
         return reader
 
     async def record(self, *, rounds: int = 1, users: tuple[UUID, ...] = (), project: UUID | None = None) -> list[UUID]:
-        """Commit changes of new rounds in a project and of personal inboxes."""
         keys = sorted(uuid4() for _ in range(rounds))
         async with self.factory.begin() as db:
             await changes_crud.record_changes(
@@ -105,7 +104,6 @@ class World:
 
 @pytest.fixture
 async def world(isolated_db: Factory, administrator: UUID) -> AsyncGenerator[World]:
-    """Two projects, a member of the first and a hub on a manual clock installed in the application."""
     async with isolated_db.begin() as db:
         project = (await projects.create_project(db, key='QA', name='QA')).id
         other = (await projects.create_project(db, key='ZZ', name='Other')).id
@@ -130,7 +128,6 @@ def _summary(changes: list[Change]) -> list[tuple[str, str, int]]:
 
 
 async def test_the_view_cursor_continues_without_a_gap(world: World) -> None:
-    """Changes after the snapshot of a view are replayed, and each event ID resumes right after it."""
     headers = await world.headers()
     await world.record(users=(world.member,))
     view = await world.cursor(headers)
@@ -158,7 +155,6 @@ async def test_the_view_cursor_continues_without_a_gap(world: World) -> None:
 async def test_a_commit_between_the_check_and_the_registration_is_delivered(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Nothing committed after the opening snapshot is skipped."""
     read_heads = changes_crud.read_heads
 
     async def then_commit(db: AsyncSession, scopes: Collection[changes_crud.Scope]) -> dict:
@@ -173,7 +169,7 @@ async def test_a_commit_between_the_check_and_the_registration_is_delivered(
 
 
 async def test_interleaved_commits_arrive_in_sequence_order(world: World) -> None:
-    """A second writer waits for the first at the stream head, so a sequence number never appears late."""
+    """Hold the first writer at the stream head so a second cannot publish a later ID before it."""
     reader = await world.open()
     first, second = uuid4(), uuid4()
     async with world.factory() as db:
@@ -195,7 +191,6 @@ async def test_interleaved_commits_arrive_in_sequence_order(world: World) -> Non
 
 
 async def test_a_rolled_back_change_wakes_nothing(world: World) -> None:
-    """Only a committed write is reported to the publisher."""
     written: list[frozenset[str]] = []
     stop = commit_watch.watch(written.append)
     try:
@@ -220,7 +215,6 @@ async def test_the_poll_finds_a_change_no_commit_woke_for(world: World) -> None:
 
 
 async def _write_unnoticed(world: World, seq: int, *, scope: str = 'project', key: UUID | None = None) -> None:
-    """Store one change, of the member's project unless named, without reporting it to the publisher."""
     values = {'scope': scope, 'id': key or world.project, 'seq': seq}
     async with world.factory.begin() as db:
         await db.execute(
@@ -245,7 +239,6 @@ async def _write_unnoticed(world: World, seq: int, *, scope: str = 'project', ke
 
 
 async def _delivered(connection: Connection, count: int) -> list[tuple[str, str | None, int]]:
-    """The scope, project and sequence number of the next changes the response carries."""
     found = []
     for _ in range(count):
         event_line, _, data_line = (await connection.next())['body'].decode().split('\n')[:3]
@@ -256,10 +249,6 @@ async def _delivered(connection: Connection, count: int) -> list[tuple[str, str 
 
 
 async def test_streams_hold_no_connection_and_share_their_reads(world: World, isolated_db: Factory) -> None:
-    """With the deployed pool of five, open responses of several people and projects leave it free for requests.
-
-    One round of publishing costs the same statements for all of them as for one.
-    """
     async with isolated_db.begin() as db:
         outsider = await add_human(db, email='outsider@example.org', hashed_password='fixture', role='user')
         db.add(AccountProject(account_id=outsider, project_id=world.other_project))
@@ -322,7 +311,6 @@ async def test_streams_hold_no_connection_and_share_their_reads(world: World, is
 
 
 async def test_an_idle_poll_is_one_statement_outside_a_transaction(world: World, isolated_db: Factory) -> None:
-    """A poll that finds nothing new reads the heads alone; a change is then read from a snapshot again."""
     reader = await world.open()
     assert await reader.nothing()
     autocommit: list[bool] = []
@@ -348,7 +336,6 @@ async def test_an_idle_poll_is_one_statement_outside_a_transaction(world: World,
 
 @pytest.mark.parametrize('foreign', ['person', 'project', 'no_project'])
 async def test_a_cursor_from_elsewhere_resets_without_changes(world: World, foreign: str) -> None:
-    """A cursor of another person or project gets a reset and no signal."""
     headers = await world.headers(world.admin if foreign == 'project' else world.member)
     issued_to = await world.headers(world.admin) if foreign == 'person' else headers
     after = (await world.cursor(issued_to))['cursor']
@@ -363,7 +350,6 @@ async def test_a_cursor_from_elsewhere_resets_without_changes(world: World, fore
 async def test_a_cursor_that_cannot_be_replayed_resets(
     world: World, monkeypatch: pytest.MonkeyPatch, lost: str, reason: str
 ) -> None:
-    """A position that would skip changes is never continued from."""
     headers = await world.headers()
     await world.record()
     after = (await world.cursor(headers))['cursor']
@@ -384,7 +370,6 @@ async def test_a_cursor_that_cannot_be_replayed_resets(
 
 
 async def test_a_full_replay_is_not_backlog(world: World) -> None:
-    """Both scopes may replay as much as one resume allows, which is more than the queue holds."""
     headers = await world.headers()
     after = (await world.cursor(headers))['cursor']
     await world.record(rounds=256)
@@ -396,7 +381,6 @@ async def test_a_full_replay_is_not_backlog(world: World) -> None:
 
 
 async def test_more_waiting_than_the_queue_holds_closes_the_stream(world: World) -> None:
-    """A backlog over the limit ends the stream without another message."""
     reader = await world.open()
     await world.record(rounds=QUEUE_MAX + 1)
     await asyncio.wait_for(reader.stream.stopping.wait(), 5)
@@ -413,12 +397,10 @@ async def test_more_changes_than_a_statement_has_parameters_are_recorded_at_once
         rows = await db.execute(query.order_by(ChangeRecord.scope, ChangeRecord.seq))
         recorded = [tuple(row) for row in rows]
     ordered = enumerate(sorted(key for _, key, _ in runs), start=1)
-    # The personal signal takes its own position as its version.
     assert recorded == [*(('project', seq, key, 2) for seq, key in ordered), ('self', 1, world.member, 1)]
 
 
 async def test_a_backlog_over_the_queue_is_not_read(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A stream that is going to be closed for its backlog does not load it first."""
     read_changes = changes_crud.read_changes
     reads: list[dict] = []
 
@@ -435,7 +417,6 @@ async def test_a_backlog_over_the_queue_is_not_read(world: World, monkeypatch: p
 
 
 async def test_heartbeats_every_five_seconds_without_moving_the_cursor(world: World) -> None:
-    """A quiet stream sends the server time and no event ID."""
     reader = await world.open()
     for _ in range(2):
         assert await reader.nothing()
@@ -446,7 +427,6 @@ async def test_heartbeats_every_five_seconds_without_moving_the_cursor(world: Wo
 
 
 async def test_the_stream_closes_when_the_session_expires(world: World) -> None:
-    """The expiry of the session ends the stream on time."""
     reader = await world.open()
     world.clock.advance((reader.stream.expires_at - world.clock.now()).total_seconds())
     assert await reader.rest() == []
@@ -498,7 +478,6 @@ async def _revoke_unnoticed(world: World, what: str) -> None:
 
 @pytest.mark.parametrize('what', ['session', 'access', 'permission'])
 async def test_every_delivery_checks_the_session_first(world: World, what: str) -> None:
-    """A revocation nobody announced is found before the next change goes out."""
     reader = await world.open()
     assert await reader.nothing()
     await _revoke_unnoticed(world, what)
@@ -507,7 +486,6 @@ async def test_every_delivery_checks_the_session_first(world: World, what: str) 
 
 
 async def test_a_quiet_stream_is_checked_every_minute(world: World) -> None:
-    """Without any change, a revoked session is found after sixty seconds."""
     reader = await world.open()
     assert await reader.nothing()
     await _revoke_unnoticed(world, 'session')
@@ -529,7 +507,6 @@ async def test_a_quiet_stream_is_checked_every_minute(world: World) -> None:
     ],
 )
 async def test_refused_streams(world: World, who: str, query: dict, status: int, code: str) -> None:
-    """A refused request holds no stream slot."""
     headers = {} if who == 'nobody' else await world.headers()
     if who == 'other_tab':
         headers['X-QA-User'] = str(world.admin)
@@ -541,7 +518,6 @@ async def test_refused_streams(world: World, who: str, query: dict, status: int,
 
 
 async def test_streams_are_admitted_apart_from_requests(world: World) -> None:
-    """Open streams are capped on their own and leave ordinary requests alone."""
     headers = await world.headers()
     readers = [await world.open(headers, project=None) for _ in range(MAX_STREAMS)]
     assert_contract_error(await world.client.get(f'{API}/events', headers=headers), 503, 'RETRY_LATER')
@@ -553,7 +529,6 @@ async def test_streams_are_admitted_apart_from_requests(world: World) -> None:
 
 
 async def test_shutting_down_ends_every_stream_and_admits_no_more(world: World) -> None:
-    """A stopping server is not held open by its streams."""
     readers = [await world.open(), await world.open(project=None)]
     world.hub.shut_down()
     for reader in readers:
@@ -617,7 +592,6 @@ async def connected(
     *,
     signed_in: dict[str, str] | None = None,
 ) -> AsyncGenerator[Connection]:
-    """A request held open until the test is done with it, by a newly signed-in member unless ``signed_in``."""
     connection = Connection(world.app, (signed_in or await world.headers()) | (headers or {}), query)
     try:
         yield connection
@@ -627,7 +601,6 @@ async def connected(
 
 
 async def test_the_response_streams_until_the_client_leaves(world: World) -> None:
-    """A reconnecting browser's Last-Event-ID continues the stream, and leaving frees the slot at once."""
     headers = await world.headers()
     after = (await world.cursor(headers))['cursor']
     (key,) = await world.record()
@@ -648,7 +621,6 @@ async def test_the_response_streams_until_the_client_leaves(world: World) -> Non
 
 @pytest.mark.parametrize(('last_event_id', 'after', 'start'), STREAM['stream_start'])
 async def test_where_a_stream_starts(world: World, last_event_id: str | None, after: str | None, start: str) -> None:
-    """The last received ID comes before the URL's cursor, and without either the stream starts at the head."""
     await world.record(rounds=8)
 
     def cursor(name: str) -> str:
@@ -669,7 +641,6 @@ async def test_where_a_stream_starts(world: World, last_event_id: str | None, af
 
 
 async def test_a_client_that_stopped_reading_does_not_keep_its_slot(world: World) -> None:
-    """A blocked response is abandoned after the grace period."""
     async with connected(world, {}) as connection:
         assert (await connection.next())['status'] == 200
         connection.reading.clear()
@@ -686,8 +657,6 @@ async def test_a_client_that_stopped_reading_does_not_keep_its_slot(world: World
 
 
 async def test_old_changes_are_deleted_at_start_and_hourly(world: World) -> None:
-    """Keep changes for a day and continue numbering after deletion."""
-
     async def kept() -> list[int]:
         async with world.factory() as db:
             return list(await db.scalars(select(ChangeRecord.seq).order_by(ChangeRecord.seq)))

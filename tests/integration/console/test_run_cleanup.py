@@ -1,5 +1,3 @@
-"""End a running attempt whose PC cannot, and what its PC, the next attempt and the screens see afterwards."""
-
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
@@ -77,7 +75,6 @@ _PC_NAME = '모의 · Desk 2'
 
 
 def _silent(person: Person) -> None:
-    """Let the PC go unheard long enough to count as offline; it can still send requests."""
     person.clock[0] += timedelta(seconds=OFFLINE_AFTER_SECONDS + 1)
 
 
@@ -109,7 +106,6 @@ def _claude_slots(used: int) -> Any:
 async def test_cleaning_up_a_run_of_a_cut_off_pc_ends_it_and_frees_the_server_slot(
     person: Person, project: UUID, administrator: UUID, isolated_db: Factory
 ) -> None:
-    """Refuse while the PC is heard from; once it is cut off, end the run, close the offer and show who did."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
     shown = await detail(person, project, world, run_id)
@@ -161,7 +157,6 @@ async def test_cleaning_up_a_run_of_a_cut_off_pc_ends_it_and_frees_the_server_sl
 async def test_a_cleanup_reason_is_kept_as_a_stop_reason_is(
     person: Person, project: UUID, isolated_db: Factory, body: dict[str, Any], stored: str | None
 ) -> None:
-    """A blank sentence is none, and a written one is kept as sent."""
     _, given = await granted_run(person, project)
     _silent(person)
     response = await person.client.post(
@@ -177,7 +172,6 @@ async def test_a_cleanup_reason_is_kept_as_a_stop_reason_is(
 async def test_cleaning_up_needs_project_access_and_qa_write(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Someone who cannot change the round sees why the button is off and is refused."""
     async with isolated_db.begin() as db:
         outsider_id = await add_human(db, email='outsider@example.org', hashed_password='fixture', role='user')
     outsider = await issue_session_headers(isolated_db, outsider_id)
@@ -197,7 +191,6 @@ async def test_cleaning_up_needs_project_access_and_qa_write(
 async def test_a_cleanup_keeps_the_registered_evidence_and_the_confirmed_exit(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Count the files registered by then, expect no more, and say when the exit had been confirmed."""
     world, given = await granted_run(person, project)
     first, second = declared_files(given)[:2]
     assert (await send_control(person, 'tasks.result', result_with(given, [first, second])))['ok'] is True
@@ -218,7 +211,6 @@ async def test_a_cleanup_keeps_the_registered_evidence_and_the_confirmed_exit(
 async def test_a_cleaned_offer_answers_later_requests_without_changing_the_run(
     person: Person, project: UUID, isolated_db: Factory, request_kind: str, answer: str, *, changes: bool
 ) -> None:
-    """Whatever the PC sends once it is back leaves the run, the evidence and the slot as they are."""
     _, given = await granted_run(person, project)
     first, second = declared_files(given)[:2]
     accepted = result_with(given, [first, second])
@@ -263,7 +255,6 @@ async def test_a_cleaned_offer_answers_later_requests_without_changing_the_run(
             assert given_answer['error']['code'] == answer, given_answer
     after = (await run_rows(isolated_db), await assignment_rows(isolated_db), await _evidence_count(isolated_db))
     if answer == 'record_only':
-        # The run now reads differently, so its version rises and is signalled; the run itself stays as it ended.
         [(status, version, ended)] = before[0]
         assert after[0] == [(status, version + 1, ended)]
         assert await project_signals(isolated_db) == [*signals, 'run.changed']
@@ -272,7 +263,6 @@ async def test_a_cleaned_offer_answers_later_requests_without_changing_the_run(
 
 
 async def test_the_exit_of_a_cleaned_run_is_recorded_once(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """A later confirmation of another time does not move the first one."""
     world, given = await granted_run(person, project)
     _silent(person)
     await _cleaned(person, given)
@@ -299,7 +289,6 @@ async def test_a_retry_opens_with_the_first_commit_that_shows_the_run_over(
     *,
     opens: bool,
 ) -> None:
-    """Write the time on the cleanup closure only when a condition holds in that commit."""
     _, given = await granted_run(person, project)
     if commit == 'cleanup':
         if conditions == ['exit_confirmed']:
@@ -328,7 +317,6 @@ async def test_a_retry_opens_with_the_first_commit_that_shows_the_run_over(
 
 
 async def _replaced_pc(person: Person) -> Person:
-    """Exchange a replacement PC for the person's and connect it."""
     owner = owner_of(person)
     pc = await owner.connect('D3', 'replace')
     replacement = Person(person.client, person.sessions, person.owner_id, person.headers, person.clock, pc.token)
@@ -341,7 +329,6 @@ async def _replaced_pc(person: Person) -> Person:
 async def test_a_new_attempt_waits_until_the_cleaned_run_is_over(
     person: Person, project: UUID, isolated_db: Factory, events: list[str], *, assignable: bool
 ) -> None:
-    """Accept the new attempt, give it to no PC while the old process may run, and name the PC it may run on."""
     world, given = await granted_run(person, project)
     _silent(person)
     cleaned_at = person.clock[0]
@@ -377,7 +364,6 @@ async def test_a_new_attempt_waits_until_the_cleaned_run_is_over(
 
 
 async def test_other_cases_do_not_wait_for_a_cleaned_run(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Only the TC that was cleaned up is held back."""
     world = await queued_world(person, project, 2)
     [given] = await claim_work(person)
     assert (await start_task(person, given))['body'] == {'granted': True}
@@ -396,7 +382,6 @@ async def test_other_cases_do_not_wait_for_a_cleaned_run(person: Person, project
 async def test_a_cleanup_and_a_file_registration_take_turns(
     person: Person, project: UUID, isolated_db: Factory, *, cleanup_first: bool
 ) -> None:
-    """The file is kept only when it was registered before the cleanup."""
     world, given = await granted_run(person, project)
     first, second = declared_files(given)[:2]
     assert (await send_control(person, 'tasks.result', result_with(given, [first, second])))['ok'] is True
@@ -429,7 +414,6 @@ async def test_a_cleanup_and_a_file_registration_take_turns(
 async def test_a_cleanup_and_another_end_leave_one_outcome(
     person: Person, project: UUID, administrator: UUID, isolated_db: Factory, other: str, *, cleanup_first: bool
 ) -> None:
-    """Whichever commits first ends the run; the other neither ends it again nor deadlocks."""
     _, given = await granted_run(person, project)
     if other == 'confirmation':
         assert (await send_control(person, 'tasks.result', unconfirmed_report(given)))['ok'] is True

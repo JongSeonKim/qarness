@@ -1,5 +1,3 @@
-"""What the open runs and the owner are told when a PC's connection or session is another than was last announced."""
-
 import asyncio
 
 from datetime import timedelta
@@ -60,7 +58,6 @@ _SILENT = {'connected': 0, 'unconfirmed': 45, 'offline': 90, 'disconnected': 0}
 
 
 async def _open_runs(person: Person, project: UUID, kinds: list[str]) -> dict[str, tuple[UUID, dict[str, Any]]]:
-    """Open one run of each kind: ``f`` reported with files to come, ``r`` started, ``w`` still waiting."""
     if not kinds:
         return {}
     ordered = [kind for kind in ('f', 'r', 'w') if kind in kinds]
@@ -84,7 +81,6 @@ async def _open_runs(person: Person, project: UUID, kinds: list[str]) -> dict[st
 
 
 async def _show(person: Person, connection: str, session: str | None) -> None:
-    """Make the stored registration, session and last report read as this connection through this session."""
     now = daemon_control.now_utc()
     async with person.sessions.begin() as db:
         key = (person.owner_id, person.generation)
@@ -161,7 +157,6 @@ async def test_the_open_runs_are_told_of_another_connection_or_session_as_the_co
     raised: list[str],
     impact: str | None,
 ) -> None:
-    """Raise and signal exactly the runs the contract names, and the owner's work only for another connection."""
     opened = await _open_runs(person, project, runs)
     await _show(person, connection, session)
     async with person.sessions.begin() as db:
@@ -217,7 +212,6 @@ async def test_a_sweep_and_a_request_for_the_same_owner_both_get_their_signals_o
 
 
 async def test_two_sweeps_that_overlap_signal_a_lost_connection_once(person: Person, project: UUID) -> None:
-    """Leave an owner another sweep holds, and signal nothing again once it has been published."""
     opened = await _open_runs(person, project, ['r', 'w'])
     person.clock[0] += timedelta(seconds=90)
     versions = await _versions(person.sessions)
@@ -242,11 +236,8 @@ async def test_two_sweeps_that_overlap_signal_a_lost_connection_once(person: Per
 async def test_a_sweep_does_not_put_off_the_next_check_of_a_signal_that_arrives_while_it_runs(
     person: Person, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A heartbeat that follows the sweep's reading decides when to look next, though the stored time reads the same.
-
-    The sweep finds the PC offline and due. The beat reaches a server whose clock is 45 seconds behind, so the
-    time it sets for the next check is the very one the sweep had found stored.
-    """
+    # The heartbeat server is 45 seconds behind the sweeper, so it writes the same due time.
+    # That unchanged timestamp alone cannot tell the sweep whether a heartbeat intervened.
     heard = person.clock[0]
     person.clock[0] = heard + timedelta(seconds=90)
     await _sweep(person)
@@ -283,7 +274,6 @@ async def test_a_sweep_does_not_put_off_the_next_check_of_a_signal_that_arrives_
 async def test_a_sweep_reads_only_the_owners_whose_view_can_have_moved(
     person: Person, project: UUID, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Leave alone, unread, every account whose view cannot have changed yet."""
     other, _ = await other_member(person, project, person.sessions)
     read: list[UUID] = []
     original = daemon_view.read_environment_facts

@@ -1,5 +1,3 @@
-"""Replay steps of a daemon-control task example over the PC's WebSocket."""
-
 import json
 
 from contextlib import asynccontextmanager
@@ -29,7 +27,6 @@ _NEW_EACH_HELLO = ('session_id', 'server_time')
 
 
 def example_steps(name: str) -> dict[str, Any]:
-    """The steps of one example file by their ID."""
     return {step['id']: step for step in load_example(name)['steps']}
 
 
@@ -39,7 +36,6 @@ async def queue_example_run(
     isolated_db: async_sessionmaker[AsyncSession],
     claim_step: dict[str, Any],
 ) -> run_model.Job:
-    """Queue one run whose job is the one the example's claim step offers."""
     await queued_world(person, project)
     return await adopt_example_spec(isolated_db, claim_step)
 
@@ -47,7 +43,6 @@ async def queue_example_run(
 async def adopt_example_spec(
     isolated_db: async_sessionmaker[AsyncSession], claim_step: dict[str, Any]
 ) -> run_model.Job:
-    """Give the one queued run the job the example's claim step offers."""
     written = json.dumps(claim_step['response']['body']['assignments'][0]['job_spec'])
     spec = json.loads(written.replace('${account_ref}', 'U1'))
     async with isolated_db.begin() as db:
@@ -65,8 +60,6 @@ async def adopt_example_spec(
 
 
 class ExampleRunner:
-    """The PC side of an example, which sends its requests and checks each written answer."""
-
     def __init__(self, socket: WebSocketClient, session_id: str, steps: dict[str, Any], names: dict[str, str]) -> None:
         self.socket = socket
         self.session_id = session_id
@@ -81,7 +74,6 @@ class ExampleRunner:
         return json.loads(written)
 
     async def replay(self, step_ids: list[str]) -> None:
-        """Send each step's request and compare the answer with the written one."""
         for step_id in step_ids:
             step = self._filled(self.steps[step_id])
             answer = await self.socket.request(step['request'])
@@ -103,7 +95,6 @@ class ExampleRunner:
                 assert answer['body'] == expected['body'], step_id
 
     async def answer_frame(self, step_id: str) -> None:
-        """Receive the server's request written in the step and send the written response."""
         frame = await self.socket.receive()
         step = self.steps[step_id]
         wanted = self._filled(step['request'])
@@ -118,10 +109,6 @@ class ExampleRunner:
 async def example_runner(
     app: FastAPI, person: Person, steps: dict[str, Any], names: dict[str, str], *, hello: str | None = None
 ) -> AsyncGenerator[ExampleRunner]:
-    """Connect the person's PC, reconcile once with nothing held, and close the socket afterwards.
-
-    ``hello`` names the step of the example that opens the session, when the example has one of its own.
-    """
     if hello is None:
         opened = await connect_pc_socket(app, person)
     else:

@@ -19,7 +19,6 @@ _CHALLENGE = 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM'
 
 
 def test_pkce_challenge_matches_the_rfc_example() -> None:
-    """Derive the S256 challenge from the verifier and reject another verifier."""
     assert daemon.pkce_challenge(_VERIFIER) == _CHALLENGE
     assert daemon.verifier_matches(_VERIFIER, _CHALLENGE)
     assert not daemon.verifier_matches('x' * 43, _CHALLENGE)
@@ -43,13 +42,11 @@ def test_preflight_age_and_readiness_are_checked_in_order(
     ready: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
     expected: str | None,
 ) -> None:
-    """Treat a five-second skew as fresh and a stale check as stale before readiness."""
     observed_at = _NOW - timedelta(seconds=age_seconds)
     assert daemon.preflight_error(observed_at, _NOW, ready=ready) == expected
 
 
 def test_approved_deadline_uses_the_earlier_of_code_and_request_expiry() -> None:
-    """Cap the approval deadline at one minute after approval and at request expiry."""
     expires_at = _NOW + timedelta(minutes=5)
     assert daemon.approved_deadline(_NOW, expires_at) == _NOW + timedelta(seconds=60)
     assert daemon.approved_deadline(expires_at - timedelta(seconds=10), expires_at) == expires_at
@@ -57,7 +54,6 @@ def test_approved_deadline_uses_the_earlier_of_code_and_request_expiry() -> None
 
 
 def test_code_expires_at_the_earlier_bound() -> None:
-    """Expire authorization codes at the code deadline or the request deadline."""
     request_expiry = _NOW + timedelta(minutes=5)
     code_expiry = _NOW + timedelta(seconds=60)
     assert not daemon.code_expired(
@@ -85,7 +81,6 @@ def test_code_expires_at_the_earlier_bound() -> None:
 
 
 def test_pairing_kind_and_replacement_reason() -> None:
-    """Classify requests from intent and approved generation, then map replacement reasons."""
     assert daemon.pairing_kind('register', 0) == 'initial'
     assert daemon.pairing_kind('register', 3) == 'replacement'
     assert daemon.pairing_kind('resume', 3) == 'resume'
@@ -111,7 +106,6 @@ def test_after_exchange_phase_prefers_contract_conditions_in_order(
     retired: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
     expected: str,
 ) -> None:
-    """Choose the first matching completed phase after token exchange."""
     assert (
         daemon.after_exchange_phase(
             registration_retired=retired,
@@ -140,7 +134,6 @@ def test_registration_connection_reports_the_first_matching_state(
     age_seconds: float,
     expected: str,
 ) -> None:
-    """Judge the sign-in before the heartbeats, which here are recent."""
     approved_at = _NOW - timedelta(seconds=age_seconds)
     assert (
         daemon.registration_connection(
@@ -165,7 +158,6 @@ def test_connection_follows_the_contract_table(
     compatible: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
     expected: str,
 ) -> None:
-    """Compute the connection from when the PC was last heard, a closed WebSocket and the sign-in."""
     # The table's missing time is a sign-in that has not negotiated yet.
     heard_at = None if seconds is None else _NOW - timedelta(seconds=seconds)
     assert (
@@ -191,7 +183,6 @@ def test_auto_approval_follows_the_contract_table(
     registration: str,
     expected: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
 ) -> None:
-    """Skip the confirmation only for a proven browser resume of a live registration."""
     allowed = daemon.auto_approve_allowed(
         login_method=method, intent=intent, device_proven=proven, registration_active=registration == 'active'
     )
@@ -205,7 +196,6 @@ def test_reconnect_reason_follows_the_contract_table(
     age: float,
     expected: str | None,
 ) -> None:
-    """Name why a PC needs attention, putting the expired credential before the missing first negotiation."""
     signed_in = _NOW - timedelta(seconds=age)
     expires_at = _NOW + timedelta(days=1) if valid else _NOW
     heard_at = _NOW if greeted else None
@@ -230,8 +220,6 @@ def test_a_negotiation_counts_as_hearing_from_the_pc(
     seen: float,
     expected: str,
 ) -> None:
-    """Judge from the later of the session's start and the last heartbeat; a new session forgets the close."""
-
     def ago(seconds: float | None) -> datetime | None:
         return None if seconds is None else _NOW - timedelta(seconds=seconds)
 
@@ -267,15 +255,12 @@ def test_a_negotiation_counts_as_hearing_from_the_pc(
 def test_heartbeat_verdict_separates_replays_from_old_samples(
     sequence: int, stored: int, age: float, expected: str
 ) -> None:
-    """Adopt only a later, fresh sample and answer a repeated sequence without changing anything."""
     observed_at = _NOW - timedelta(seconds=age)
     verdict = daemon.heartbeat_verdict(sequence=sequence, stored_sequence=stored, observed_at=observed_at, now=_NOW)
     assert verdict == expected
 
 
 def test_exchange_checks_follow_the_contract_order() -> None:
-    """Return the first failing exchange check and whether it closes the request."""
-
     def facts(
         *,
         login_method: Literal['browser', 'device_code'] = 'browser',
@@ -420,5 +405,4 @@ def test_exchange_checks_follow_the_contract_order() -> None:
 def test_device_audit_subject_uses_the_owner_namespace_and_stored_device_id(
     owner_id: str, device_id: str, expected: str
 ) -> None:
-    """Derive the stable device audit subject from the owner UUID and the PC's stored ID."""
     assert daemon.device_subject_id(UUID(owner_id), device_id) == UUID(expected)

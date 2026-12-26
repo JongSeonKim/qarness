@@ -22,7 +22,6 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture
 async def check_session_reset(postgres_enabled: None) -> AsyncGenerator[list[tuple[AsyncConnection, int]]]:
-    """Inspect the worker database after the preceding test scope has torn down."""
     pool = async_engine.pool
     observed: list[tuple[AsyncConnection, int]] = []
     try:
@@ -56,7 +55,6 @@ def observed_worker_db(
 
 
 async def test_worker_reset_clears_postgres_session_state(observed_worker_db: async_sessionmaker[AsyncSession]) -> None:
-    """Commit session-level changes and let the real worker fixture clear the pool."""
     async with observed_worker_db.begin() as db:
         await db.execute(text('SELECT pg_advisory_lock(48213)'))
         await db.execute(text("SET lock_timeout = '137ms'"))
@@ -67,7 +65,6 @@ async def test_worker_reset_clears_postgres_session_state(observed_worker_db: as
 async def test_worker_reset_closes_unreturned_connection(
     observed_worker_db: async_sessionmaker[AsyncSession], check_session_reset: list[tuple[AsyncConnection, int]]
 ) -> None:
-    """Leave a checked-out connection alive until the observer verifies that its backend has closed."""
     connection = await async_engine.connect()
     pid = await connection.scalar(text('SELECT pg_backend_pid()'))
     check_session_reset.append((connection, pid))
@@ -85,7 +82,6 @@ async def test_worker_reset_tracks_detached_connection(
     *,
     close_connection: bool,
 ) -> None:
-    """Keep the pool on normal close and clean up a detached backend left open by the test."""
     connection = await async_engine.connect()
     pid = await connection.scalar(text('SELECT pg_backend_pid()'))
     check_session_reset.append((connection, pid))
@@ -102,7 +98,6 @@ async def test_worker_reset_tracks_detached_connection(
 async def test_worker_pool_reprepares_queries_on_the_same_connection(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Reuse a PostgreSQL session after DISCARD ALL and execute the same parameterized statement again."""
     statement = text('SELECT CAST(:value AS integer) + 1')
     async with isolated_db() as held:
         await held.execute(text('SELECT 1'))
@@ -122,7 +117,6 @@ async def test_worker_pool_reprepares_queries_on_the_same_connection(
 
 
 async def test_worker_reset_covers_the_migrated_schema(isolated_db: async_sessionmaker[AsyncSession]) -> None:
-    """Delete committed rows from every mutable table while preserving seeds and migration state."""
     baseline = {'alembic_version', 'evidence_rule', 'guide', 'instance', 'permission', 'role', 'role_permission'}
     project_id = uuid4()
     async with isolated_db.begin() as db:

@@ -1,5 +1,3 @@
-"""Contract exchange check order and closing results."""
-
 from datetime import datetime, timedelta
 from hashlib import sha256
 from typing import TYPE_CHECKING
@@ -32,7 +30,6 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 
-# Every row of the contract exchange_order table.
 _EXCHANGE_CASES = [
     pytest.param(
         'browser',
@@ -179,7 +176,6 @@ _EXCHANGE_CASES = [
 
 @pytest.fixture
 def clock(clock: list[datetime]) -> list[datetime]:
-    """Stand at the exchange moment."""
     clock[0] = START + timedelta(seconds=20)
     return clock
 
@@ -192,7 +188,6 @@ async def _seed_exchange_case(
     intent: str,
     conditions: tuple[str, ...],
 ) -> tuple[UUID, str, str]:
-    """Create the owner, registrations and approved pairing for one contract row."""
     conditions_set = set(conditions)
     raw_code = f'browser-code-{uuid4()}'
     raw_device_code = f'device-code-{uuid4()}'
@@ -296,7 +291,6 @@ async def test_exchange_order_matches_the_contract_table(
     expected_error: str | None,
     expected_state: str,
 ) -> None:
-    """Return the first failing check and close or keep the request as contracted."""
     pairing_id, raw_code, raw_device_code = await _seed_exchange_case(
         isolated_db,
         administrator,

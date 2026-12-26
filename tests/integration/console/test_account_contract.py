@@ -79,7 +79,6 @@ def now() -> datetime:
 
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch, now: datetime) -> SimpleNamespace:
-    """Make the account operation clock advance deterministically."""
     clock = SimpleNamespace(now=now)
     monkeypatch.setattr(account_sessions, 'now_utc', lambda: clock.now)
     monkeypatch.setattr(user_management, 'now_utc', lambda: clock.now)
@@ -161,7 +160,6 @@ async def test_login_limit_vectors(
     retry: int | None,
     now: datetime,
 ) -> None:
-    """Evaluate both rolling limits, including the longer Retry-After and the expiry boundary."""
     async with client_for_console() as owner, client_for_console() as member:
         assert (await log_in(owner, ADMIN_EMAIL, PASSWORD)).status_code == 200
         issued = await create_member(owner, administrator)
@@ -210,7 +208,6 @@ async def test_login_ip_limit_follows_the_configured_header(
     blocked_ip: str,
     other_status: int,
 ) -> None:
-    """Block only the failing visitor behind a trusted proxy, and ignore a forged header without one."""
     monkeypatch.setattr(registrar.settings, 'CLIENT_IP_HEADER', header)
     async with isolated_db.begin() as db:
         exhausted = FailureLimit('unrelated@example.org', blocked_ip)
@@ -238,7 +235,6 @@ async def test_temporary_login_vectors(
     code: str | None,
     now: datetime,
 ) -> None:
-    """Check the actual issue TTL and the limited session expiry on each login vector."""
     async with client_for_console() as owner, client_for_console() as member:
         assert (await log_in(owner, ADMIN_EMAIL, PASSWORD)).status_code == 200
         issued = await create_member(owner, administrator)
@@ -410,7 +406,6 @@ async def test_reissue_vectors(
     version: int | None,
     now: datetime,
 ) -> None:
-    """Exercise S13 actor scope, reissue eligibility, and the current account generation."""
     async with isolated_db.begin() as db:
         target = await _account(
             db,
@@ -512,7 +507,6 @@ async def test_reactivate_vectors(
     version: int,
     now: datetime,
 ) -> None:
-    """Exercise reactivation authority, version conflicts, rollback faults and the new generation."""
     consumed_start = (
         actor_role == 'admin'
         and target_role == 'user'
@@ -634,7 +628,6 @@ async def test_reactivate_flow_restores_access_and_invalidates_old_credentials(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: SimpleNamespace,
 ) -> None:
-    """Disable a member with a session and author key, then reactivate and recover through the new password."""
     async with client_for_console() as admin, client_for_console() as member, client_for_console() as fresh:
         assert (await log_in(admin, ADMIN_EMAIL, PASSWORD)).status_code == 200
         project = await admin.post(
@@ -739,7 +732,6 @@ async def test_reactivate_flow_restores_access_and_invalidates_old_credentials(
 async def test_reactivate_race_vector(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], now: datetime
 ) -> None:
-    """Run two concurrent reactivations and keep only one winner and its newly issued credentials."""
     race = _CASES['reactivate_race']
     async with client_for_console() as admin, client_for_console() as target_client:
         assert (await log_in(admin, ADMIN_EMAIL, PASSWORD)).status_code == 200
@@ -826,7 +818,6 @@ async def test_reactivate_race_vector(
 async def test_reactivate_does_not_create_a_personal_author_account(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], now: datetime
 ) -> None:
-    """Reactivate a human without a personal author identity without provisioning one."""
     async with isolated_db.begin() as db:
         target = await _account(db, role='user', status='disabled', epoch=4, now=now)
         assert target is not None
@@ -851,7 +842,6 @@ async def test_temporary_use_reactivation_vector(
     administrator: UUID,
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Disable and reactivate an account, then reject login with the earlier temporary password."""
     actions, results, restricted_sessions = next(row for row in _CASES['temporary_use'] if 'reactivate' in row[0])
     assert actions == ['disable', 'reactivate', 'login']
     async with client_for_console() as admin, client_for_console() as member:
@@ -878,7 +868,6 @@ async def test_temporary_use_reactivation_vector(
 async def test_user_management_requires_the_effective_permission(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], now: datetime
 ) -> None:
-    """Apply an administrator's individual deny to the list and account write endpoints."""
     async with isolated_db.begin() as db:
         actor = await db.get_one(Account, administrator)
         token = issue_session(db, actor, now=now).token
@@ -906,7 +895,6 @@ async def test_user_management_requires_the_effective_permission(
 async def test_user_management_writes_require_origin(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], suffix: str, origin: str | None, now: datetime
 ) -> None:
-    """Apply the Origin check to the administrator's account writes."""
     async with isolated_db.begin() as db:
         target = await _account(
             db, role='user', status='disabled' if suffix == 'reactivate' else 'active', epoch=4, now=now
@@ -941,7 +929,6 @@ async def test_restricted_users_vectors(
     code: str,
     now: datetime,
 ) -> None:
-    """Apply restricted-session denial before protected user reads and writes."""
     async with isolated_db.begin() as db:
         actor = await _account(db, role='admin', password_state='consumed', now=now)
         assert actor is not None
@@ -971,7 +958,6 @@ async def test_own_password_change_vectors(
     issues_session: bool,
     now: datetime,
 ) -> None:
-    """Verify current credentials, replay handling, the shared rate limit and quoted response effects."""
     async with isolated_db.begin() as db:
         owner = await db.get_one(Account, administrator)
         token = issue_session(db, owner, now=now).token
@@ -1092,7 +1078,6 @@ async def test_reset_cli_vectors(
     writes: int,
     now: datetime,
 ) -> None:
-    """Cover each CLI target, concurrency, transaction and single-delivery contract row."""
     async with isolated_db.begin() as db:
         target = await _account(
             db,
@@ -1159,7 +1144,6 @@ async def test_reset_cli_timeout_reports_only_request_id(
     administrator: UUID,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Normalize a terminal reset timeout without printing the failing adapter detail."""
     stdout = _ConsoleOutput(terminal=True, fail=False)
     stderr = io.StringIO()
     monkeypatch.setattr(cli, 'sys', SimpleNamespace(stdout=stdout, stderr=stderr))
@@ -1179,7 +1163,6 @@ async def test_reset_race_vectors(
     code: str,
     now: datetime,
 ) -> None:
-    """Send both operations with their original session and expected account version."""
     async with isolated_db.begin() as db:
         root = await db.get_one(Account, administrator)
         root_token = issue_session(db, root, now=now).token
@@ -1246,7 +1229,6 @@ async def _seed_registration(db: AsyncSession, owner_id: UUID, *, now: datetime)
 async def _seed_rounds(
     db: AsyncSession, state: str, *, administrator: UUID, target_id: UUID, now: datetime
 ) -> list[UUID]:
-    """Put the target on an open round, with or without someone who can take its place."""
     project = await projects.create_project(db, key='QA', name='QA')
     # With no other assignee, the creator and then a project manager stand in.
     creator = administrator
@@ -1284,7 +1266,6 @@ async def _wait_for_lock_waiters(sessions: async_sessionmaker[AsyncSession], cou
 
 
 async def _deactivation_state(db: AsyncSession, target_id: UUID) -> tuple:
-    """Read everything a deactivation could change."""
     return (
         _fingerprint(await db.get(Account, target_id)),
         await _session_state(db, target_id),
@@ -1330,7 +1311,6 @@ async def test_disable_vectors(
     version: int,
     now: datetime,
 ) -> None:
-    """Exercise deactivation authority, refusal order, assignee handover and rollback."""
     async with isolated_db.begin() as db:
         target = await _account(
             db,
@@ -1496,7 +1476,6 @@ async def test_first_admin_password_length_vectors(
     http: int,
     code: str | None,
 ) -> None:
-    """Read the Unicode boundary passwords through the real first-admin stdin command."""
     proc = await asyncio.create_subprocess_exec(
         str(Path(sys.executable).with_name('qarness')),
         'users',
@@ -1531,7 +1510,6 @@ async def test_web_password_length_vectors(
     code: str | None,
     now: datetime,
 ) -> None:
-    """Count Unicode code points in both full and limited session HTTP password changes."""
     restricted = session_scope == 'restricted'
     async with isolated_db.begin() as db:
         actor = await _account(db, role='user', password_state='consumed' if restricted else 'permanent', now=now)
@@ -1566,7 +1544,6 @@ async def test_password_change_input_by_session_scope(
     code: str | None,
     now: datetime,
 ) -> None:
-    """Apply each scope's password format and reject replay with a revoked restricted session."""
     async with isolated_db.begin() as db:
         actor = await _account(
             db, role='user', password_state='consumed' if scope == 'password_change' else 'permanent', now=now
@@ -1588,7 +1565,6 @@ async def test_password_change_input_by_session_scope(
 async def test_password_change_requires_an_admin_to_have_been_created(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Gate the password change route while the instance is still empty."""
     async with client_for_console() as client:
         result = await client.put(f'{API}/me/password', json={'newPassword': NEW_PASSWORD})
         assert_contract_error(result, 409, 'ADMIN_REQUIRED')
@@ -1603,7 +1579,6 @@ async def test_restricted_password_change_rejects_exact_expiry(
     expires_during_hash: bool,
     now: datetime,
 ) -> None:
-    """Reject at the exact temporary-password deadline before authentication or after hashing."""
     async with isolated_db.begin() as db:
         target = await _account(db, role='user', password_state='consumed', now=now)
         assert target is not None
@@ -1645,7 +1620,6 @@ async def test_reissue_rechecks_authorized_actor_before_writing(
     code: str,
     now: datetime,
 ) -> None:
-    """Reject an authenticated write if its exact session or permission disappears before locking."""
     async with isolated_db.begin() as db:
         actor = await db.get_one(Account, administrator)
         token = issue_session(db, actor, now=now).token
@@ -1700,7 +1674,6 @@ async def test_reactivate_rechecks_authorized_actor_before_writing(
     code: str,
     now: datetime,
 ) -> None:
-    """Reject reactivation if its exact session or permission disappears before locking."""
     async with isolated_db.begin() as db:
         actor = await db.get_one(Account, administrator)
         token = issue_session(db, actor, now=now).token

@@ -1,5 +1,3 @@
-"""Run the preview command with isolated Git, TLS PostgreSQL, S3 and flyctl."""
-
 import asyncio
 import io
 import json
@@ -46,7 +44,6 @@ S3_PASSWORD = 'qarness-web-loopback-s3'
 
 @pytest.fixture
 def deployment_repo(tmp_path: Path) -> Path:
-    """Create committed sources and an origin/dev that has to be fetched."""
     repo = tmp_path / 'source'
     repo.mkdir()
     paths = ['backend', 'pyproject.toml', 'uv.lock', 'README.md']
@@ -73,13 +70,11 @@ def deployment_repo(tmp_path: Path) -> Path:
 
 
 def git(repo: Path, *args: str) -> str:
-    """Run Git within the test repository and return its output."""
     return preview.command('git', *args, cwd=repo).decode().strip()
 
 
 @pytest.fixture
 def preview_s3(tmp_path: Path) -> Generator[tuple[S3Client, str]]:
-    """Start test-only SeaweedFS with a randomly allocated loopback port."""
     name = f'qarness-preview-s3-{uuid4().hex[:12]}'
     config = tmp_path / 's3.json'
     identity = json.loads((ROOT / 'deploy/seaweedfs-loopback.json').read_bytes())
@@ -266,8 +261,7 @@ def preview_deployment(
             env = dict(os.environ) | {'GIT_CONFIG_NOSYSTEM': '1'}
         return real_command(*args, cwd=cwd, data=data, env=env, timeout=timeout, merge_output=merge_output)
 
-    # The destructive target tests exercise PostgreSQL, S3 and the Fly process.
-    # Container and HTTP boundaries get separate coverage against the real image.
+    # The bootstrap image tests exercise Docker and HTTP separately from the destructive target tests.
     monkeypatch.setattr(preview, 'check_local_docker', Mock(return_value='unix:///fixture/docker.sock'))
     monkeypatch.setattr(preview, 'pull_image', Mock(side_effect=lambda *_, **__: nullcontext()))
     monkeypatch.setattr(preview, 'LocalImage', Mock())
@@ -281,6 +275,6 @@ def preview_deployment(
     monkeypatch.setattr(
         preview_target, 'asyncpg', Mock(wraps=asyncpg, connect=connect, PostgresError=asyncpg.PostgresError)
     )
-    # The fixture owns the loopback client for inspection across command invocations.
+    # Keep the fixture-owned client open so later invocations can inspect the same bucket.
     monkeypatch.setattr(preview, 'storage_client', lambda *_: Mock(wraps=s3, close=Mock()))
     return deployment

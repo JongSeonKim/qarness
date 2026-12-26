@@ -1,9 +1,3 @@
-"""Unit tests for RequestBodyLimitMiddleware at the ASGI layer.
-
-Exercises the middleware directly via ASGI message streams to verify oversized
-request bodies are terminated before reaching the wrapped application.
-"""
-
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
@@ -27,8 +21,6 @@ def _scope(path: str = _LIMITED_PATH, *, content_length: int | None = None) -> d
 
 
 class _RecordingApp:
-    """ASGI test application that buffers request body chunks and records execution state."""
-
     def __init__(self) -> None:
         self.received: list[bytes] = []
         self.called = False
@@ -73,7 +65,6 @@ def _middleware(app: Any) -> Any:
 
 
 async def test_a_body_within_the_limit_reaches_the_application() -> None:
-    """Verify request within body limit is forwarded completely to the application."""
     app = _RecordingApp()
 
     sent = await _collect(_middleware(app), _scope(content_length=_LIMIT), _body_stream(b'a' * 512, b'b' * 512))
@@ -83,7 +74,6 @@ async def test_a_body_within_the_limit_reaches_the_application() -> None:
 
 
 async def test_an_honestly_declared_oversized_body_is_refused_without_being_read() -> None:
-    """Verify request exceeding limit via declared Content-Length is rejected without reading body."""
     app = _RecordingApp()
 
     async def never_called() -> Message:  # ruff:ignore[unused-async]
@@ -97,7 +87,6 @@ async def test_an_honestly_declared_oversized_body_is_refused_without_being_read
 
 @pytest.mark.parametrize('content_length', [None, 10], ids=['absent', 'understated'])
 async def test_stream_stops_before_forwarding_the_chunk_that_exceeds_the_limit(content_length: int | None) -> None:
-    """Enforce the byte limit on the stream when Content-Length is absent or understated."""
     app = _RecordingApp()
     accepted = [b'x' * 512, b'y' * 512]
 
@@ -112,7 +101,6 @@ async def test_stream_stops_before_forwarding_the_chunk_that_exceeds_the_limit(c
 
 
 async def test_an_unlimited_path_is_left_alone() -> None:
-    """Verify paths without registered limit are passed through unrestricted."""
     app = _RecordingApp()
 
     sent = await _collect(_middleware(app), _scope('/api/v1/other/unregistered'), _body_stream(b'q' * (_LIMIT * 4)))
@@ -123,7 +111,6 @@ async def test_an_unlimited_path_is_left_alone() -> None:
 
 @pytest.mark.parametrize('scope_type', ['websocket', 'lifespan'])
 async def test_non_http_scopes_pass_straight_through(scope_type: str) -> None:
-    """Verify non-HTTP ASGI scopes bypass body limit enforcement."""
     app = _RecordingApp()
     scope = {'type': scope_type}
     if scope_type == 'websocket':
@@ -135,7 +122,6 @@ async def test_non_http_scopes_pass_straight_through(scope_type: str) -> None:
 
 
 def test_a_route_declares_its_own_limit_and_the_collector_reads_it_back() -> None:
-    """Verify collect_path_limits extracts configured limits from router dependencies."""
     from fastapi import APIRouter, Depends
 
     from backend.middleware.body_limit_middleware import RequestBodyLimit, collect_path_limits

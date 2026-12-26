@@ -1,5 +1,4 @@
 # qarness-bmad 458784f Project/initiative-qarness-web-daemon/tickets/epic-web-rounds-and-tc-execution/arch-epic-web-rounds-and-tc-execution/contract-tests.yaml
-# tasks.claim의 다시 보내기와 배정 되돌리기, 배정 순서, tasks.start의 대조, 종료 보고 재전송의 표.
 # 허가하지 않은 열린 배정이 있을 때의 tasks.claim. [PC가 가졌다고 적음, 요청자가 잃은 것, 결과]
 redelivery:
   - [false, [], same_assignment]

@@ -1,5 +1,3 @@
-"""Which PC is told that work may be waiting, after which commit, over the control WebSocket."""
-
 import asyncio
 
 from contextlib import suppress
@@ -72,15 +70,12 @@ _WAKE_STEP = example_steps('task-wake.json')['wake']
 
 
 class _Pc:
-    """The person's PC on a WebSocket, and what the server sends to it on its own."""
-
     def __init__(self, socket: WebSocketClient, person: Person) -> None:
         self.socket = socket
         self.person = person
         self.session_id = person.session_id
 
     async def wakes(self) -> int:
-        """Count the tasks.wake frames sent before the answer to a request that changes nothing."""
         probe = str(uuid4())
         frame = await self.socket.request(
             request_payload(
@@ -161,7 +156,6 @@ async def _same_case_retry_opened(person: Person, project: UUID, *, waiting: boo
 
 
 async def _claim_that_frees_a_slot(person: Person, project: UUID, *, waiting: bool) -> Event:
-    """A claim that withdraws an offer the person may no longer have."""
     world = await build_world(person, project, case_count=2)
     await accept_runs(world, 2)
     await claim_work(person)
@@ -225,7 +219,6 @@ class _RejectedCommitError(Exception):
 
 @pytest.fixture
 def waking_commits_fail(monkeypatch: pytest.MonkeyPatch) -> Generator[Callable[[], list[int]]]:
-    """Return the switch that fails each later commit with someone to wake, and lists how often it did."""
     read = task_wake.targets
     failed: list[int] = []
 
@@ -258,7 +251,6 @@ async def test_nothing_is_sent_for_a_change_that_is_rolled_back(
     waking_commits_fail: Callable[[], list[int]],
     name: str,
 ) -> None:
-    """The notice goes out only after the commit: one that fails leaves the PC untold."""
     pc = await _pc(app, person)
     async with pc.socket:
         happen = await _SCENARIOS[name](person, project, waiting=True)
@@ -283,7 +275,6 @@ async def test_an_opened_retry_wakes_the_person_waiting_for_it(
     isolated_db: Factory,
     ending: str,
 ) -> None:
-    """The one waiting is not the one whose run was cleaned up, nor who cleaned it up."""
     world = await build_world(person, project)
     await accept_runs(world)
     [given] = await claim_work(person)
@@ -315,7 +306,6 @@ async def test_an_opened_retry_wakes_the_person_waiting_for_it(
 
 
 def _registration(owner_id: UUID, epoch: int) -> DaemonRegistration:
-    """A registration that has been retired."""
     return DaemonRegistration(
         owner_id=owner_id,
         epoch=epoch,
@@ -334,7 +324,6 @@ def _registration(owner_id: UUID, epoch: int) -> DaemonRegistration:
 async def test_the_targets_of_many_owners_are_found_with_two_queries(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """One query keeps the owners with waiting work, one their current PCs that negotiated wake notices."""
     world = await build_world(person, project, case_count=4)
     await accept_runs(world)
     await person.hello(capabilities=['exec', 'artifacts', 'wake'])
@@ -384,7 +373,6 @@ async def test_the_targets_of_many_owners_are_found_with_two_queries(
 
 
 async def test_a_cleanup_wakes_the_requester_for_the_slot_it_frees(app: FastAPI, person: Person, project: UUID) -> None:
-    """The server's slot is free as soon as the cleanup commits."""
     world = await build_world(person, project, case_count=2)
     await accept_runs(world, 2)
     [given] = await claim_work(person)
@@ -402,7 +390,6 @@ async def test_a_cleanup_wakes_the_requester_for_the_slot_it_frees(app: FastAPI,
 async def test_the_task_wake_example_takes_new_work_as_written(
     app: FastAPI, person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Replay the example, with the web request between its claims."""
     steps = example_steps('task-wake.json')
     world = await build_world(person, project)
     async with example_runner(app, person, steps, {}, hello='hello') as runner:

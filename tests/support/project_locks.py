@@ -32,7 +32,7 @@ async def ordered_behind_row_lock[T](
     first: Callable[[], Coroutine[Any, Any, T]],
     second: Callable[[], Coroutine[Any, Any, T]],
 ) -> tuple[T, T]:
-    """Queue two writers on one row in a known order, then let them commit."""
+    """Wait for each writer to block before starting the next so PostgreSQL fixes their order."""
     async with asyncio.timeout(20), asyncio.TaskGroup() as group:
         async with isolated_db.begin() as lock:
             await lock.execute(text(f'SELECT id FROM {table} WHERE id = :id FOR UPDATE'), {'id': row_id})
@@ -60,5 +60,4 @@ async def ordered_behind_project_lock(
     first: Callable[[], Coroutine[Any, Any, httpx.Response]],
     second: Callable[[], Coroutine[Any, Any, httpx.Response]],
 ) -> tuple[httpx.Response, httpx.Response]:
-    """Queue two writers on the project row in a known order, then let them commit."""
     return await ordered_behind_row_lock(isolated_db, 'project', UUID(project_id), first, second)

@@ -104,7 +104,6 @@ async def test_author_key_request_contract(
     code: str | None,
     outcome: str,
 ) -> None:
-    """Exercise each contract row through HTTP and check the persisted result."""
     now = datetime.now(UTC)
     personal_id = uuid4()
     current_id = uuid4() if key_match in ('current', 'other') else None
@@ -172,7 +171,6 @@ async def test_author_key_lifecycle(
     entropy: int,
     role: str,
 ) -> None:
-    """Keep the digest, audit and personal account consistent through issue, rotate and revoke."""
     assert (kind, schema, field) == ('author_key', 'Issued', 'secret')
     assert len(set(GENERATION_ALPHABET)) == len(GENERATION_ALPHABET) == 59
     assert random_length * math.log2(len(GENERATION_ALPHABET)) >= entropy
@@ -268,7 +266,6 @@ async def test_restricted_sessions_cannot_manage_author_keys(
     status: int,
     code: str,
 ) -> None:
-    """Apply the restricted-session contract to the actual key routes."""
     async with isolated_db.begin() as db:
         owner = await add_human(
             db,
@@ -297,7 +294,6 @@ async def test_admin_cannot_write_keys_for_another_tab(
     boundary: str,
     code: str,
 ) -> None:
-    """Check the Origin and the tab account before applying any key mutation."""
     headers = await issue_session_headers(isolated_db, administrator)
     if boundary == 'foreign-tab':
         headers['X-QA-User'] = str(uuid4())
@@ -314,7 +310,6 @@ async def test_admin_cannot_write_keys_for_another_tab(
 async def test_administrator_cannot_manage_another_owners_key(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Keep each key owner-scoped even when another caller is an administrator."""
     async with isolated_db.begin() as db:
         owner = await add_human(db, email='other-writer@example.org', hashed_password='fixture', role='user')
     owner_headers = await issue_session_headers(isolated_db, owner)
@@ -340,7 +335,6 @@ async def test_administrator_cannot_manage_another_owners_key(
 async def test_author_key_access_tracks_owner_status(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """An issued key authenticates only while its human owner is active."""
     async with isolated_db.begin() as db:
         owner = await add_human(db, email='author-owner@example.org', hashed_password='fixture', role='user')
     headers = await issue_session_headers(isolated_db, owner)
@@ -363,7 +357,6 @@ async def test_author_key_access_tracks_owner_status(
 async def test_author_account_rejects_a_status(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], status: str
 ) -> None:
-    """Reject either non-null status for a personal author identity at the database boundary."""
     with pytest.raises(DBAPIError) as rejected:
         async with isolated_db.begin() as db:
             db.add(Account(id=uuid4(), kind='author', owner_id=administrator, status=status))
@@ -378,7 +371,6 @@ async def test_key_write_rechecks_session_after_dependency(
     monkeypatch: pytest.MonkeyPatch,
     change: str,
 ) -> None:
-    """Apply a session or account change between the dependency and the write transaction."""
     issue = console_keys.issue
 
     async def change_then_issue(
@@ -414,7 +406,6 @@ async def _wait_for_lock_waiter(db: AsyncSession, blocker: int) -> int:
 async def test_concurrent_rotations_have_one_winner(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Prove human-then-personal row locking and allow only the first rotation to commit."""
     headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as first, client_for_console() as second:
         issued = await first.post(_ROUTE, headers=headers)
@@ -493,7 +484,6 @@ async def test_issue_and_revoke_lock_human_before_personal_account(
 async def test_rotation_rolls_back_if_audit_cannot_commit(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Keep the old key active when the required rotation audit cannot be stored."""
     headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         created = await client.post(_ROUTE, headers=headers)

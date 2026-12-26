@@ -85,7 +85,6 @@ class Workspace:
 
 @pytest.fixture
 async def workspace(administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]) -> Workspace:
-    """Set up a writer, accessible and hidden projects, seeded catalog and a real author token."""
     async with isolated_db.begin() as db:
         owner = await add_human(db, email='author-fixture@example.org', hashed_password='fixture', role='user')
         project = await projects.create_project(db, key='QA', name='Visible project')
@@ -129,7 +128,6 @@ async def workspace(administrator: UUID, isolated_db: async_sessionmaker[AsyncSe
     'tool', ['guide_get', 'project_list', 'project_get', 'tool_list', 'tool_get', 'tc_list', 'tc_get']
 )
 async def test_author_reads_contract_fields(workspace: Workspace, tool: str) -> None:
-    """Return only the contract fields and data scoped to the key's owner."""
     body = {} if tool in ('guide_get', 'project_list') else {'project_id': str(workspace.project)}
     if tool in ('tool_get', 'tc_get'):
         body['id'] = str(workspace.tool.id if tool == 'tool_get' else workspace.case.id)
@@ -173,7 +171,6 @@ async def test_author_tool_access_contract(
     status: int,
     code: str | None,
 ) -> None:
-    """Authenticate before tool policy and challenge only on credential failures."""
     session = await issue_session_headers(isolated_db, workspace.owner) if credential == 'wrong_prefix' else {}
     headers = workspace.headers | session
     authorizations = {
@@ -216,7 +213,6 @@ async def test_author_tool_access_contract(
     'tool', ['project_get', 'tool_list', 'tool_get', 'tc_list', 'tc_get', 'tc_category_list', 'proposal_submit']
 )
 async def test_author_project_scope(workspace: Workspace, tool: str) -> None:
-    """Hide unassigned projects even for a directly invoked endpoint."""
     body = {'project_id': str(workspace.outside)}
     if tool in ('tool_get', 'tc_get'):
         body['id'] = str(workspace.tool.id)
@@ -232,7 +228,6 @@ async def test_author_project_scope(workspace: Workspace, tool: str) -> None:
     [('proposal_approve', 403, 'FORBIDDEN'), ('round_start', 403, 'FORBIDDEN'), ('*console*', 403, 'FORBIDDEN')],
 )
 async def test_direct_http_cannot_elevate_authority(workspace: Workspace, tool: str, status: int, code: str) -> None:
-    """Restrict author credentials to the explicit tool allowlist and keep human routes separate."""
     path = f'{API}/proposals/{uuid4()}/decision' if tool == '*console*' else f'{_PATH}/{tool}'
     headers = workspace.headers | ORIGIN_HEADER if tool == '*console*' else workspace.headers
     async with client_for_console() as client:
@@ -257,7 +252,6 @@ async def test_author_authentication(
     status: int,
     code: str,
 ) -> None:
-    """Authenticate current author credentials and the owner rather than trusting a token prefix."""
     headers = dict(workspace.headers)
     if condition == 'missing':
         headers.pop('Authorization')
@@ -293,7 +287,6 @@ async def test_author_authentication(
     ],
 )
 async def test_tool_arguments_are_tool_specific(workspace: Workspace, tool: str, body: dict[str, object]) -> None:
-    """Reject excess fields and invalid or cross-tool arguments instead of coercing them."""
     async with client_for_console() as client:
         response = await client.post(f'{_PATH}/{tool}', headers=workspace.headers, json=body)
     assert_contract_error(response, 422, 'INVALID_PAYLOAD')
@@ -302,7 +295,6 @@ async def test_tool_arguments_are_tool_specific(workspace: Workspace, tool: str,
 async def test_page_is_bounded_before_fetching(
     workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Return a second page without duplicates and never return 51 definitions in a page."""
     async with isolated_db.begin() as db:
         for index in range(50):
             await tools.create_tool(
@@ -328,7 +320,6 @@ async def test_page_is_bounded_before_fetching(
 
 @pytest.mark.parametrize('streaming', [False, True])
 async def test_proposal_request_size_limit(workspace: Workspace, *, streaming: bool) -> None:
-    """Enforce the byte limit with and without Content-Length."""
     payload = json.dumps(workspace.proposal()).encode().ljust(_MAX_BODY, b' ')
 
     async def oversized() -> AsyncIterator[bytes]:
@@ -366,7 +357,6 @@ async def test_replay_contract(
     status: int,
     outcome: str,
 ) -> None:
-    """Replay the original receipt after terminal transitions and reauthorize every attempt."""
     body = workspace.proposal()
     async with client_for_console() as client:
         first = await client.post(f'{_PATH}/proposal_submit', headers=workspace.headers, json=body)
@@ -436,7 +426,6 @@ async def test_submission_rechecks_in_transaction(
     status: int,
     code: str,
 ) -> None:
-    """Reject access lost after initial authorization and before the write."""
     original = author_access.recheck_key
 
     async def after_revocation(
@@ -476,7 +465,6 @@ async def test_update_proposal_validates_current_revision_and_definition(
     status: int,
     code: str | None,
 ) -> None:
-    """Validate the whole TC or Tool replacement without applying a new revision."""
     view = workspace.tool if entity == 'tool' else workspace.case
     before = (
         _TOOL if entity == 'tool' else _CASE | {'steps': [_STEP | {'stepNo': 1}], 'toolIds': [str(workspace.tool.id)]}
@@ -511,7 +499,6 @@ async def test_update_proposal_validates_current_revision_and_definition(
 async def test_replay_precedes_current_revision_validation(
     workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Keep the first receipt after the catalog head has advanced."""
     body = workspace.proposal() | {
         'operation': 'update',
         'target_id': str(workspace.tool.id),
@@ -539,7 +526,6 @@ async def test_replay_precedes_current_revision_validation(
 
 
 async def test_submission_requires_idempotency_key(workspace: Workspace) -> None:
-    """Require an explicit nonempty key before recording the submission."""
     headers = {'Authorization': workspace.headers['Authorization']}
     async with client_for_console() as client:
         response = await client.post(f'{_PATH}/proposal_submit', headers=headers, json=workspace.proposal())
@@ -668,7 +654,6 @@ async def test_parallel_submissions_assign_distinct_project_numbers(
     isolated_db: async_sessionmaker[AsyncSession],
     held_submission: tuple[asyncio.Future[int], asyncio.Event],
 ) -> None:
-    """Overlap two authors with different keys and serialize numbering within their shared project."""
     inserted, commit = held_submission
     other_headers = await _vector_headers(administrator, isolated_db)
     async with client_for_console() as client, asyncio.TaskGroup() as group:
@@ -694,7 +679,6 @@ async def test_parallel_submissions_assign_distinct_project_numbers(
 
 @pytest.mark.parametrize('field', ['state', 'submitter_kind', 'author_id', 'origin_round_id'])
 async def test_personal_author_cannot_set_server_fields(workspace: Workspace, field: str) -> None:
-    """Refuse a valid submission with an attempt to supply server-owned metadata."""
     async with client_for_console() as client:
         response = await client.post(
             f'{_PATH}/proposal_submit',
@@ -707,7 +691,6 @@ async def test_personal_author_cannot_set_server_fields(workspace: Workspace, fi
 async def test_replay_namespace_is_per_owner(
     workspace: Workspace, administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Give another owner a separate receipt even if they choose the same key and operation."""
     async with client_for_console() as client:
         issued = await client.post(
             f'{API}/me/author-key', headers=await issue_session_headers(isolated_db, administrator)
@@ -725,10 +708,10 @@ async def test_replay_namespace_is_per_owner(
 async def test_tc_update_holds_exclusive_attachment_lock(
     workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Block a shared candidate snapshot in the same project until the TC proposal commits."""
     original = proposal_crud.insert_submission
 
     async def check_before_commit(db: AsyncSession, proposal: Proposal) -> None:
+        # Probe from a different transaction while the submission still holds its lock.
         async with isolated_db.begin() as peer:
             for project_id, expected in [(workspace.project, False), (workspace.outside, True)]:
                 can_read = await peer.scalar(
@@ -757,7 +740,6 @@ async def test_tc_update_holds_exclusive_attachment_lock(
 async def test_tc_creation_resolves_tool_references_in_its_project(
     workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Reject a Tool from another project without preventing a valid TC creation proposal."""
     async with isolated_db() as db:
         outside_tool = await db.scalar(
             select(catalog_model.Tool.id).where(catalog_model.Tool.project_id == workspace.outside)
@@ -787,7 +769,6 @@ async def test_tc_creation_resolves_tool_references_in_its_project(
 async def test_replay_storage_failure_rolls_back_submission(
     workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Commit the proposal and its receipt together so a failed commit can be retried."""
     async with isolated_db.begin() as db:
         await db.execute(text('ALTER TABLE request_replay ADD CONSTRAINT reject_replay CHECK (false)'))
     async with client_for_console() as client:
@@ -885,7 +866,6 @@ async def test_author_page_argument_vectors(
     status: int,
     expected: int | str,
 ) -> None:
-    """Apply the argument table to all three lists and verify the effective page size."""
     headers = await _vector_headers(administrator, isolated_db)
     async with isolated_db.begin() as db:
         # Invalid arguments still need an accessible project and a nonempty list.
@@ -912,7 +892,6 @@ async def test_author_page_vectors(
     expected: list[int],
     cursor: int | None,
 ) -> None:
-    """Apply UUID ordering, strict lower bounds and next-cursor rules at the HTTP boundary."""
     headers = await _vector_headers(administrator, isolated_db)
     async with isolated_db.begin() as db:
         scope = await _seed_page(db, administrator, listing, visible)
@@ -937,7 +916,6 @@ async def test_author_default_page_vectors(
     size: int,
     cursor: int | None,
 ) -> None:
-    """Set a cursor only when the default 50-item page leaves another visible item."""
     headers = await _vector_headers(administrator, isolated_db)
     async with isolated_db.begin() as db:
         args = await _seed_page(db, administrator, listing, list(range(1, visible + 1)))
@@ -959,7 +937,6 @@ async def _vector_stream(body: bytes) -> AsyncIterator[bytes]:
 async def test_author_body_limit_vectors(
     workspace: Workspace, transfer: str, size: int, expected: str | int, code: str | None
 ) -> None:
-    """Enforce the byte boundary for every allowed tool, with either transport mode."""
     project = {'project_id': str(workspace.project)}
     payloads = {
         'guide_get': {},
@@ -988,7 +965,7 @@ async def test_author_body_limit_vectors(
 
 @pytest.fixture
 async def digest_headers(administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]) -> dict[str, str]:
-    """Seed the exact fixed project and TC IDs referenced by the digest vectors."""
+    # The digest vectors include literal IDs and step numbers, so use those same values in storage.
     headers = await _vector_headers(administrator, isolated_db)
     async with isolated_db.begin() as db:
         db.add(catalog_model.Project(id=_VECTOR_PROJECT, project_key='QA', name='Fixture'))
@@ -1012,7 +989,6 @@ _DIGEST = _VECTORS['author_digest']
 async def test_author_digest_exact_bytes(
     digest_headers: dict[str, str], isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Match the planned digest byte for byte, including ASCII escaping of Korean text."""
     async with client_for_console() as client:
         first = await client.post(f'{_PATH}/proposal_submit', headers=digest_headers, content=_DIGEST['original'])
     assert first.status_code == 200
@@ -1023,7 +999,6 @@ async def test_author_digest_exact_bytes(
 
 @pytest.mark.parametrize(('before', 'after', 'expected'), _DIGEST['variants'])
 async def test_author_digest_variants(digest_headers: dict[str, str], before: str, after: str, expected: str) -> None:
-    """Apply each raw JSON rewrite without losing significant strings or field presence."""
     raw: str = _DIGEST['original']
     assert before in raw
     async with client_for_console() as client:
@@ -1039,7 +1014,6 @@ async def test_author_digest_variants(digest_headers: dict[str, str], before: st
 
 
 async def test_author_digest_array_order(digest_headers: dict[str, str]) -> None:
-    """Treat a change in step order as a change in the submitted definition."""
     raw = _DIGEST['original']
     body = json.loads(raw)
     body['replacement']['steps'].reverse()
@@ -1054,7 +1028,6 @@ async def test_author_digest_array_order(digest_headers: dict[str, str]) -> None
 async def test_author_digest_integer_tokens(
     digest_headers: dict[str, str], before: str, after: str, fresh_code: str, replay_code: str
 ) -> None:
-    """Do not coerce strings, decimals or exponents into integer revision or step numbers."""
     raw: str = _DIGEST['original']
     assert before in raw
     modified = raw.replace(before, after)
@@ -1072,7 +1045,6 @@ async def test_author_digest_integer_tokens(
 async def test_author_cursor_does_not_carry_project_access(
     workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Reauthorize project access when a previously issued cursor is sent for the next page."""
     async with isolated_db.begin() as db:
         await tools.create_tool(
             db,
@@ -1125,7 +1097,6 @@ async def test_author_digest_preserves_uuid_string_case(
 async def test_author_reads_blank_tool_usage(
     workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Return stored blank Tool usage through both author read tools."""
     async with isolated_db.begin() as db:
         blank = await tools.create_tool(
             db,
@@ -1146,7 +1117,6 @@ async def test_author_reads_blank_tool_usage(
 async def test_submission_rejects_blank_tool_usage_and_preserves_replay(
     workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Reject a direct blank Tool usage submission but replay an existing receipt."""
     body = workspace.proposal() | {'replacement': _TOOL | {'name': 'Draft tool', 'bodyMarkdown': ''}}
     async with client_for_console() as client:
         rejected = await client.post(f'{_PATH}/proposal_submit', headers=workspace.headers, json=body)
@@ -1205,7 +1175,6 @@ async def test_author_server_error_contract(
     code: str,
     retryable: bool,
 ) -> None:
-    """Distinguish response failures and transient outages without returning exception details."""
     marker = 'private response fixture'
     if stage == 'response_model':
         monkeypatch.setattr(guides, 'latest_guide', AsyncMock(return_value=(0, marker)))
@@ -1247,7 +1216,6 @@ async def test_author_server_error_contract(
 async def test_invalid_model_is_internal_for_every_tool(
     workspace: Workspace, monkeypatch: pytest.MonkeyPatch, tool: str, model: type[author_schema.AuthorModel], field: str
 ) -> None:
-    """Validate response models on every dispatch path, including list items and envelopes."""
     validate = model.model_validate
 
     def invalid_output(fields: dict[str, object], **_: object) -> author_schema.AuthorModel:
@@ -1299,7 +1267,6 @@ async def _decide(client: httpx.AsyncClient, headers: dict[str, str], proposal: 
 async def test_category_list_pages_active_categories(
     workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession], administrator: UUID
 ) -> None:
-    """Page the project's active categories in ID order and leave deleted ones out."""
     human = await issue_session_headers(isolated_db, administrator)
     body = {'project_id': str(workspace.project), 'size': 1}
     async with client_for_console() as client:
@@ -1332,7 +1299,6 @@ async def test_proposal_category_omission(
     *,
     update: bool,
 ) -> None:
-    """Keep the base selection of an update that omits categories and clear it for an explicit empty set."""
     human = await issue_session_headers(isolated_db, administrator)
     cases = f'{API}/projects/{workspace.project}/test-cases'
     body = {key: value for key, value in _CASE.items() if key != 'categoryIds'} | {'name': 'Changed'} | fields
@@ -1365,7 +1331,6 @@ async def test_proposal_category_omission(
 async def test_category_only_approval_keeps_pinned_tools(
     workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession], administrator: UUID
 ) -> None:
-    """Approve a change of categories alone without moving the TC to a newer Tool revision."""
     human = await issue_session_headers(isolated_db, administrator)
     tool = f'{API}/projects/{workspace.project}/tools/{workspace.tool.id}'
     async with client_for_console() as client:
@@ -1394,7 +1359,6 @@ async def test_category_only_approval_keeps_pinned_tools(
 async def test_approval_after_category_rename_and_deletion(
     workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession], administrator: UUID, *, update: bool
 ) -> None:
-    """Approve across a rename, block the whole approval after a deletion and still allow rejection."""
     human = await issue_session_headers(isolated_db, administrator)
     url = f'{API}/projects/{workspace.project}/tc-categories'
     body = _CASE | {'name': 'Changed', 'steps': [_STEP | ({'stepNo': 1} if update else {})]}
@@ -1432,7 +1396,6 @@ async def test_approval_after_category_rename_and_deletion(
 async def test_proposal_refuses_foreign_and_deleted_categories(
     workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession], administrator: UUID
 ) -> None:
-    """Refuse a submission that names another project's, a deleted or a repeated category."""
     human = await issue_session_headers(isolated_db, administrator)
     url = f'{API}/projects/{workspace.project}/tc-categories'
     async with client_for_console() as client:
@@ -1458,7 +1421,6 @@ async def test_proposal_refuses_foreign_and_deleted_categories(
 async def test_category_deletion_and_approval_serialize(
     workspace: Workspace, isolated_db: async_sessionmaker[AsyncSession], administrator: UUID, order: str
 ) -> None:
-    """Match the approval and the deletion to whichever committed first."""
     human = await issue_session_headers(isolated_db, administrator)
     owner = await issue_session_headers(isolated_db, workspace.owner)
     url = f'{API}/projects/{workspace.project}/tc-categories'
@@ -1482,5 +1444,4 @@ async def test_category_deletion_and_approval_serialize(
         assert_contract_error(approved, 409, 'CATEGORY_DELETED')
     else:
         assert approved.status_code == 200
-        # The approval added a TC that uses the category, so the confirmed count is out of date.
         assert_contract_error(deleted, 409, 'STALE_REVISION')

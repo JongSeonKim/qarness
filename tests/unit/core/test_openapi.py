@@ -17,7 +17,6 @@ def _endpoint() -> None:
 
 
 def test_simplify_operation_ids_included_routers() -> None:
-    """Use route names for operation IDs under each resolved version and resource prefix."""
     app = FastAPI()
     resource = APIRouter()
     resource.add_api_route('/items', _endpoint, name='list_items', methods=['GET'])
@@ -31,7 +30,6 @@ def test_simplify_operation_ids_included_routers() -> None:
 
 
 def test_ensure_unique_route_names_across_features() -> None:
-    """Reject the same operation name in distinct feature routers."""
     app = FastAPI()
     for prefix in ('/first', '/second'):
         router = APIRouter()
@@ -45,7 +43,6 @@ def test_ensure_unique_route_names_across_features() -> None:
 def test_export_openapi_uses_configured_app(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Set docs paths from configuration and export the same schema without running a server."""
     for setting, path in (
         ('FASTAPI_DOCS_URL', '/custom/docs'),
         ('FASTAPI_REDOC_URL', '/custom/redoc'),
@@ -66,7 +63,6 @@ def test_export_openapi_uses_configured_app(
 
 
 def test_exported_password_constraints(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    """Publish distinct lengths for existing and new passwords and the contracted character constraints."""
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     export_openapi()
     schemas = json.loads(capsys.readouterr().out)['components']['schemas']
@@ -87,7 +83,6 @@ def test_exported_password_constraints(monkeypatch: pytest.MonkeyPatch, capsys: 
 
 
 def test_console_errors_are_not_published_in_the_framework_shape(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Declare 422 on every console operation that takes input, as the console answers with its own error."""
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     paths = registrar.register_app().openapi()['paths']
 

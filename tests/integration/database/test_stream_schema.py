@@ -36,7 +36,6 @@ pytestmark = pytest.mark.integration
 async def test_only_a_work_change_has_an_impact(
     isolated_db: async_sessionmaker[AsyncSession], kind: str, impact: str | None, refused: str | None
 ) -> None:
-    """The impact column is filled for a work change and no other."""
     key = uuid4()
     async with isolated_db.begin() as db:
         db.add(StreamHead(scope='self', id=key, seq=1))
@@ -66,7 +65,6 @@ async def test_only_a_work_change_has_an_impact(
 async def test_an_inbox_item_has_the_columns_of_its_kind(
     person: Person, project: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Only a notice names its round and run itself, and the grade follows the kind."""
     world = await queued_world(person, project)
     ((run_id, _, _),) = await world.runs()
     async with isolated_db.begin() as db:
@@ -101,7 +99,6 @@ async def test_an_inbox_item_has_the_columns_of_its_kind(
         else:
             assert stored, row
 
-    # The round has to belong to the item's project.
     with pytest.raises(IntegrityError, match='foreign key'):
         await store(other, kind='notice', grade='info', notice_code='round_ready', round_id=UUID(world.round_id))
 
@@ -109,7 +106,6 @@ async def test_an_inbox_item_has_the_columns_of_its_kind(
 async def test_one_open_inbox_item_per_recipient_and_subject(
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """A resolved or withdrawn item leaves room for a new one about the same subject."""
     now = datetime.now(UTC)
     async with isolated_db.begin() as db:
         project = (await projects.create_project(db, key='QA', name='QA')).id

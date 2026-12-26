@@ -1,5 +1,3 @@
-"""Receive evidence files, seal their run and keep unreferenced objects away from storage."""
-
 import asyncio
 import base64
 import hashlib
@@ -138,7 +136,6 @@ async def test_a_registered_file_is_stored_and_the_last_file_seals_and_judges(
     app: FastAPI,
     worker_upload_client: S3Client,
 ) -> None:
-    """Keep the original bytes, wait for every file, then seal and record the verdict once."""
     _, given = await granted_run(person, project)
     report = ran_report(
         given,
@@ -242,7 +239,6 @@ async def _op_response(person: Person, given: dict[str, Any], op: str, artifact_
 async def test_artifact_requests_with_an_out_of_range_assignment_number_are_stale(
     person: Person, project: UUID, op: str
 ) -> None:
-    """Answer stale_dispatch for an assignment number too large for the offer column."""
     _, given = await granted_run(person, project)
     data = file_data(given, 's1-1')
     extra = {
@@ -273,7 +269,6 @@ async def test_artifact_requests_answer_as_the_table_says(  # ruff:ignore[comple
     op: str,
     expected: str,
 ) -> None:
-    """Give each artifact operation the table answer for its phase and slot."""
     _, given = await granted_run(person, project)
     artifact_id = 's1-1' if listed else 's1-2'
     if phase == 'before_result':
@@ -319,7 +314,6 @@ async def test_settled_files_keep_their_answer_as_the_table_says(
     op: str,
     expected: str,
 ) -> None:
-    """Keep the stored answer for a settled registered, quarantined or missing file."""
     _, given = await granted_run(person, project)
     artifact_id = 's1-t' if state != 'registered' else 's1-1'
     assert (await send_control(person, 'tasks.result', result_with(given, [artifact_id])))['ok'] is True
@@ -369,7 +363,6 @@ async def test_file_commits_raise_the_versions_and_leave_the_signals_of_the_tabl
     round_change: int,
     changes: list[str],
 ) -> None:
-    """Raise run and round versions and record signals exactly as the table says."""
     _, given = await granted_run(person, project)
     settled_result = result in ('registered', 'quarantined', 'missing')
     if settled_result:
@@ -469,7 +462,6 @@ async def test_a_storage_failure_leaves_the_round_for_the_next_request_as_the_ta
     has_temp: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
     expected: str,
 ) -> None:
-    """Keep the upload round for the next request after an unavailable finish."""
     _, given = await granted_run(person, project)
     artifact_id = 's1-1'
     assert (await send_control(person, 'tasks.result', result_with(given, [artifact_id])))['ok'] is True
@@ -535,7 +527,6 @@ async def test_finish_saves_keep_or_delete_the_object_and_answer_as_the_table_sa
     state_out: str,
     answer: str,
 ) -> None:
-    """Keep or delete the put object and answer as the finish-save table says."""
     _, given = await granted_run(person, project)
     artifact_id = 's1-1'
     run_id = UUID(given['attempt_id'])
@@ -691,7 +682,6 @@ async def test_a_quarantined_secret_file_leaves_no_original_or_object(
     app: FastAPI,
     worker_upload_client: S3Client,
 ) -> None:
-    """Treat the joined secret as one suspicious file, store only its safe code and never put it."""
     _, given = await granted_run(person, project)
     report = result_with(given, ['s1-t'])
     assert (await send_control(person, 'tasks.result', report))['ok'] is True
@@ -749,7 +739,6 @@ async def test_a_quarantined_secret_file_leaves_no_original_or_object(
 async def test_a_missing_file_can_be_failed_and_the_last_file_ends_the_run(
     person: Person, project: UUID, isolated_db: Factory, app: FastAPI
 ) -> None:
-    """Settle one listed place as missing, clean its temp, and wait for the other file."""
     _, given = await granted_run(person, project)
     assert (await send_control(person, 'tasks.result', result_with(given, ['s1-t', 's2-1'])))['ok'] is True
     data = file_data(given, 's1-t')
@@ -798,7 +787,6 @@ async def test_a_missing_file_can_be_failed_and_the_last_file_ends_the_run(
 async def test_two_last_files_finishing_together_seal_and_judge_once(
     person: Person, project: UUID, isolated_db: Factory, app: FastAPI
 ) -> None:
-    """Serialize the final two commits under the round lock and conclude the run once."""
     _, given = await granted_run(person, project)
     assert (await send_control(person, 'tasks.result', result_with(given, ['s1-1', 's2-1'])))['ok'] is True
     png = file_data(given, 's1-1')
@@ -833,7 +821,6 @@ async def test_two_last_files_finishing_together_seal_and_judge_once(
 async def test_a_server_restart_forgets_received_chunks_and_a_new_round_continues(
     person: Person, project: UUID, isolated_db: Factory, app: FastAPI
 ) -> None:
-    """Clear the temp folder on startup, answer conflict for the old round and take a new one."""
     _, given = await granted_run(person, project)
     assert (await send_control(person, 'tasks.result', result_with(given, ['s1-1'])))['ok'] is True
     png = file_data(given, 's1-1')
@@ -862,7 +849,6 @@ async def test_a_finish_cancelled_while_putting_still_registers_the_file(
     worker_upload_client: S3Client,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Finish the started put and registration even when the caller stopped waiting."""
     _, given = await granted_run(person, project)
     artifact_id = 's1-1'
     assert (await send_control(person, 'tasks.result', result_with(given, [artifact_id])))['ok'] is True
@@ -903,7 +889,6 @@ async def test_a_finish_cancelled_while_putting_still_registers_the_file(
 async def test_undeclared_places_and_size_mismatch_follow_the_contract_errors(
     person: Person, project: UUID, app: FastAPI
 ) -> None:
-    """Reject undeclared places and discard a mismatched upload round."""
     _, given = await granted_run(person, project)
     assert (await send_control(person, 'tasks.result', result_with(given, ['s1-1'])))['ok'] is True
     unknown = 'not-a-slot'
@@ -939,7 +924,6 @@ async def test_undeclared_places_and_size_mismatch_follow_the_contract_errors(
 async def test_the_database_refuses_bad_artifact_states_and_evidence_shapes(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Accept only settled artifact shapes and valid evidence identities and sizes."""
     _, given = await granted_run(person, project)
     assert (await send_control(person, 'tasks.result', result_with(given, ['s1-1', 's2-1'])))['ok'] is True
     artifacts_table = result_model.Artifact
@@ -1012,7 +996,6 @@ async def test_the_database_refuses_bad_artifact_states_and_evidence_shapes(
 async def test_files_keep_arriving_after_the_requester_loses_project_access(
     person: Person, project: UUID, isolated_db: Factory, app: FastAPI
 ) -> None:
-    """Keep receiving files for an execution that was already allowed."""
     _, given = await granted_run(person, project)
     assert (await send_control(person, 'tasks.result', result_with(given, ['s1-1'])))['ok'] is True
     await leave_project(person)
@@ -1031,7 +1014,6 @@ async def test_a_credential_lock_failure_after_put_removes_the_object_once(
     worker_upload_client: S3Client,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Delete the new object when the final credential check fails, without deleting it twice."""
     _, given = await granted_run(person, project)
     artifact_id = 's1-1'
     assert (await send_control(person, 'tasks.result', result_with(given, [artifact_id])))['ok'] is True
@@ -1126,7 +1108,6 @@ async def test_settled_answers_remove_the_remaining_temp_file(
     app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Drop the temp file when status or finish reports a quarantined place after a lost lookup."""
     _, given = await granted_run(person, project)
     assert (await send_control(person, 'tasks.result', result_with(given, ['s1-t', 's2-t'])))['ok'] is True
     for artifact_id, upload_id in (('s1-t', 'UP1'), ('s2-t', 'UP2')):
@@ -1190,7 +1171,6 @@ async def test_cancelled_begins_release_their_temp_slots(
     app: FastAPI,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Remove the temp file of a cancelled begin so it does not hold one of the four upload slots."""
     _, given = await granted_run(person, project)
     artifacts_list = ['s1-1', 's1-2', 's1-t', 's2-1', 's2-2']
     assert (await send_control(person, 'tasks.result', result_with(given, artifacts_list)))['ok'] is True

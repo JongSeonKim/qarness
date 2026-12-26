@@ -1,5 +1,3 @@
-"""The inbox: what ended runs deliver to it, what takes it back, and what its owner reads and marks."""
-
 import asyncio
 
 from contextlib import contextmanager
@@ -104,7 +102,6 @@ async def _running(person: Person, project: UUID, isolated_db: Factory) -> tuple
 
 
 async def _failed(person: Person, project: UUID, isolated_db: Factory) -> tuple[World, UUID, str]:
-    """One run that failed, and the item it delivered to its requester."""
     world, run_id = await _running(person, project, isolated_db)
     await end_run(person, isolated_db, run_id, 'timeout')
     [item] = (await read_inbox(person, project))['items']
@@ -125,7 +122,6 @@ async def test_the_home_round_table(
     shown: list[int],
     open_count: int,
 ) -> None:
-    """Show the newest rounds and the newest ones in progress, and count all that are in progress."""
     worlds: dict[int, World] = {}
     for number in sorted(numbers):
         worlds[number] = (
@@ -133,7 +129,6 @@ async def test_the_home_round_table(
             if worlds
             else await build_world(person, project)
         )
-    # A round whose every case ended is no longer in progress.
     for number in ended:
         await place_attempt(worlds[number], isolated_db, 0, 'recorded', verdict='PASS')
 
@@ -150,7 +145,6 @@ async def test_the_home_round_table(
 async def test_the_failure_table(
     person: Person, project: UUID, isolated_db: Factory, *, cause: str, stopped: bool, finalized: bool, creates: bool
 ) -> None:
-    """Deliver an end without a verdict that the requester did not choose, and nothing else."""
     world, run_id = await _running(person, project, isolated_db)
 
     await end_run(person, isolated_db, run_id, cause, stop_requested=stopped, round_finalized=finalized)
@@ -159,7 +153,7 @@ async def test_the_failure_table(
     assert await stored_items(isolated_db) == (
         [(person.owner_id, 'execution_failed', run_id, False, False)] if creates else []
     )
-    assert await inbox_signals(isolated_db) == [person.owner_id] * (1 + creates)  # The first is the new round's.
+    assert await inbox_signals(isolated_db) == [person.owner_id] * (1 + creates)
     assert view['inbox']['actionRequiredCount'] == creates
     if creates:
         [item] = view['items']
@@ -220,7 +214,6 @@ async def test_every_path_that_ends_a_run_delivers_it_once(
     isolated_db: Factory,
     ending: Callable[[Person, UUID, UUID], Coroutine[Any, Any, Send]],
 ) -> None:
-    """Deliver in the ending commit, and once however often the message that ended it is sent."""
     send = await ending(person, project, administrator)
 
     await send()
@@ -243,7 +236,6 @@ async def test_every_path_that_ends_a_run_delivers_it_once(
 async def test_an_end_a_person_chose_delivers_nothing(
     person: Person, project: UUID, administrator: UUID, isolated_db: Factory, action: str
 ) -> None:
-    """Say nothing of a run its requester or a colleague ended on purpose."""
     if action == 'cancel':
         world = await queued_world(person, project)
         [(run_id, _, _)] = await world.runs()
@@ -270,7 +262,6 @@ async def test_an_end_a_person_chose_delivers_nothing(
 async def test_a_new_attempt_by_anyone_resolves_the_item_of_the_one_before(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Resolve in the accepting commit, tell the earlier requester and keep the item among the done ones."""
     world, _, item_id = await _failed(person, project, isolated_db)
     assert (await change_item(person, project, item_id, {'snoozed': True})).status_code == 200
     other, seen = await other_member(person, project, isolated_db)
@@ -299,7 +290,6 @@ async def test_the_tab_table(
     snoozed: bool,
     tab: str | None,
 ) -> None:
-    """Show each item in one tab at most, resolution before completion before snoozing."""
     world = await build_world(person, project)
     marks = tuple(name for name, held in (('completed', completed), ('snoozed', snoozed)) if held)
     item = await store_item(
@@ -322,7 +312,6 @@ async def test_the_tab_table(
 
 
 async def _seed(person: Person, project: UUID, isolated_db: Factory, kind: str) -> dict[str, Any]:
-    """Make what an item of this kind points at, and say how to store it."""
     if kind == 'wait_stalled':
         await queued_world(person, project)
         return {'subject': project}
@@ -354,7 +343,6 @@ async def test_the_change_table(
     tab: str | None,
     signalled: int,
 ) -> None:
-    """Change one mark of one item, or answer why not."""
     stored = await _seed(person, project, isolated_db, kind)
     item = await store_item(
         isolated_db, person, project, kind, state=tuple(state), resolved=resolved, withdrawn=not visible, **stored
@@ -389,7 +377,6 @@ async def test_the_change_table(
 async def test_one_mark_is_changed_at_a_time(
     person: Person, project: UUID, isolated_db: Factory, body: dict[str, Any]
 ) -> None:
-    """Refuse a body that does not name exactly one mark and its new value."""
     _, _, item_id = await _failed(person, project, isolated_db)
 
     assert_contract_error(await change_item(person, project, item_id, body), 422, 'INVALID_PAYLOAD')
@@ -398,7 +385,6 @@ async def test_one_mark_is_changed_at_a_time(
 async def test_an_item_one_may_not_see_does_not_show_that_it_exists(
     person: Person, project: UUID, administrator: UUID, isolated_db: Factory
 ) -> None:
-    """Answer alike for another person's item, another project's and one in a project no longer readable."""
     world, _, item_id = await _failed(person, project, isolated_db)
     other, _ = await other_member(person, project, isolated_db)
     elsewhere = await in_another_project(person, world)
@@ -410,7 +396,6 @@ async def test_an_item_one_may_not_see_does_not_show_that_it_exists(
     assert (await read_inbox(person, elsewhere.project_id))['items'] == []
     async with isolated_db.begin() as db:
         db.add(AccountPermission(account_id=other.owner_id, code='console.qa.read', effect='deny'))
-    # Whoever may not read QA work is told so, as the inbox itself tells them.
     assert_contract_error(await change_item(other, project, item_id, body), 403, 'FORBIDDEN')
 
     await leave_project(person)
@@ -418,7 +403,6 @@ async def test_an_item_one_may_not_see_does_not_show_that_it_exists(
     response = await person.client.get(f'/api/v1/console/projects/{project}/inbox', headers=person.headers)
     assert_contract_error(response, 404, 'NOT_FOUND')
 
-    # What was delivered is kept, and shows again once the access is back.
     async with isolated_db.begin() as db:
         db.add(AccountProject(account_id=person.owner_id, project_id=project))
     assert [item['itemId'] for item in (await read_inbox(person, project))['items']] == [item_id]
@@ -438,7 +422,6 @@ async def test_the_personal_count_table(
     total: int,
     preview: list[int],
 ) -> None:
-    """Count what needs the person's action in the project, the same on every screen that says it."""
     first = await queued_world(person, project, 10)
     second = await in_another_project(person, first, case_count=1)
     assert (await second.send([second.item()], key=str(uuid4()))).status_code == 202
@@ -509,7 +492,6 @@ async def test_completing_and_resolving_at_once_leave_one_done_item(
 async def test_resolving_first_leaves_the_completion_nothing_to_change(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Answer the later completion with the resolved item."""
     world, _, item_id = await _failed(person, project, isolated_db)
 
     accepted, completed = await ordered_behind_row_lock(
@@ -531,7 +513,6 @@ async def test_resolving_first_leaves_the_completion_nothing_to_change(
 async def test_a_new_request_and_the_end_of_the_attempt_before_it_do_not_leave_both_open(
     person: Person, project: UUID, isolated_db: Factory, *, end_first: bool
 ) -> None:
-    """Either the request follows the end and resolves its item, or it is refused and the item stays."""
     world, given = await granted_run(person, project)
 
     async def end() -> Any:
@@ -552,7 +533,6 @@ async def test_a_new_request_and_the_end_of_the_attempt_before_it_do_not_leave_b
 async def test_an_end_that_is_rolled_back_leaves_no_item_or_signal(
     person: Person, project: UUID, isolated_db: Factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Commit the item with the end of the run or not at all."""
     _, given = await granted_run(person, project)
     signals = await inbox_signals(isolated_db)
     record = changes_crud.record_changes
@@ -574,7 +554,6 @@ async def test_an_end_that_is_rolled_back_leaves_no_item_or_signal(
 async def test_a_request_that_is_rolled_back_resolves_nothing(
     person: Person, project: UUID, isolated_db: Factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Keep the item open while the new attempt is not committed."""
     world, _, _ = await _failed(person, project, isolated_db)
     signals = await inbox_signals(isolated_db)
 
@@ -591,7 +570,6 @@ async def test_a_request_that_is_rolled_back_resolves_nothing(
 
 
 async def _stalled_with_two_waits(person: Person, project: UUID, isolated_db: Factory) -> tuple[list[UUID], str]:
-    """Two waiting runs and the stalled wait the PC's absence would have delivered."""
     world = await queued_world(person, project, 2)
     async with isolated_db() as db:
         query = (
@@ -607,7 +585,6 @@ async def _stalled_with_two_waits(person: Person, project: UUID, isolated_db: Fa
 async def test_a_stalled_wait_points_at_the_first_in_the_queue_until_nothing_waits(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Keep the item and its marks while one run waits, then take it back from every tab."""
     [first, second], item_id = await _stalled_with_two_waits(person, project, isolated_db)
 
     async def shown(tab: str = 'snoozed') -> list[tuple[str, str, int]]:
@@ -632,7 +609,6 @@ async def test_a_stalled_wait_points_at_the_first_in_the_queue_until_nothing_wai
 async def test_the_last_two_waits_cancelled_at_once_take_the_item_back_once(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Order the two cancellations, the later of which finds nothing waiting."""
     [first, second], _ = await _stalled_with_two_waits(person, project, isolated_db)
     signals = await inbox_signals(isolated_db)
 
@@ -650,7 +626,6 @@ async def test_the_last_two_waits_cancelled_at_once_take_the_item_back_once(
 
 
 async def test_reconnecting_takes_the_stalled_wait_back(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Withdraw when the PC is heard again, and add nothing for the heartbeats after that."""
     await _stalled_with_two_waits(person, project, isolated_db)
     person.clock[0] += timedelta(seconds=90)
     await console_environment.sweep_views(person.sessions, review_dispatch_enabled=False)
@@ -683,7 +658,6 @@ async def test_the_stalled_wait_table(
     made: list[str],
     withdrawn: list[str],
 ) -> None:
-    """Judge who is to be told after ten minutes, and take back what a reconnection or an emptied queue ends."""
     other = await in_another_project(person, await build_world(person, project))
     projects = {'p': project, 'q': other.project_id}
     items = {key: await store_item(isolated_db, person, projects[key], 'wait_stalled', projects[key]) for key in opened}
@@ -868,7 +842,6 @@ async def test_the_lock_race_table(
     race: str,
     swapped: bool,
 ) -> None:
-    """Commit both sides at once, whichever starts, without either being given up to a deadlock."""
     one, two, check = await _RACES[race](person, project, isolated_db)
 
     if swapped:
@@ -883,7 +856,6 @@ async def test_the_lock_race_table(
 async def test_the_ten_minute_check_and_a_reconnection_at_once_leave_no_open_wait(
     person: Person, project: UUID, isolated_db: Factory, monkeypatch: pytest.MonkeyPatch, *, check_first: bool
 ) -> None:
-    """Deliver and then take back, or find the PC already busy reconnecting and deliver nothing."""
     await queued_world(person, project)
     person.clock[0] += timedelta(seconds=600)
     check = _sweeping(person)
@@ -900,7 +872,6 @@ async def test_the_ten_minute_check_and_a_reconnection_at_once_leave_no_open_wai
 async def test_the_ten_minute_check_and_the_last_cancellation_at_once_leave_no_open_wait(
     person: Person, project: UUID, isolated_db: Factory, monkeypatch: pytest.MonkeyPatch, *, check_first: bool
 ) -> None:
-    """Deliver and then take back, or find the queue being emptied and deliver nothing."""
     world = await queued_world(person, project)
     [(run_id, _, _)] = await world.runs()
     person.clock[0] += timedelta(seconds=600)
@@ -921,7 +892,6 @@ async def test_the_ten_minute_check_and_the_last_cancellation_at_once_leave_no_o
 
 @contextmanager
 def _traffic(isolated_db: Factory) -> Generator[list[int]]:
-    """The rows each read statement returns."""
     engine = isolated_db.kw['bind'].engine
     rows: list[int] = []
 
@@ -937,7 +907,6 @@ def _traffic(isolated_db: Factory) -> Generator[list[int]]:
 
 
 async def _fill(isolated_db: Factory, person: Person, project: UUID, round_id: str, count: int) -> None:
-    """Many notices, half of them done, each a second older than the one before."""
     rows = [
         {
             'id': uuid4(),
@@ -960,7 +929,6 @@ async def _fill(isolated_db: Factory, person: Person, project: UUID, round_id: s
 async def test_telling_of_many_ended_runs_takes_no_more_statements(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Deliver all the failures of one commit and recount the stalled wait once."""
     await queued_world(person, project)
     await store_item(isolated_db, person, project, 'wait_stalled', project)
 
@@ -977,7 +945,6 @@ async def test_telling_of_many_ended_runs_takes_no_more_statements(
 
 
 async def test_the_pages_of_a_tab_hold_every_item_once(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Read fifty at a time with a key that answers only its own tab."""
     world = await build_world(person, project)
     await _fill(isolated_db, person, project, world.round_id, 230)
 
@@ -1004,10 +971,8 @@ async def test_the_pages_of_a_tab_hold_every_item_once(person: Person, project: 
 async def test_thousands_of_items_and_a_hundred_rounds_take_no_more_queries_or_rows(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Count in the database and read only what is shown."""
     world = await build_world(person, project)
     await place_attempt(world, isolated_db, 0, 'executing')
-    # Half of them are done, so the first page is already full and says that another follows.
     await _fill(isolated_db, person, project, world.round_id, 200)
 
     async def traffic() -> list[tuple[int, int]]:
@@ -1058,7 +1023,6 @@ async def test_thousands_of_items_and_a_hundred_rounds_take_no_more_queries_or_r
 
     assert many_inbox == few_inbox
     assert many_home[0] == few_home[0]
-    # Five rounds at most, however many there are.
     assert many_home[1] <= few_home[1] + 5
     assert len((await read_home(person, project))['rounds']) <= 5
     assert many_inbox[1] < 100

@@ -30,7 +30,6 @@ COMMENT_QUERY = f"SELECT obj_description('{SCHEMA}'::regnamespace, 'pg_namespace
 
 
 async def test_preview_adopts_prepared_schema(preview_deployment: PreviewDeployment) -> None:
-    """Adopt the previous empty preparation only when its identity and saved app login match."""
     deployment = preview_deployment
     password = '5' * 64
     deployment.security.items[target.APP_PASSWORD] = password
@@ -54,7 +53,6 @@ async def test_preview_adopts_prepared_schema(preview_deployment: PreviewDeploym
 async def test_preview_committed_build_and_replacement(
     preview_deployment: PreviewDeployment, capsys: pytest.CaptureFixture[str], caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Fetch origin/dev, build only its commit, and preserve data across image-only failures and retries."""
     deployment = preview_deployment
     old = git(deployment.repo, 'rev-parse', 'HEAD')
     new = deployment.next_commit()
@@ -106,7 +104,6 @@ async def test_preview_refuses_unverified_targets(
     *,
     completed: bool,
 ) -> None:
-    """Stop before any writes when an identity, the DB lock or the specified Fly CLI cannot be verified."""
     deployment = preview_deployment
     assert await deployment.call() == 0
     if not completed:
@@ -148,7 +145,6 @@ async def test_preview_refuses_unverified_targets(
 
 
 async def test_preview_lock_and_explicit_cli(preview_deployment: PreviewDeployment) -> None:
-    """Fail without writes when a second process holds the lock or the fixture executable is missing."""
     deployment = preview_deployment
     connection = await deployment.server.connect('postgres', INSTALLER_PASSWORD)
     try:
@@ -170,7 +166,6 @@ async def test_preview_lock_and_explicit_cli(preview_deployment: PreviewDeployme
 async def test_preview_rechecks_after_stop(
     preview_deployment: PreviewDeployment, failure: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Keep the data and completion record when the machine stays live or its identity changes on stop."""
     deployment = preview_deployment
     assert await deployment.call() == 0
     await deployment.add_owner_data()
@@ -189,7 +184,6 @@ async def test_preview_rechecks_after_stop(
 async def test_preview_requires_reset_for_unreadable_hash(
     preview_deployment: PreviewDeployment, hash_problem: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Require an explicit reset for an unreadable baseline and preserve unrelated resources."""
     deployment = preview_deployment
     assert await deployment.call() == 0
     await deployment.add_owner_data()
@@ -220,7 +214,6 @@ async def test_preview_resumes_initialization_from_new_commit(
     capsys: pytest.CaptureFixture[str],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Resume each interrupted reset with the new commit and no duplicate data."""
     deployment = preview_deployment
     assert await deployment.call() == 0
     await deployment.add_owner_data()
@@ -266,7 +259,6 @@ async def test_preview_resumes_initialization_from_new_commit(
 
 
 async def test_preview_refuses_cross_schema_cascade(preview_deployment: PreviewDeployment) -> None:
-    """Reject external dependencies before deleting evidence or dropping dependent objects."""
     deployment = preview_deployment
     assert await deployment.call() == 0
     await deployment.add_owner_data()
@@ -288,7 +280,6 @@ async def test_preview_refuses_cross_schema_cascade(preview_deployment: PreviewD
 async def test_preview_requires_verified_database_tls(
     preview_deployment: PreviewDeployment, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Reject untrusted CAs and wrong TLS hostnames before writing to any target."""
     deployment = preview_deployment
     for ca, hostname in ((deployment.server.wrong_ca, 'localhost'), (deployment.server.ca, '127.0.0.1')):
         deployment.ca = ca
@@ -304,7 +295,6 @@ async def test_preview_requires_verified_database_tls(
 async def test_preview_refuses_unsafe_app_role(
     preview_deployment: PreviewDeployment, drift: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Treat excess app grants or lost installer authority as target mismatches."""
     deployment = preview_deployment
     assert await deployment.call() == 0
     role = target.PREVIEW_APP_ROLE
@@ -327,7 +317,6 @@ async def test_preview_refuses_unsafe_app_role(
 async def test_preview_refuses_nonempty_first_install(
     preview_deployment: PreviewDeployment, resource: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """An uncreated schema requires a vacant bucket and Fly app even on reset."""
     deployment = preview_deployment
     if resource == 'bucket':
         deployment.s3.put_object(Bucket=BUCKET, Key='existing-object', Body=b'already in use')
@@ -351,7 +340,6 @@ async def test_preview_refuses_nonempty_first_install(
 
 
 async def test_preview_resumes_with_only_storage_marker(preview_deployment: PreviewDeployment) -> None:
-    """Reinstall an initializing target with a verified marker and no surviving database identity."""
     deployment = preview_deployment
     assert await deployment.call() == 0
     await deployment.sql(f"COMMENT ON SCHEMA {SCHEMA} IS '{deployment.target.schema_comment('initializing')}'")
@@ -364,7 +352,6 @@ async def test_preview_resumes_with_only_storage_marker(preview_deployment: Prev
 
 
 async def test_preview_install_child_checks_parent_lock(preview_deployment: PreviewDeployment) -> None:
-    """An install subprocess refuses to migrate once its parent's advisory lock is gone."""
     deployment = preview_deployment
     await deployment.sql(f'CREATE SCHEMA {SCHEMA}')
     (deployment.repo / preview.CA_FILE).write_bytes(deployment.server.ca.read_bytes())
@@ -376,7 +363,7 @@ async def test_preview_install_child_checks_parent_lock(preview_deployment: Prev
         with pytest.raises(RuntimeError):
             await preview.migrate(parent, deployment.repo, deployment.target, INSTALLER_PASSWORD, sha)
         assert await deployment.scalar(f"SELECT to_regclass('{SCHEMA}.instance')") is None
-        # The same subprocess and target can install when the declared parent owns the lock.
+        # Retry the same subprocess and target with the lock restored to isolate the cause of refusal.
         assert await parent.fetchval(preview.LOCK_SQL)
         await preview.migrate(parent, deployment.repo, deployment.target, INSTALLER_PASSWORD, sha)
         assert await deployment.scalar(f'SELECT instance_id FROM {SCHEMA}.instance') == target.INSTANCE_ID
@@ -387,7 +374,6 @@ async def test_preview_install_child_checks_parent_lock(preview_deployment: Prev
 async def test_preview_connection_close_does_not_override_outcome(
     preview_deployment: PreviewDeployment, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Keep the successful result and preserve the original code on failure when database close raises."""
     deployment = preview_deployment
     connect = preview.connect_database
 
@@ -425,7 +411,6 @@ async def test_preview_prepares_image_before_writing(
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Require local Docker before the remote build and an unambiguous digest before writing."""
     deployment = preview_deployment
     if output == 'docker_unavailable':
         docker = Mock(side_effect=[b'unix:///fixture/docker.sock\n', RuntimeError()])
@@ -467,7 +452,6 @@ async def test_preview_does_not_complete_unaccepted_image(
     reason: str,
     paths: list[str],
 ) -> None:
-    """Reject a mismatched machine or public response before writing completion."""
     deployment = preview_deployment
     deployment.fly.update(wrong_machine_digest=failure == 'digest')
     sha = git(deployment.repo, 'rev-parse', 'HEAD')

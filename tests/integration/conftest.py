@@ -51,7 +51,6 @@ async def administrator(
     integration_hashes: tuple[PasswordHash, str, str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> UUID:
-    """Install one active administrator and use a dedicated signing key for this test."""
     monkeypatch.setattr(registrar, 'register_logger', lambda: None)
     monkeypatch.setattr(registrar.settings, 'PUBLIC_ORIGIN', ORIGIN)
     monkeypatch.setattr(registrar.settings, 'JWT_SIGNING_KEY', SecretStr(secrets.token_urlsafe(48)))
@@ -63,7 +62,6 @@ async def administrator(
 
 @pytest.fixture
 def clock(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
-    """Freeze the daemon service clock; a test moves it by assigning ``clock[0]``."""
     now = [START]
     monkeypatch.setattr(daemon_control, 'now_utc', lambda: now[0])
     return now

@@ -1,5 +1,3 @@
-"""Helpers for driving /v1/control over HTTPS and an in-process WebSocket."""
-
 import asyncio
 import json
 
@@ -27,8 +25,6 @@ class WebSocketClosed:
 
 
 class WebSocketClient:
-    """Run the ASGI app for one WebSocket connection on the test event loop."""
-
     def __init__(self, app: FastAPI, *, headers: dict[str, str] | None = None) -> None:
         path = '/v1/control'
         header_pairs = [(name.lower().encode(), value.encode()) for name, value in (headers or {}).items()]
@@ -155,7 +151,6 @@ class WebSocketClient:
         return WebSocketClosed(1006)
 
     async def receive(self, timeout: float = 5.0) -> dict[str, object]:
-        """Read the next server-initiated control frame."""
         message = await self._next(timeout=timeout)
         if message['type'] == 'websocket.send':
             return json.loads(message['text'])
@@ -166,7 +161,6 @@ class WebSocketClient:
         raise AssertionError(f'unexpected WebSocket event {message["type"]}')
 
     def reply(self, payload: dict[str, object]) -> None:
-        """Send a control frame that expects no answer, such as a response to tasks.cancel."""
         self._incoming.put_nowait({
             'type': 'websocket.receive',
             'text': json.dumps(payload, ensure_ascii=False, separators=(',', ':')),
@@ -186,7 +180,6 @@ def request_payload(
     session_id: str | None = None,
     protocol_version: int = 1,
 ) -> dict[str, object]:
-    """Build one PC control request envelope."""
     payload: dict[str, object] = {
         'protocol_version': protocol_version,
         'op': op,

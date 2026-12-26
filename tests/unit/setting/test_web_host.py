@@ -7,7 +7,6 @@ pytestmark = pytest.mark.unit
 
 @pytest.mark.parametrize('host', ['example.org', '" invalid.localhost', '10.0.0.1', '[::1%lo0]'])
 def test_web_host_rejects_external_or_malformed_destinations(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Reject off-loopback destinations and malformed local hostnames before serving the SPA."""
     from backend.core.conf import Settings
 
     monkeypatch.setenv('WEB_HOST', host)
@@ -29,7 +28,6 @@ def test_web_host_rejects_external_or_malformed_destinations(host: str, monkeypa
     ],
 )
 def test_invalid_public_deployment(name: str, value: str | None, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Reject invalid public origins, build revisions and cookie settings."""
     from backend.core.conf import Settings
 
     monkeypatch.setenv('PUBLIC_ORIGIN', 'HTTPS://Qa.Example:443/')
@@ -45,7 +43,6 @@ def test_invalid_public_deployment(name: str, value: str | None, monkeypatch: py
 
 
 def test_public_origin_replaces_web_host(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Use the canonical address even when local redirect configuration is unusable."""
     from backend.core.conf import Settings
 
     monkeypatch.setenv('PUBLIC_ORIGIN', 'HTTPS://Qa.Example:443/')
@@ -59,7 +56,6 @@ def test_public_origin_replaces_web_host(monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_http_public_origin_requires_full_build_commit(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Require the full controller build revision for HTTP deployments."""
     from backend.core.conf import Settings
 
     monkeypatch.setenv('PUBLIC_ORIGIN', 'http://qa.example')
@@ -69,7 +65,6 @@ def test_http_public_origin_requires_full_build_commit(monkeypatch: pytest.Monke
 
 
 def test_non_default_database_schema_requires_ca(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Require verified TLS for a custom schema, including without a public HTTP origin."""
     from backend.core.conf import Settings
 
     monkeypatch.setenv('DATABASE_SCHEMA', 'sample_qa')
@@ -83,7 +78,6 @@ def test_non_default_database_schema_requires_ca(monkeypatch: pytest.MonkeyPatch
 
 @pytest.mark.parametrize('name', ['two schemas', 'schema,public', '"quoted"', '0schema', 's' * 64, 'schema\n'])
 def test_database_schema_requires_safe_identifier(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Reject SQL fragments and names PostgreSQL would truncate."""
     from backend.core.conf import Settings
 
     monkeypatch.setenv('DATABASE_SCHEMA', name)

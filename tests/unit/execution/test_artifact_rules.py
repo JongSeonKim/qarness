@@ -1,5 +1,3 @@
-"""Seals and endings from the contract's tables."""
-
 import json
 
 from typing import Any
@@ -14,7 +12,6 @@ from tests.support.contract_tables import EVIDENCE
 def test_a_seal_orders_items_by_artifact_id_and_hashes_their_canonical_json(
     items: list[dict[str, Any]], body: str, digest: str
 ) -> None:
-    """Order seal items by artifact ID and hash their canonical JSON."""
     ordered, manifest_hash = artifacts.seal_manifest(items)
 
     assert json.dumps(ordered, sort_keys=True, separators=(',', ':'), ensure_ascii=False) == body
@@ -27,7 +24,6 @@ def test_an_end_keeps_a_seal_as_the_table_says(
     change: str,
     expected: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
 ) -> None:
-    """Keep a seal row only for a confirmed ending change."""
     assert artifacts.seal_row(termination, change) is expected
 
 
@@ -56,7 +52,6 @@ def test_an_end_gets_its_verdict_or_cause_in_the_contract_order(
     waits: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
     expected: str,
 ) -> None:
-    """Pick the verdict or cause in the contract's precedence order."""
     judgment = results.judge(
         stop_requested=stop_requested,
         producer=producer,

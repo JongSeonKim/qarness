@@ -1,5 +1,3 @@
-"""Whether a start is allowed, and what an end without a start is called."""
-
 import pytest
 
 from backend.app.execution.domain import launch
@@ -29,14 +27,12 @@ def _request(conditions: set[str]) -> launch.StartRequest:
 
 @pytest.mark.parametrize(('conditions', 'outcome'), DISPATCH['start_check'])
 def test_start_check(conditions: list[str], outcome: str) -> None:
-    """The first objection in the contract's order answers the request."""
     request = _request(set(conditions))
     expected = request.previous.denial if outcome == 'first_denial' and request.previous is not None else outcome
     assert launch.judge_start(request) == expected
 
 
 def test_a_refusal_is_repeated_whatever_the_request_id_and_whoever_may_run_now() -> None:
-    """Decide an offer once."""
     request = launch.StartRequest(
         request_id='another',
         current=True,
@@ -57,5 +53,4 @@ def test_a_refusal_is_repeated_whatever_the_request_id_and_whoever_may_run_now()
     [row for row in DISPATCH['not_started_reports'] if row[2] != 'invalid_request'],
 )
 def test_the_cause_of_an_end_without_a_start(state: str, reason: str | None, before: str, after: str) -> None:
-    """Name the PC's report the same whether or not the start had been allowed."""
     assert launch.abort_cause(state, reason) == before == after

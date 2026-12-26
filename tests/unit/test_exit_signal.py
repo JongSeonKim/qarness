@@ -9,7 +9,6 @@ pytestmark = pytest.mark.unit
 
 
 async def test_an_exit_signal_reaches_the_callback_and_still_the_server() -> None:
-    """The streams close on the signal that the server handles, and the server's handler comes back afterwards."""
     handled: list[int] = []
     closed = asyncio.Event()
 

@@ -1,5 +1,3 @@
-"""The latest run of each TC and one TC's runs over every round, as they stand in real PostgreSQL."""
-
 import itertools
 
 from datetime import datetime, timedelta
@@ -99,7 +97,6 @@ async def _round_view(person: Person, world: World) -> dict[str, Any]:
 
 
 async def _request(person: Person, world: World, *, expected: int = 0) -> str:
-    """Accept one more run of the world's first TC, later than the one before."""
     # A step this small keeps the PC heard from however many runs are made.
     person.clock[0] += timedelta(milliseconds=1)
     response = await world.send([world.item(0, expected=expected)], key=str(uuid4()))
@@ -129,7 +126,6 @@ async def test_the_runs_of_a_tc_are_ordered_by_when_they_were_accepted(
     order: list[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Order by acceptance and then run ID, and date a run by its start or else by its acceptance."""
     # Run IDs rise in the order the runs are made, so the table's letters name them in the order of their IDs.
     numbered = itertools.count(1)
     monkeypatch.setattr(runs_service, 'uuid4', lambda: UUID(int=next(numbered)))
@@ -186,14 +182,12 @@ _PHASES = ('queued', 'offered', 'executing', 'stopping', 'finishing', 'exit_unco
 async def test_each_state_reads_as_the_round_screen_says_it(
     person: Person, project: UUID, isolated_db: Factory, administrator: UUID
 ) -> None:
-    """Give the history the round's own attempt, and the list the same status, cause and marks."""
     world = await queued_world(person, project, len(_PHASES) + 2)
     async with isolated_db() as db:
         query = select(RoundCase.tc_id, run_model.Run.id).join(run_model.Run, run_model.Run.case_id == RoundCase.id)
         run_of = {row.tc_id: row.id for row in await db.execute(query)}
     runs = [run_of[tc] for tc in world.cases]
     for phase, run_id in zip(_PHASES, runs, strict=False):
-        # A recorded run has started, so it is stored as one that was running.
         await place_run(isolated_db, person, run_id, 'executing' if phase == 'recorded' else phase)
     cancelled, cleaned = len(_PHASES), len(_PHASES) + 1
     async with isolated_db.begin() as db:
@@ -202,7 +196,6 @@ async def test_each_state_reads_as_the_round_screen_says_it(
         job = (await db.scalars(select(run_model.Job).where(run_model.Job.run_id == run.id))).one()
         job.state = 'terminal'
     assert (await cancel_run(person.client, person.headers, runs[cancelled])).status_code == 200
-    # One TC whose earlier run a person cleaned up, and whose next one waits for that PC to be cleared.
     await place_run(isolated_db, person, runs[cleaned], 'exit_unconfirmed')
     response = await clean_up_run(person.client, person.headers, runs[cleaned])
     assert response.status_code == 200, response.text
@@ -252,14 +245,12 @@ async def test_each_state_reads_as_the_round_screen_says_it(
 
 
 async def test_a_finalized_round_keeps_what_each_run_froze(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Show a finalized round's run as it was accepted after its TC, Tool and profile were edited and run again."""
     world = await queued_world(person, project)
     [tc] = world.cases
     before = (await _history(person, project, tc))['items']
     assert [(item['tcRevision'], item['tools']) for item in before] == [
         (1, [{'toolId': str(world.tool_id), 'name': 'mail', 'revision': 1}])
     ]
-    # The run is still waiting, and asks for the model the run screen names.
     [run] = before
     path = f'{project}/execution-view'
     shown = await _get(person, path, screen='S7', roundId=world.round_id, runId=run['attempt']['runId'])
@@ -294,9 +285,7 @@ async def test_a_finalized_round_keeps_what_each_run_froze(person: Person, proje
 
 
 async def test_what_the_model_was_is_shown_once_the_run_has_ended(person: Person, project: UUID) -> None:
-    """Leave the observation out while the run waits for its files, as the history's form has it."""
     world = await queued_world(person, project, 2)
-    # One run ends with its report, and the next one stays open for the files its report lists.
     for report in (ran_report, lambda given: result_with(given, declared_files(given))):
         [given] = await claim_work(person)
         assert (await start_task(person, given))['body'] == {'granted': True}
@@ -311,7 +300,6 @@ async def test_what_the_model_was_is_shown_once_the_run_has_ended(person: Person
 
 
 async def test_pages_neither_miss_nor_repeat_a_run_when_one_is_added(person: Person, project: UUID) -> None:
-    """Give fifty at a time, older ones after the key, however many were added since, with as many queries."""
     world = await queued_world(person, project)
     [tc] = world.cases
 
@@ -346,7 +334,6 @@ async def test_pages_neither_miss_nor_repeat_a_run_when_one_is_added(person: Per
 async def test_a_page_key_answers_only_the_tc_it_was_issued_for(
     person: Person, project: UUID, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Refuse a key of another TC or project, an altered one and one nobody issued."""
     monkeypatch.setattr(console_case_runs, 'PAGE_SIZE', 1)
     world = await queued_world(person, project, 2)
     other = await in_another_project(person, world, case_count=1)
@@ -369,7 +356,6 @@ async def test_a_page_key_answers_only_the_tc_it_was_issued_for(
 
 
 async def test_only_a_reader_of_the_project_sees_its_runs(person: Person, project: UUID) -> None:
-    """Show nothing of another project, and refuse as the round screen does."""
     world = await queued_world(person, project)
     [tc] = world.cases
     other = await in_another_project(person, world)
@@ -387,10 +373,8 @@ async def test_only_a_reader_of_the_project_sees_its_runs(person: Person, projec
 
 
 async def test_reading_runs_needs_the_permission_to_read_qa_work(person: Person, project: UUID) -> None:
-    """Read with the permission to read QA work, and refuse without it."""
     world = await queued_world(person, project)
     paths = (f'{project}/case-runs', f'{project}/test-cases/{world.cases[0]}/runs')
-    # Without the permission to write, the runs are still read.
     await deny_permission(person)
     for path in paths:
         assert (await _get(person, path)).status_code == 200

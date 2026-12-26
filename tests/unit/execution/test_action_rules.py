@@ -1,5 +1,3 @@
-"""Answers for cancelling, stopping, cleaning up, closed assignments, and a stop's display state."""
-
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
@@ -10,7 +8,6 @@ from tests.support.contract_tables import ACTIONS
 
 
 def _termination(reported: bool, later: bool) -> str | None:  # ruff:ignore[boolean-type-hint-positional-argument]
-    """The stored exit state of a PC that reported an unconfirmed exit, and may have confirmed it since."""
     if later:
         return 'confirmed'
     return 'unconfirmed' if reported else None
@@ -31,7 +28,6 @@ def test_run_actions(
     later: bool,
     answer: str,
 ) -> None:
-    """The first objection decides whether the request is accepted; only a cleanup asks about the PC."""
     assert (
         actions.judge_action(
             action,
@@ -46,7 +42,6 @@ def test_run_actions(
 
 @pytest.mark.parametrize(('connection', 'reported', 'later', 'accepted'), ACTIONS['cleanup_request'])
 def test_cleanup_requests(connection: str, *, reported: bool, later: bool, accepted: bool) -> None:
-    """A PC that is heard from has to have reported an exit it has not confirmed."""
     assert actions.cleanup_allowed(connection=connection, termination=_termination(reported, later)) is accepted
 
 
@@ -65,7 +60,6 @@ def test_cleanup_denials(
     buttons: list[str],
     denial: str | None,
 ) -> None:
-    """The first reason a run cannot be cleaned up is the one the screen says."""
     assert (
         actions.cleanup_denial(
             status=status, connection=connection, termination=_termination(reported, later), can_write=can_write
@@ -76,7 +70,6 @@ def test_cleanup_denials(
 
 @pytest.mark.parametrize(('received', 'observed', 'used', 'empty'), ACTIONS['provider_slot_empty'])
 def test_provider_slot_empty(received: float, observed: float, *, used: int | None, empty: bool) -> None:
-    """Only a report received after the cleanup and observed beyond the clock skew shows the slot free."""
     cleaned = datetime(2026, 1, 1, tzinfo=UTC)
     assert (
         actions.provider_slot_empty(
@@ -105,7 +98,6 @@ def test_stop_phases(
     unconfirmed: bool,
     pending: int | None,
 ) -> None:
-    """A stop's phase, unconfirmed exit and pending file count are decided when read."""
     assert (
         stop.phase(
             run_ended=run_ended,
@@ -149,7 +141,6 @@ def test_exit_views(
     later: bool,
     unconfirmed: bool,
 ) -> None:
-    """A running launch is unconfirmed when the PC was cut off or reported an unconfirmed exit."""
     assert (
         stop.exit_unconfirmed(
             run_status=status,
@@ -166,7 +157,6 @@ def test_exit_views(
 def test_stopping_causes(
     state: str | None, reason: str | None, *, known: bool, valid: bool, expected: str | None
 ) -> None:
-    """While stopping, omit causes when the exit is unknown, the state is canceled, or there is a verdict."""
     assert (
         stop.stopping_cause(
             state,
@@ -188,7 +178,6 @@ def test_stopping_causes(
     ids=['verdict-from-another-model', 'failure-from-another-model'],
 )
 def test_stopping_causes_report_another_model(state: str, reason: str | None) -> None:
-    """A stored result that ran on another model shows model_mismatch whether it passed or failed."""
     assert (
         stop.stopping_cause(
             state,
@@ -206,7 +195,6 @@ def test_stopping_causes_report_another_model(state: str, reason: str | None) ->
 
 @pytest.mark.parametrize(('closer', 'stored', 'same', 'answer'), ACTIONS['closed_results'])
 def test_closed_results(closer: str, *, stored: bool, same: bool, answer: str) -> None:
-    """A report for a closed assignment repeats its accepted result or is refused."""
     closed_by = 'result' if closer == 'by_result' else 'server'
     assert actions.closed_result_answer(closed_by=closed_by, stored=stored, same=same) == answer
 
@@ -222,7 +210,6 @@ def test_reconcile_views(
     cancelled: bool,
     resolved: bool,
 ) -> None:
-    """A closed-by-server assignment is called resolved, and cancel requested follows the run's state."""
     assert actions.reconcile_answer(assignment, stop_requested=stop_requested, waiting_cancelled=waiting_cancelled) == (
         cancelled,
         resolved,
@@ -242,7 +229,6 @@ def test_termination_updates(
     confirmed: bool,
     expected: str,
 ) -> None:
-    """A late confirmation ends an open run, records a server-closed one, or is left out."""
     assert (
         actions.termination_update_outcome(
             known_assignment=assignment != 'unknown',
@@ -258,7 +244,6 @@ def test_termination_updates(
 
 
 def test_a_late_confirmation_only_ends_an_unconfirmed_result() -> None:
-    """Leave an already ended result alone unless it was unconfirmed, while resends and cleanup stay the same."""
     for termination, already_confirmed, closed_by_server in (
         ('not_started', False, False),
         ('confirmed', False, False),
@@ -307,7 +292,6 @@ def test_evidence_recovery_views(
     after_result: bool,
     expected: str,
 ) -> None:
-    """Recovery shows in progress only in a connected new session with files still to come."""
     assert (
         stop.evidence_recovery(
             run_status=status,

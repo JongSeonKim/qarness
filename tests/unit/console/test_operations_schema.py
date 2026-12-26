@@ -29,7 +29,6 @@ _CASES = yaml.safe_load(
     ('schema', 'valid', 'payload'), [(_SCHEMAS[name], valid, data) for name, valid, data in _CASES]
 )
 def test_operations_web_schema_vectors(schema: type[BaseModel], *, valid: bool, payload: dict[str, object]) -> None:
-    """Validate the request and nested response contract against all S13 schema examples."""
     if valid:
         schema.model_validate(payload)
     else:

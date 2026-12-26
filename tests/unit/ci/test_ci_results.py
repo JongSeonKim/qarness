@@ -31,7 +31,6 @@ def _aggregate(
 
 @pytest.mark.parametrize('result', ['success', 'skipped', 'cancelled', 'failure', 'missing'])
 def test_selected_controller_result_must_succeed(result: str, tmp_path: Path) -> None:
-    """Reject a selected controller job unless it succeeds."""
     needs: dict[str, object] = {
         'paths': {
             'result': 'success',
@@ -60,7 +59,6 @@ def test_selected_controller_result_must_succeed(result: str, tmp_path: Path) ->
 
 @pytest.mark.parametrize('result', ['success', 'skipped', 'cancelled', 'failure', 'missing'])
 def test_selected_wheel_result_must_succeed(result: str, tmp_path: Path) -> None:
-    """Require successful wheel tests for an author-only change that skips controller jobs."""
     needs: dict[str, object] = {
         'paths': {
             'result': 'success',
@@ -86,7 +84,6 @@ def test_selected_wheel_result_must_succeed(result: str, tmp_path: Path) -> None
 
 @pytest.mark.parametrize('value', ['', 'True', 'no'])
 def test_invalid_path_output_fails(value: str, tmp_path: Path) -> None:
-    """Treat empty or malformed path outputs as CI failures."""
     result = _aggregate({'paths': {'result': 'success', 'outputs': {'controller': value}}}, tmp_path)
     assert result.returncode == 1
     assert 'Invalid or missing path outputs:' in result.stdout
@@ -95,7 +92,6 @@ def test_invalid_path_output_fails(value: str, tmp_path: Path) -> None:
 
 @pytest.mark.parametrize('event', ['push', 'merge_group', 'workflow_dispatch'])
 def test_full_run_rejects_pr_only_scope(event: str, tmp_path: Path) -> None:
-    """A PR path result cannot authorize skipped jobs on main or in the queue."""
     needs: dict[str, object] = {
         'paths': {
             'result': 'success',
@@ -125,7 +121,6 @@ def _reports(directory: Path, completed: tuple[str, ...]) -> None:
 
 @pytest.mark.parametrize('completed', [('first',), ('first', 'first'), ('first', 'different')])
 def test_successful_matrix_requires_complete_disjoint_shard_reports(tmp_path: Path, completed: tuple[str, ...]) -> None:
-    """Reject missing, duplicate and out-of-collection tests even if the matrix reports success."""
     needs: dict[str, object] = {
         'paths': {
             'result': 'success',

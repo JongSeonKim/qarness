@@ -30,8 +30,6 @@ def test_check_status_vectors(
     status: str,
     reported_error: str | None,
 ) -> None:
-    """Present both diagnostics at the contract's exact freshness boundary."""
-
     checks = system_checks.SystemChecks()
     checked_at = None if age is None else _AS_OF - timedelta(seconds=age)
     if checked_at is not None:
@@ -49,7 +47,6 @@ def test_check_status_vectors(
 
 
 def test_usage_above_safe_integer_range_is_unavailable() -> None:
-    """Hide both usage fields when the byte count exceeds the wire format's safe range."""
     usage = EvidenceUsage(2**53, _AS_OF)
     checks = system_checks.SystemChecks(storage=system_checks.CheckResult(_AS_OF, usage, None))
 
@@ -61,7 +58,6 @@ def test_usage_above_safe_integer_range_is_unavailable() -> None:
 
 
 async def test_timed_out_storage_does_not_overlap_or_delay_database() -> None:
-    """Publish the storage timeout while its SDK call is in progress and keep checking PostgreSQL."""
     resume_storage = asyncio.Event()
     checked_during_timeout, checked_after_recovery = asyncio.Event(), asyncio.Event()
     storage_calls = 0
@@ -108,7 +104,6 @@ async def test_timed_out_storage_does_not_overlap_or_delay_database() -> None:
 
 
 async def test_default_check_schedule_and_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Time out usage independently and publish it only with storage access from the same cycle."""
     loop = asyncio.get_running_loop()
     clock = loop.time()
     monkeypatch.setattr(loop, 'time', lambda: clock)
