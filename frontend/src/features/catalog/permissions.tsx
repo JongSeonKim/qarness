@@ -1,5 +1,5 @@
-import { onlineManager, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
-import { useEffect, useId, useRef, useState } from 'react'
+import { useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 
 import { AccountError, isSessionExpired, tabUser } from '@/api/accounts'
 import { accessList, catalogError, projectList, saveAccess, saveRole } from '@/api/catalog'
@@ -76,6 +76,9 @@ function PermissionEditor({
   const [accessReadError, setAccessReadError] = useState('')
   const [savingType, setSavingType] = useState<'role' | 'access' | null>(null)
   const savingRef = useRef(false)
+  const readback = useRef<{ kind: 'role' | 'access'; confirm: (latest: UserAccess) => boolean } | null>(null)
+  const roleSave = useRef<HTMLButtonElement>(null)
+  const focusBeforeReadback = useRef<Element | null>(null)
   const [roleError, setRoleError] = useState('')
   const [accessError, setAccessError] = useState('')
   const [roleSaved, setRoleSaved] = useState(false)
@@ -92,6 +95,28 @@ function PermissionEditor({
   const accessChanged = selected.size !== member.projectIds.length || member.projectIds.some((id) => !selected.has(id))
   const accessUnavailable = !!accessReadError || (!accessChanged && !accessError)
   const unknownProjects = hasUnknownProjects(projects, [...member.projectIds, ...addedProjectIds])
+
+  useLayoutEffect(() => {
+    const cache = queryClient.getQueryCache()
+    const { queryKey } = accessList(currentUserId)
+    // 재연결을 포함해 서버에서 새로 읽은 값으로만 앞선 저장을 확인한다.
+    return cache.subscribe((event) => {
+      const pending = readback.current
+      if (!pending || tabUser() !== currentUserId) return
+      if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual) return
+      if (event.query !== cache.find({ queryKey, exact: true })) return
+      const latest = queryClient.getQueryData<UserAccess[]>(queryKey)?.find(({ id }) => id === member.id)
+      if (latest && pending.confirm(latest)) readback.current = null
+    })
+  }, [queryClient, currentUserId, member.id])
+
+  useLayoutEffect(() => {
+    const previous = focusBeforeReadback.current
+    focusBeforeReadback.current = null
+    if (previous && !previous.isConnected && document.activeElement === document.body) {
+      roleSave.current?.focus({ preventScroll: true })
+    }
+  }, [roleSaved])
 
   async function refreshAccess() {
     if (tabUser() !== currentUserId) return
@@ -118,52 +143,61 @@ function PermissionEditor({
   async function handleSaveFailure(
     error: unknown,
     setError: (message: string) => void,
-    matches: (latest: UserAccess) => boolean,
+    pending: NonNullable<typeof readback.current>,
   ) {
     const session = await confirmSession(error, currentUserId, confirmUserId)
-    if (session.state === 'left') return false
+    if (session.state === 'left') return
     if (isSessionExpired(error)) {
       await refreshSession()
-      return false
+      return
     }
-    if (tabUser() !== currentUserId) return false
-    if (uncertain(error) && onlineManager.isOnline()) {
-      const result = await refetchMembers()
-      if (tabUser() !== currentUserId) return false
-      const latest = result.data?.find(({ id }) => id === member.id)
-      if (result.isSuccess && latest && matches(latest)) return true
+    if (tabUser() !== currentUserId) return
+    setError(catalogError(session.state === 'failed' ? session.error : error))
+    if (uncertain(error)) {
+      readback.current = pending
+      void refetchMembers()
     } else if (session.state === 'same') {
       void refetchMembers()
     }
-    setError(catalogError(session.state === 'failed' ? session.error : error))
-    return false
+  }
+
+  async function reloadOwnRole(nextRole: UserAccess['role']) {
+    if (member.id === currentUserId && nextRole === 'user') {
+      await Promise.all([
+        reloadSession(),
+        queryClient.invalidateQueries({ queryKey: projectList(currentUserId).queryKey }),
+      ])
+    }
   }
 
   async function submitRole() {
     const nextRole = roleDraft ?? member.role
     if (blockWrite() || savingRef.current || nextRole === member.role) return
+    readback.current = null
     savingRef.current = true
     setSavingType('role')
     setRoleError('')
     setRoleSaved(false)
     try {
-      let confirmed = false
-      try {
-        await saveRole(member.id, nextRole)
-      } catch (error) {
-        confirmed = await handleSaveFailure(error, setRoleError, (latest) => latest.role === nextRole)
-        if (!confirmed) return
-      }
+      await saveRole(member.id, nextRole)
       if (tabUser() !== currentUserId) return
       setRoleDraft(null)
       setRoleSaved(true)
-      if (!confirmed) await reflectSaved({ role: nextRole })
-      if (member.id === currentUserId && nextRole === 'user') {
-        await Promise.all([
-          reloadSession(),
-          queryClient.invalidateQueries({ queryKey: projectList(currentUserId).queryKey }),
-        ])
-      }
+      await reflectSaved({ role: nextRole })
+      await reloadOwnRole(nextRole)
+    } catch (error) {
+      await handleSaveFailure(error, setRoleError, {
+        kind: 'role',
+        confirm(latest) {
+          if (latest.role !== nextRole) return false
+          setRoleDraft((current) => (current === nextRole ? null : current))
+          setRoleError('')
+          focusBeforeReadback.current = document.activeElement
+          setRoleSaved(true)
+          void reloadOwnRole(nextRole)
+          return true
+        },
+      })
     } finally {
       savingRef.current = false
       setSavingType(null)
@@ -172,10 +206,12 @@ function PermissionEditor({
 
   async function submitAccess(retryRead = false) {
     if (savingRef.current || (!retryRead && (accessUnavailable || blockWrite()))) return
+    if (!retryRead) readback.current = null
     savingRef.current = true
     setSavingType('access')
     if (!retryRead) setAccessError('')
     setAccessSaved(false)
+    const nextProjectIds = projects.filter(({ id }) => selected.has(id)).map(({ id }) => id)
     try {
       // 체크 목록에 아직 보이지 않는 권한이 있다면 목록만 갱신하고 다시 확인할 기회를 준다.
       if (retryRead || unknownProjects) {
@@ -183,29 +219,28 @@ function PermissionEditor({
         await refreshAccess()
         return
       }
-      const nextProjectIds = projects.filter(({ id }) => selected.has(id)).map(({ id }) => id)
-      let confirmed = false
-      try {
-        await saveAccess(member.id, { projectIds: nextProjectIds, expectedProjectIds: member.projectIds })
-      } catch (error) {
-        if (error instanceof AccountError && error.code === 'STALE_REVISION') {
-          setAccessError(accessConflict)
-          await refreshAccess()
-          return
-        }
-        confirmed = await handleSaveFailure(
-          error,
-          setAccessError,
-          (latest) =>
-            latest.projectIds.length === nextProjectIds.length &&
-            nextProjectIds.every((id) => latest.projectIds.includes(id)),
-        )
-        if (!confirmed) return
-      }
+      await saveAccess(member.id, { projectIds: nextProjectIds, expectedProjectIds: member.projectIds })
       if (tabUser() !== currentUserId) return
       setProjectChanges(new Map())
       setAccessSaved(true)
-      if (!confirmed) await reflectSaved({ projectIds: nextProjectIds })
+      await reflectSaved({ projectIds: nextProjectIds })
+    } catch (error) {
+      if (error instanceof AccountError && error.code === 'STALE_REVISION') {
+        setAccessError(accessConflict)
+        await refreshAccess()
+      } else {
+        await handleSaveFailure(error, setAccessError, {
+          kind: 'access',
+          confirm(latest) {
+            const ids = new Set(latest.projectIds)
+            if (ids.size !== nextProjectIds.length || nextProjectIds.some((id) => !ids.has(id))) return false
+            setProjectChanges((current) => new Map([...current].filter(([id, checked]) => ids.has(id) !== checked)))
+            setAccessError('')
+            setAccessSaved(true)
+            return true
+          },
+        })
+      }
     } finally {
       savingRef.current = false
       setSavingType(null)
@@ -214,15 +249,16 @@ function PermissionEditor({
 
   function chooseRole(value: string) {
     const nextRole = value === 'admin' ? 'admin' : 'user'
-    setRoleDraft(nextRole === member.role ? null : nextRole)
+    setRoleDraft(nextRole === member.role && readback.current?.kind !== 'role' ? null : nextRole)
     setRoleSaved(false)
     setRoleError('')
   }
 
   function toggleProject(projectId: string, checked: boolean) {
+    const awaitingReadback = readback.current?.kind === 'access'
     setProjectChanges((current) => {
       const changes = new Map(current)
-      if (checked === member.projectIds.includes(projectId)) changes.delete(projectId)
+      if (checked === member.projectIds.includes(projectId) && !awaitingReadback) changes.delete(projectId)
       else changes.set(projectId, checked)
       return changes
     })
@@ -263,6 +299,7 @@ function PermissionEditor({
             <Button
               variant="outline"
               type="button"
+              ref={roleSave}
               aria-disabled={saving || role === member.role}
               className={lockedButtonClass}
               onClick={() => void submitRole()}
