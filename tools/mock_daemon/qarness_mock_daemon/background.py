@@ -351,8 +351,8 @@ def _launch(paths: ProfilePaths, profile: str) -> int:
     deadline = time.monotonic() + START_WAIT_SECONDS
     while True:
         ended = process.poll() is not None
-        said = read_status(paths)
-        phase = said.get('phase') if said.get('pid') == process.pid else None
+        said = _said_by(paths, process.pid)
+        phase = said.get('phase')
         if phase not in (None, 'connecting') or ended or time.monotonic() >= deadline:
             break
         time.sleep(0.05)

@@ -41,7 +41,7 @@ import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectVa
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/ui/table'
 import { useMountedRef } from '@/ui/use-mounted-ref'
 
-import { CategoryCard } from './category-card'
+import { CategoryCard, type CategoryCardHandle } from './category-card'
 import { ProjectAccessCard } from './project-access-card'
 
 /** 세션을 확인하지 못한 경우에는 권한 안내 대신 저장 실패를 보인다. */
@@ -284,6 +284,7 @@ export function NewProject({ userId }: { userId: string }) {
             .finally(unsubscribe)
             .catch(projectFailure(userId, reloadSession))
         ).id
+        if (mounted.current && keepsAccount(userId)) unsent.dismiss()
         setCreated(id)
         sending.current = 'save'
         void client.invalidateQueries({ queryKey: projectList(userId).queryKey })
@@ -367,7 +368,7 @@ export function NewProject({ userId }: { userId: string }) {
             <h2 className="text-base leading-6 font-semibold">프로젝트 정보</h2>
             <label>
               이름
-              <Input name="name" maxLength={100} required readOnly={created !== null} disabled={pending} />
+              <Input name="name" maxLength={100} required readOnly={created !== null || pending} />
             </label>
             <label>
               TC 번호 앞글자
@@ -378,8 +379,7 @@ export function NewProject({ userId }: { userId: string }) {
                 minLength={2}
                 maxLength={12}
                 required
-                readOnly={created !== null}
-                disabled={pending}
+                readOnly={created !== null || pending}
                 aria-invalid={!!keyError || undefined}
                 aria-describedby={keyError ? 'project-key-error project-key-help' : 'project-key-help'}
                 onChange={() => {
@@ -400,11 +400,11 @@ export function NewProject({ userId }: { userId: string }) {
               <div className="flex flex-col gap-3 pt-3">
                 <label>
                   대상 이름
-                  <Input name="target" defaultValue="default" pattern="[a-z][a-z0-9_]*" required disabled={pending} />
+                  <Input name="target" defaultValue="default" pattern="[a-z][a-z0-9_]*" required readOnly={pending} />
                 </label>
                 <label>
                   SUT 주소
-                  <Input name="url" type="url" placeholder="https://test.example.org" disabled={pending} />
+                  <Input name="url" type="url" placeholder="https://test.example.org" readOnly={pending} />
                 </label>
               </div>
             </fieldset>
@@ -663,8 +663,7 @@ function Targets({
               pattern="[a-z][a-z0-9_]*"
               required
               value={target.name}
-              disabled={pending}
-              readOnly={conflictLocked}
+              readOnly={conflictLocked || pending}
               onChange={(event) => edit(index, { name: event.target.value })}
             />
           </label>
@@ -674,8 +673,7 @@ function Targets({
               type="url"
               required
               value={target.url}
-              disabled={pending}
-              readOnly={conflictLocked}
+              readOnly={conflictLocked || pending}
               onChange={(event) => edit(index, { url: event.target.value })}
             />
           </label>
@@ -714,8 +712,7 @@ function Targets({
                 pattern="secret://[A-Z][A-Z0-9_]{1,127}"
                 placeholder="secret://QA_SUT_ACCOUNT"
                 value={target.testAccountRef ?? ''}
-                disabled={pending}
-                readOnly={conflictLocked}
+                readOnly={conflictLocked || pending}
                 onChange={(event) => edit(index, { testAccountRef: event.target.value })}
               />
             </label>
@@ -840,6 +837,7 @@ export function ProjectEditor({
   if (nameDraft !== null && (!item || (!mutation.isPending && nameDraft === item.name))) setNameDraft(null)
   const [targetsDirty, setTargetsDirty] = useState(false)
   const [categoryDirty, setCategoryDirty] = useState(false)
+  const categoryCard = useRef<CategoryCardHandle>(null)
   const nameDirty = !!item && nameDraft !== null && nameDraft !== item.name
   const loading = query.isPending || (blocked && query.isSuccess)
   const title = item?.name ?? '프로젝트 상세'
@@ -911,6 +909,7 @@ export function ProjectEditor({
               </dl>
               <Targets item={item} userId={userId} reload={reloadDetail} onDirtyChange={setTargetsDirty} />
               <CategoryCard
+                ref={categoryCard}
                 key={item.id}
                 userId={userId}
                 projectId={item.id}
@@ -930,7 +929,10 @@ export function ProjectEditor({
             </>
           ))}
       </div>
-      <LeaveGuard dirty={nameDirty || targetsDirty || categoryDirty} />
+      <LeaveGuard
+        dirty={nameDirty || targetsDirty || categoryDirty}
+        onBlock={() => categoryCard.current?.closeDialogForLeave() ?? null}
+      />
     </section>
   )
 }

@@ -1,7 +1,17 @@
 import { onlineManager, useQueryClient } from '@tanstack/react-query'
 import { useLocation } from '@tanstack/react-router'
 import { PencilIcon, Trash2Icon } from 'lucide-react'
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type Ref,
+  useEffect,
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { toast } from 'sonner'
 
 import {
@@ -99,13 +109,19 @@ function RowButton({
   )
 }
 
+export interface CategoryCardHandle {
+  closeDialogForLeave: () => HTMLElement | (() => HTMLElement | null) | null
+}
+
 /** 관리자 프로젝트 상세의 TC 분류 관리. 프로젝트 이름과 테스트 대상의 입력은 건드리지 않는다. */
 export function CategoryCard({
+  ref,
   userId,
   projectId,
   reloadSession,
   onDirtyChange,
 }: {
+  ref?: Ref<CategoryCardHandle>
   userId: string
   projectId: string
   reloadSession: () => Promise<string | null>
@@ -128,7 +144,7 @@ export function CategoryCard({
   const [saving, setSaving] = useState(false)
   const [switching, setSwitching] = useState<{ to: Draft } | null>(null)
   const [removal, setRemoval] = useState<{ item: CategoryItem; position: number } | null>(null)
-  const [removalError, setRemovalError] = useState('')
+  const [removalError, setRemovalError] = useState<{ id: string; message: string } | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [refusal, setRefusal] = useState<unknown>(null)
   const locked = saving || deleting
@@ -139,6 +155,8 @@ export function CategoryCard({
   const addButton = useRef<HTMLButtonElement>(null)
   const refusalArea = useRef<HTMLDivElement>(null)
   const pendingFocus = useRef<FocusTarget | null>(null)
+  const closedForLeave = useRef(false)
+  const afterLeaveRemoval = useRef<FocusTarget | null>(null)
   const scrolled = useRef(false)
   const hash = useLocation({ select: (location) => location.hash })
   /** 따로 들고 있던 이름과 사용 수를 버리고, 열린 창과 입력을 닫는다. */
@@ -146,11 +164,12 @@ export function CategoryCard({
     setDraft(null)
     setSwitching(null)
     setRemoval(null)
-    setRemovalError('')
+    setRemovalError(null)
     setInvalid('')
     setFeedback('')
   }
-  if (list.blocked && (draft || switching || removal)) discardOpen()
+  if (list.blocked && (draft || switching || removal || removalError)) discardOpen()
+  if (removalError && list.data && !items.some(({ id }) => id === removalError.id)) setRemovalError(null)
   const dirty = !!draft && draft.value !== draft.expectedName
   useEffect(() => {
     onDirtyChange(dirty)
@@ -169,15 +188,34 @@ export function CategoryCard({
     if (editing !== null) input.current?.focus()
   }, [editing])
 
+  function focusElement(target: FocusTarget) {
+    return target === 'refusal'
+      ? refusalArea.current
+      : target === 'add'
+        ? addButton.current
+        : (card.current?.querySelector<HTMLElement>(`[data-category-control="${target.control}:${target.id}"]`) ?? null)
+  }
+
+  useImperativeHandle(ref, () => ({
+    closeDialogForLeave() {
+      if (removal) {
+        closedForLeave.current = true
+        setRemoval(null)
+        return () => focusElement(afterLeaveRemoval.current ?? { id: removal.item.id, control: 'delete' })
+      }
+      if (switching) {
+        closedForLeave.current = true
+        setSwitching(null)
+        return focusElement(switching.to.id ? { id: switching.to.id, control: 'rename' } : 'add')
+      }
+      return null
+    },
+  }))
+
   useLayoutEffect(() => {
     const target = pendingFocus.current
     if (!target) return
-    const element =
-      target === 'refusal'
-        ? refusalArea.current
-        : target === 'add'
-          ? addButton.current
-          : card.current?.querySelector<HTMLElement>(`[data-category-control="${target.control}:${target.id}"]`)
+    const element = focusElement(target)
     if (!element) return
     pendingFocus.current = null
     element.focus()
@@ -205,11 +243,14 @@ export function CategoryCard({
 
   function startEdit(next: Draft) {
     if (busy.current) return
+    setRemovalError(null)
     setRefusal(null)
     // 이미 열린 입력은 다시 열지 않고 초점만 보낸다. 다시 열면 입력하던 이름이 사라진다.
     if (draft && draft.id === next.id) input.current?.focus()
-    else if (dirty) setSwitching({ to: next })
-    else open(next)
+    else if (dirty) {
+      closedForLeave.current = false
+      setSwitching({ to: next })
+    } else open(next)
   }
 
   function finish(target: FocusTarget) {
@@ -232,7 +273,7 @@ export function CategoryCard({
   async function refuse(error: unknown) {
     const session = await confirmSession(error, userId, reloadSession)
     if (session.state === 'failed') {
-      if (removal) setRemovalError(failedMessage)
+      if (removal) setRemovalError({ id: removal.item.id, message: failedMessage })
       else {
         setFeedback(failedMessage)
         input.current?.focus()
@@ -258,6 +299,7 @@ export function CategoryCard({
 
   async function save() {
     if (blockWrite() || !draft || busy.current) return
+    setRemovalError(null)
     const name = cleanCategory(draft.value)
     const taken = items.some((item) => item.id !== draft.id && categoryKey(item.name) === categoryKey(name))
     const message = categoryError(draft.value) ?? (taken ? takenMessage : '')
@@ -341,7 +383,7 @@ export function CategoryCard({
   function closeRemoval(target: FocusTarget) {
     pendingFocus.current = target
     setRemoval(null)
-    setRemovalError('')
+    setRemovalError(null)
   }
 
   async function remove() {
@@ -349,10 +391,16 @@ export function CategoryCard({
     const { item, position } = removal
     busy.current = true
     setDeleting(true)
-    setRemovalError('')
+    setRemovalError(null)
     const done = () => {
       if (draft?.id === item.id) setDraft(null)
-      closeRemoval(afterRemoval(item.id, position))
+      const target = afterRemoval(item.id, position)
+      if (closedForLeave.current) {
+        afterLeaveRemoval.current = target
+        const focused = document.activeElement
+        const row = focusElement({ id: item.id, control: 'delete' })?.closest('tr')
+        if (focused === document.body || row?.contains(focused)) pendingFocus.current = target
+      } else closeRemoval(target)
     }
     try {
       const result = await deleteCategory(projectId, item.id, {
@@ -375,11 +423,11 @@ export function CategoryCard({
         const latest = (await reload())?.find((other) => other.id === item.id)
         invalidate()
         if (!latest) {
-          setRemovalError(failedMessage)
+          setRemovalError({ id: item.id, message: failedMessage })
         } else {
           // 새 값은 다시 확인받기 전에는 보내지 않는다.
-          setRemoval({ item: latest, position })
-          setRemovalError('분류가 바뀌었습니다. 다시 확인해 주세요.')
+          setRemoval((current) => (current ? { item: latest, position } : null))
+          setRemovalError({ id: item.id, message: '분류가 바뀌었습니다. 다시 확인해 주세요.' })
         }
       } else if (code === 'CATEGORY_DELETED' || code === 'NOT_FOUND') {
         toast(deletedNotice)
@@ -392,9 +440,9 @@ export function CategoryCard({
           // 몇 개에서 빠졌는지는 응답에만 있어 알리지 않는다.
           toast(`${quoted(item.name)}${particle(item.name, '을')} 삭제했습니다.`)
           done()
-        } else setRemovalError(failedMessage)
+        } else setRemovalError({ id: item.id, message: failedMessage })
       } else {
-        setRemovalError(failedMessage)
+        setRemovalError({ id: item.id, message: failedMessage })
         if (isAccessDenied(error)) invalidate()
       }
     } finally {
@@ -558,6 +606,11 @@ export function CategoryCard({
                         ) : (
                           label
                         )}
+                        {!removal && removalError?.id === item.id && (
+                          <p role="alert" className="text-sm leading-5">
+                            {removalError.message}
+                          </p>
+                        )}
                       </TableCell>
                       <TableCell className="text-center">{item.tcCount}개</TableCell>
                       <TableCell className="text-center whitespace-normal">
@@ -583,7 +636,9 @@ export function CategoryCard({
                                 onClick={() => {
                                   if (busy.current) return
                                   setRefusal(null)
-                                  setRemovalError('')
+                                  closedForLeave.current = false
+                                  afterLeaveRemoval.current = null
+                                  setRemovalError(null)
                                   setRemoval({ item, position: items.indexOf(item) })
                                 }}
                               >
@@ -616,9 +671,9 @@ export function CategoryCard({
                   ? `TC ${removal.item.tcCount}개에서 이 분류가 빠집니다. TC마다 새 저장 버전이 생깁니다.`
                   : '이 분류를 쓰는 TC가 없습니다.'}
               </DialogDescription>
-              {removalError && (
+              {removalError?.id === removal.item.id && (
                 <p role="alert" className="text-sm leading-5">
-                  {removalError}
+                  {removalError.message}
                 </p>
               )}
             </DialogHeader>
@@ -659,7 +714,7 @@ export function CategoryCard({
           <DialogContent
             onCloseAutoFocus={(event) => {
               event.preventDefault()
-              input.current?.focus()
+              if (!closedForLeave.current) input.current?.focus()
             }}
           >
             <DialogHeader>

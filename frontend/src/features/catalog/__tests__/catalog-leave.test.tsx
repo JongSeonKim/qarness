@@ -91,7 +91,7 @@ test('Tool 편집은 저장에 성공하면 묻지 않고 목록으로 간다', 
   expect(asked()).not.toBeInTheDocument()
 })
 
-test('저장 충돌을 푸는 동안 떠나면 묻고, 내 수정 버리기는 묻지 않는다', async () => {
+test('떠나기 확인은 비교 창을 닫고 Esc 뒤 편집을 유지하며, 내 수정 버리기는 묻지 않는다', async () => {
   server.use(
     toolDetailResponse(),
     http.put(endpoint(toolEditor.detailPath), () =>
@@ -102,8 +102,18 @@ test('저장 충돌을 푸는 동안 떠나면 묻고, 내 수정 버리기는 �
   await input.type(screen.getByLabelText('이름'), ' 수정')
   await input.click(screen.getByRole('button', { name: '저장' }))
   await screen.findByRole('button', { name: '내 수정 버리기' })
-  await cancel(input)
-  await expectAskedAndStay(input)
+  const compare = screen.getByRole('button', { name: '바뀐 내용 보기' })
+  await input.click(compare)
+  const comparison = await screen.findByRole('dialog')
+  act(() => {
+    void router.navigate({ to: '/tools' })
+  })
+  await screen.findByRole('button', { name: '머무르기' })
+  expect(comparison).not.toBeInTheDocument()
+  await input.keyboard('{Escape}')
+  await waitFor(() => expect(compare).toHaveFocus())
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.getByLabelText('이름')).toHaveValue(tool.name + ' 수정')
 
   await input.click(screen.getByRole('button', { name: '내 수정 버리기' }))
   await waitFor(() => expect(router.state.location.pathname).toBe(`/tools/${tool.id}`))
@@ -114,9 +124,11 @@ test('주소에 프로젝트가 없는 만들기 화면에서 다른 프로젝�
   server.use(http.get(endpoint('/projects'), () => HttpResponse.json([project, projectB])))
   const { input, router } = show('/tools/new')
   await input.type(await screen.findByLabelText('이름'), '새 이름')
-  await input.click(screen.getByRole('button', { name: '프로젝트 · 프로젝트 선택' }))
+  const trigger = screen.getByRole('button', { name: '프로젝트 · 프로젝트 선택' })
+  await input.click(trigger)
   await input.click(within(await screen.findByRole('menu')).getByRole('menuitemradio', { name: projectB.name }))
   await expectAskedAndStay(input)
+  await waitFor(() => expect(trigger).toHaveFocus())
   expect(screen.getByLabelText('이름')).toHaveValue('새 이름')
   expect(screen.getByRole('button', { name: '프로젝트 · 프로젝트 선택' })).toHaveTextContent(project.name)
   expect(router.state.location.pathname).toBe('/tools/new')
@@ -137,6 +149,16 @@ test.each([
   await waitFor(() => expect(screen.getByLabelText('이름')).toHaveValue(''))
   await input.click(screen.getByRole('link', { name: '홈' }))
   await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+})
+
+test('사이드바에서 떠나기를 고르면 누른 링크에 초점이 남는다', async () => {
+  const { input, router } = show(`/tools/new?project=${project.key}`)
+  await input.type(await screen.findByLabelText('이름'), '새 이름')
+  const home = screen.getByRole('link', { name: '홈' })
+  await input.click(home)
+  await input.click(await screen.findByRole('button', { name: '떠나기' }))
+  await waitFor(() => expect(router.state.location.pathname).toBe('/'))
+  await waitFor(() => expect(home).toHaveFocus())
 })
 
 // 뒤로 가기와 새로고침은 메모리 기록이 막지 않아 브라우저 기록으로 확인한다.

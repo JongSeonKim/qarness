@@ -9,6 +9,7 @@ import type { InboxSummary, Kind, ProjectView, RoundView } from '@/api/schema.ge
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { verdictLabels } from '@/domain/attempt-state'
 import { useEnvironment } from '@/domain/environment-context'
+import { useListFocus } from '@/domain/list-focus'
 import { useFollowProject } from '@/domain/live-context'
 import { PreviousPcNotice } from '@/domain/previous-pc-notice'
 import { Button } from '@/ui/button'
@@ -62,7 +63,23 @@ function ActionCard({ inbox }: { inbox: InboxSummary }) {
   )
 }
 
-function RoundItem({ row, project, children }: { row: RoundView; project: ProjectView; children: ReactNode }) {
+type RoundLinkFocus = Pick<ReturnType<typeof useListFocus>, 'linkRefs' | 'rememberClicked'>
+
+function RoundItem({
+  row,
+  project,
+  card,
+  focus,
+  children,
+}: {
+  row: RoundView
+  project: ProjectView
+  card: 'open' | 'recent'
+  focus: RoundLinkFocus
+  children: ReactNode
+}) {
+  // 같은 회차가 두 카드에 있어도 실제로 누른 링크로 돌아간다.
+  const id = `${card}:${row.roundId}`
   return (
     <li className="flex flex-col gap-1.5 py-2.5 first:pt-0 last:pb-0">
       <div className="flex flex-wrap items-baseline justify-between gap-x-2">
@@ -72,6 +89,11 @@ function RoundItem({ row, project, children }: { row: RoundView; project: Projec
           params={{ no: String(row.roundNo) }}
           search={{ project: project.key }}
           state={{ roundId: row.roundId }}
+          ref={(link) => {
+            if (link) focus.linkRefs.current.set(id, link)
+            else focus.linkRefs.current.delete(id)
+          }}
+          onClick={() => focus.rememberClicked(id)}
         >
           {roundTitle(row)}
         </Link>
@@ -117,7 +139,17 @@ function RoundCard({
   )
 }
 
-function OpenRounds({ rows, total, project }: { rows: RoundView[]; total: number; project: ProjectView }) {
+function OpenRounds({
+  rows,
+  total,
+  project,
+  focus,
+}: {
+  rows: RoundView[]
+  total: number
+  project: ProjectView
+  focus: RoundLinkFocus
+}) {
   return (
     <RoundCard
       title="진행 중인 회차"
@@ -137,7 +169,7 @@ function OpenRounds({ rows, total, project }: { rows: RoundView[]; total: number
           {rows.map((row) => {
             const work = countLine(progressItems(row.summary))
             return (
-              <RoundItem key={row.roundId} row={row} project={project}>
+              <RoundItem key={row.roundId} row={row} project={project} card="open" focus={focus}>
                 <p>
                   TC {row.tcCount}개 중 {row.summary.ended}개 끝남
                 </p>
@@ -158,7 +190,7 @@ function OpenRounds({ rows, total, project }: { rows: RoundView[]; total: number
   )
 }
 
-function RecentRounds({ rows, project }: { rows: RoundView[]; project: ProjectView }) {
+function RecentRounds({ rows, project, focus }: { rows: RoundView[]; project: ProjectView; focus: RoundLinkFocus }) {
   return (
     <RoundCard title="최근 3회차" rows={rows}>
       {rows.length === 0 ? (
@@ -168,7 +200,7 @@ function RecentRounds({ rows, project }: { rows: RoundView[]; project: ProjectVi
           {rows.map((row) => {
             const counts = nonZero(verdictItems(row.summary))
             return (
-              <RoundItem key={row.roundId} row={row} project={project}>
+              <RoundItem key={row.roundId} row={row} project={project} card="recent" focus={focus}>
                 <div className="bg-muted flex h-2 gap-px overflow-hidden rounded-[3px]" aria-hidden="true">
                   {counts.map(([label, count]) => (
                     <span key={label} className={`basis-0 ${verdictColors[label]}`} style={{ flexGrow: count }} />
@@ -202,6 +234,7 @@ export function HomeDashboard({ user, project }: Scope) {
   useFollowProject(blocked ? null : project.id, query.data, query.isFetchedAfterMount)
   const title = useRef<HTMLHeadingElement>(null)
   const view = blocked ? undefined : query.data
+  const focus = useListFocus(view, query.isSuccess && !query.isFetching, true)
   // 서버는 회차 번호가 큰 것부터, 최근 회차와 진행 중인 회차를 함께 보낸다.
   const rows = view?.rounds ?? []
   return (
@@ -249,9 +282,10 @@ export function HomeDashboard({ user, project }: Scope) {
             <OpenRounds
               rows={rows.filter((row) => row.phase === 'in_progress').slice(0, 2)}
               total={view.openRoundCount ?? 0}
+              focus={focus}
               project={project}
             />
-            <RecentRounds rows={rows.slice(0, 3)} project={project} />
+            <RecentRounds rows={rows.slice(0, 3)} project={project} focus={focus} />
           </div>
         </>
       )}
