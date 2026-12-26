@@ -25,12 +25,13 @@ def _visitor_address(value: str) -> str | None:
         address = ip_address(value.strip(' \t'))
     except ValueError:
         return None
-    if isinstance(address, IPv6Address):
-        if address.ipv4_mapped is None:
-            # One subscriber usually holds a whole /64 and can change addresses inside it at will.
-            return str(IPv6Network((int(address), 64), strict=False))
-        address = address.ipv4_mapped
-    return str(address)
+    if not isinstance(address, IPv6Address):
+        return str(address)
+    mapped = address.ipv4_mapped
+    if mapped is not None:
+        return str(mapped)
+    # One subscriber usually holds a whole /64 and can change addresses inside it at will.
+    return str(IPv6Network((int(address), 64), strict=False))
 
 
 def client_ip(request: Request) -> str:
