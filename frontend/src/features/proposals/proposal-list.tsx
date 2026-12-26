@@ -5,6 +5,8 @@ import { type MouseEvent, useEffect, useRef } from 'react'
 
 import { proposalList } from '@/api/proposals'
 import type { ProjectView } from '@/api/schema.gen'
+import { useServerConnection } from '@/domain/environment-context'
+import { offlineLink } from '@/domain/offline-button'
 import { noProject } from '@/domain/project-messages'
 import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from '@/ui/empty'
@@ -95,6 +97,7 @@ export function ProposalsPage({
   projectsError: unknown
   missingProject: boolean
 }) {
+  const { describedBy } = useServerConnection()
   const { tab, entity, submitterKind, targetId } = search
   const proposals = useQuery({
     ...proposalList(userId, project?.id ?? '', { tab, entity, submitterKind, targetId }),
@@ -154,7 +157,12 @@ export function ProposalsPage({
       {!!projectsError && <p role="alert">{proposalError(projectsError)}</p>}
       {projects?.length === 0 && (
         <p>
-          {noProject(isAdmin)} {isAdmin && <Link to="/admin/projects/new">프로젝트 만들기</Link>}
+          {noProject(isAdmin)}{' '}
+          {isAdmin && (
+            <Link to="/admin/projects/new" {...offlineLink(describedBy)}>
+              프로젝트 만들기
+            </Link>
+          )}
         </p>
       )}
       {missingProject && projects?.length !== 0 && (

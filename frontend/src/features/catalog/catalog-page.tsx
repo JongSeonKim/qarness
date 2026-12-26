@@ -1,7 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { InboxIcon, X } from 'lucide-react'
-import { type CompositionEvent, type MouseEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  type CompositionEvent,
+  type MouseEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 
 import { testCases, tools } from '@/api/catalog'
 import { caseRuns } from '@/api/rounds'
@@ -10,8 +19,10 @@ import { useAccessBlocked } from '@/domain/access-blocked'
 import { catalogToolOptions, filterCases, filterTools } from '@/domain/catalog-filter'
 import { categoryFilterText, filterIds, UNCATEGORIZED } from '@/domain/category'
 import { CategoryFilter } from '@/domain/category-filter'
+import { useServerConnection } from '@/domain/environment-context'
 import { useListFocus } from '@/domain/list-focus'
 import { useFollowProject } from '@/domain/live-context'
+import { offlineButton, offlineLink } from '@/domain/offline-button'
 import { useTcCategories } from '@/domain/tc-categories'
 import { Button } from '@/ui/button'
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from '@/ui/empty'
@@ -69,6 +80,9 @@ function CatalogItems({
   const pendingFocusRef = useRef<FilterFocus | null>(null)
   const cases = useQuery({ ...testCases(user.id, project.id), enabled: kind === 'tc', retry: false })
   const definitions = useQuery({ ...tools(user.id, project.id), enabled: kind === 'tool', retry: false })
+  const { describedBy, reconnecting } = useServerConnection()
+  const refreshCreateNoticeId = useId()
+  const refreshingCases = kind === 'tc' && reconnecting
   const active = kind === 'tc' ? cases : definitions
   const createLabel = kind === 'tc' ? 'TC 만들기' : 'Tool 만들기'
   const refusal = refusalNotice(active.error)
@@ -208,11 +222,23 @@ function CatalogItems({
 
   function createLink(className?: string) {
     return (
-      <Button asChild className={className}>
-        <Link to={kind === 'tc' ? '/tcs/new' : '/tools/new'} search={{ project: project.key }}>
-          {createLabel}
-        </Link>
-      </Button>
+      <div className={className}>
+        <Button asChild className={describedBy ? offlineButton().className : undefined}>
+          <Link
+            to={kind === 'tc' ? '/tcs/new' : '/tools/new'}
+            search={{ project: project.key }}
+            {...offlineLink(describedBy)}
+            aria-describedby={refreshingCases ? `${describedBy} ${refreshCreateNoticeId}` : describedBy}
+          >
+            {createLabel}
+          </Link>
+        </Button>
+        {refreshingCases && (
+          <p id={refreshCreateNoticeId} className="text-muted-foreground mt-1 text-sm">
+            목록을 다시 확인한 뒤 만들 수 있습니다.
+          </p>
+        )}
+      </div>
     )
   }
 

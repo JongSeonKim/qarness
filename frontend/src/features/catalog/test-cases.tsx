@@ -28,7 +28,8 @@ import {
 import type { CaseDetail, CaseInput, ProjectView } from '@/api/schema.gen'
 import { categoryKey, categoryLabel, DELETED_CATEGORY_MESSAGE, sortCategories } from '@/domain/category'
 import { DefinitionDiff } from '@/domain/definition-diff'
-import { confirmSession, useEnvironment } from '@/domain/environment-context'
+import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
+import { offlineButton, offlineLink } from '@/domain/offline-button'
 import { useTcCategories } from '@/domain/tc-categories'
 import {
   CatalogEditLookup,
@@ -60,6 +61,7 @@ function mayHaveCreated(error: unknown) {
 }
 
 function CreateReplayNotice({ detail, onContinue }: { detail: CaseDetail | null; onContinue: () => void }) {
+  const { writeBlocked } = useServerConnection()
   const ref = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     ref.current?.focus({ preventScroll: true })
@@ -74,7 +76,12 @@ function CreateReplayNotice({ detail, onContinue }: { detail: CaseDetail | null;
           : '앞서 보낸 내용으로 이미 만들었습니다. 고친 내용은 저장하지 않았고, TC 목록으로 가면 사라집니다. 필요한 내용을 먼저 복사하세요.'}
       </p>
       <div>
-        <Button type="button" variant="outline" onClick={onContinue}>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onContinue}
+          {...(detail && writeBlocked ? offlineButton('outline') : undefined)}
+        >
           {detail ? `${detail.key} 편집에서 이어 쓰기` : 'TC 목록 보기'}
         </Button>
       </div>
@@ -108,6 +115,7 @@ function CategoryField({
   error: string | null
   picker: RefObject<{ showError: () => void } | null>
 }) {
+  const { describedBy } = useServerConnection()
   const current = new Map((categories ?? []).map((item) => [item.id, item.name]))
   const chosen = sortCategories(selectedIds.map((id) => ({ id, name: current.get(id) ?? knownNames.get(id) ?? id })))
   const lead = categories?.length ? '원하는 분류가 없으면 ' : '아직 분류가 없습니다. '
@@ -138,6 +146,7 @@ function CategoryField({
               to="/admin/projects/$projectId"
               params={{ projectId: project.id }}
               hash="s-tc-categories"
+              {...offlineLink(describedBy)}
               target="_blank"
               // 새 탭이 로그인한 탭의 정보를 이어받아야 거기서 분류를 추가할 수 있다.
               rel="opener"
