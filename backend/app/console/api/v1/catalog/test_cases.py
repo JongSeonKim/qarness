@@ -3,7 +3,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from backend.app.console.api.responses import CATALOG_ERRORS
+from backend.app.console.api.responses import CATALOG_ERRORS, catalog_edit_errors
 from backend.app.console.schema.catalog import CaseChange, CaseDetail, CaseInput, CatalogItem
 from backend.app.console.service import test_cases
 from backend.app.user.security.session import Principal, RequireOrigin, requires, requires_read
@@ -49,7 +49,11 @@ async def create_console_test_case(
     )
 
 
-@router.put('/projects/{project_id}/test-cases/{item_id}', dependencies=[RequireOrigin], responses=CATALOG_ERRORS)
+@router.put(
+    '/projects/{project_id}/test-cases/{item_id}',
+    dependencies=[RequireOrigin],
+    responses=catalog_edit_errors('CATEGORY_DELETED'),
+)
 async def edit_console_test_case(
     actor: Annotated[Principal, Depends(requires('console.qa.write'))],
     project_id: UUID,

@@ -40,6 +40,17 @@ async def find_proposal(
     return await db.scalar(query)
 
 
+async def has_pending(db: AsyncSession, project_id: UUID, entity: str, target_id: UUID) -> bool:
+    # Approval locks the proposal before the project. A row lock here would reverse that order.
+    pending = select(Proposal.id).where(
+        Proposal.project_id == project_id,
+        Proposal.entity == entity,
+        Proposal.target_id == target_id,
+        Proposal.state == 'pending',
+    )
+    return bool(await db.scalar(select(pending.exists())))
+
+
 async def list_proposals(
     db: AsyncSession,
     project_id: UUID,
