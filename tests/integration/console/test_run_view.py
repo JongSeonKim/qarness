@@ -165,6 +165,7 @@ async def test_a_run_is_shown_as_it_goes_from_the_queue_to_its_start(
         'requesterName': 'member@example.org',
         'stepDone': 0,
         'stepTotal': 2,
+        'requestedAt': person.clock[0].isoformat().replace('+00:00', 'Z'),
         'startedAt': None,
         'version': 1,
     }

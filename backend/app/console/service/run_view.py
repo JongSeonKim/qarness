@@ -62,6 +62,7 @@ def _attempt(item: runs.Attempt, reading: _Reading) -> Attempt:
         requester_name=reading.emails[item.requester_id],
         step_done=item.step_done,
         step_total=item.step_count,
+        requested_at=item.requested_at,
         started_at=item.started_at,
         version=item.version,
     )

@@ -49,6 +49,7 @@ class Attempt:
     step_done: int
     verdict: Verdict | None
     verdict_reason: str | None
+    requested_at: datetime
     started_at: datetime | None
     # Why it ended without a verdict.
     end_cause: str | None
@@ -307,6 +308,7 @@ def _attempt(row: Any) -> Attempt:
         step_done=row.step_done,
         verdict=cast('Verdict | None', row.verdict),
         verdict_reason=row.reason,
+        requested_at=row.queued_at,
         started_at=row.started_at,
         end_cause=row.cause,
         offered=row.state == 'assigned',

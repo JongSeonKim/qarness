@@ -28,6 +28,7 @@ export function runAttempt(over: Partial<Attempt> = {}): Attempt {
     requesterName: user.email,
     stepDone: 0,
     stepTotal: 1,
+    requestedAt: '2026-12-23T01:00:00Z',
     startedAt: null,
     version: 1,
     ...over,
