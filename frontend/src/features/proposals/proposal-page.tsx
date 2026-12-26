@@ -772,15 +772,17 @@ export function ProposalPage({
 
   useEffect(() => {
     if (!focusRequest) return
+    // 그사이 새로 들어온 요청은 지우지 않는다.
+    const done = () => setFocusRequest((current) => (current === focusRequest ? null : current))
     if (focusRequest === 'result') {
       if (!row || row.state === 'pending') return
       const target = resultRef.current
       if (!target) return
       if (focusMoved(focusOrigin.current)) {
-        setFocusRequest(null)
+        done()
         return
       }
-      setFocusRequest(null)
+      done()
       target.focus({ preventScroll: true })
       revealInMain(target)
       focusOrigin.current = target
@@ -795,14 +797,14 @@ export function ProposalPage({
     if (!target) return
     if (document.activeElement === target) {
       focusOrigin.current = target
-      setFocusRequest(null)
+      done()
       return
     }
     if (focusMoved(focusOrigin.current)) {
-      setFocusRequest(null)
+      done()
       return
     }
-    setFocusRequest(null)
+    done()
     target.focus({ preventScroll: true })
     revealInMain(target)
     focusOrigin.current = target
