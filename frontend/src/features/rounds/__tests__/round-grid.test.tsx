@@ -137,12 +137,16 @@ test('칸에서 연 상세는 Esc 한 번이나 닫기로 닫고, 연 칸으로 
   expect(second()).toHaveAttribute('aria-current', 'true')
   // 격자에서 고른 것은 방문 기록을 더하지 않는다.
   expect(router.history.length).toBe(entries)
+  // 상세 본문의 글자를 누르면 바깥 회차 화면에 초점이 남는다.
+  await input.click(await screen.findByText('실행 Agent · 1차 판정'))
   await input.keyboard('{Escape}')
   await waitFor(() => expect(second()).toHaveFocus())
 
   await input.click(held())
   const panel = await screen.findByRole('region', { name: '실행 상세' })
-  await input.click(within(panel).getByRole('button', { name: /닫기/ }))
+  // Safari에서 마우스를 누르면 닫기 버튼 대신 회차 화면이 초점을 받은 채 클릭이 발생한다.
+  act(() => panel.closest<HTMLElement>('[data-round-screen]')!.focus())
+  fireEvent.click(within(panel).getByRole('button', { name: /닫기/ }))
   await waitFor(() => expect(held()).toHaveFocus())
 })
 

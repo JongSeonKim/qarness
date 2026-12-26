@@ -188,7 +188,7 @@ export function RoundRuns({
     const active = document.activeElement
     // 격자의 다른 칸에 초점을 둔 채 Esc로 닫아도 열었던 칸으로 돌아간다.
     const inGrid = viewMode === 'grid' && !!area.current?.contains(active)
-    if (active !== document.body && !inGrid) return
+    if (!active?.contains(area.current) && !inGrid) return
     const target = caseTarget(previous, lastAttempt.current)
     if (target) focusCase(target)
   })
