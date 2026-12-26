@@ -150,6 +150,7 @@ export function CategoryCard({
   const locked = saving || deleting
   const listRefused = isCatalogAccessDenied(list.error)
   const busy = useRef(false)
+  const removalCheck = useRef<Promise<CategoryItem[] | undefined> | null>(null)
   const card = useRef<HTMLElement>(null)
   const input = useRef<HTMLInputElement>(null)
   const addButton = useRef<HTMLButtonElement>(null)
@@ -243,6 +244,7 @@ export function CategoryCard({
 
   function startEdit(next: Draft) {
     if (busy.current) return
+    removalCheck.current = null
     setRemovalError(null)
     setRefusal(null)
     // 이미 열린 입력은 다시 열지 않고 초점만 보낸다. 다시 열면 입력하던 이름이 사라진다.
@@ -381,6 +383,7 @@ export function CategoryCard({
   }
 
   function closeRemoval(target: FocusTarget) {
+    removalCheck.current = null
     pendingFocus.current = target
     setRemoval(null)
     setRemovalError(null)
@@ -389,6 +392,7 @@ export function CategoryCard({
   async function remove() {
     if (blockDialogWrite() || !removal || busy.current) return
     const { item, position } = removal
+    removalCheck.current = null
     busy.current = true
     setDeleting(true)
     setRemovalError(null)
@@ -419,28 +423,30 @@ export function CategoryCard({
       const code = error instanceof AccountError ? error.code : null
       if (needsSessionCheck(error)) {
         await refuse(error)
-      } else if (code === 'STALE_REVISION') {
-        const latest = (await reload())?.find((other) => other.id === item.id)
-        invalidate()
-        if (!latest) {
-          setRemovalError({ id: item.id, message: failedMessage })
-        } else {
-          // 새 값은 다시 확인받기 전에는 보내지 않는다.
-          setRemoval((current) => (current ? { item: latest, position } : null))
-          setRemovalError({ id: item.id, message: '분류가 바뀌었습니다. 다시 확인해 주세요.' })
-        }
       } else if (code === 'CATEGORY_DELETED' || code === 'NOT_FOUND') {
         toast(deletedNotice)
         done()
         invalidate()
-      } else if (uncertain(error)) {
-        const rows = await reload()
-        invalidate()
-        if (rows && !rows.some((other) => other.id === item.id)) {
-          // 몇 개에서 빠졌는지는 응답에만 있어 알리지 않는다.
-          toast(`${quoted(item.name)}${particle(item.name, '을')} 삭제했습니다.`)
-          done()
-        } else setRemovalError({ id: item.id, message: failedMessage })
+      } else if (code === 'STALE_REVISION' || uncertain(error)) {
+        setRemovalError({ id: item.id, message: failedMessage })
+        // 결과 확인은 창을 풀고 진행한다. 닫거나 다른 편집을 시작하면 옛 결과로 창을 바꾸지 않는다.
+        const check = reload()
+        removalCheck.current = check
+        void check.then((rows) => {
+          if (!card.current || !keepsAccount(userId) || removalCheck.current !== check) return
+          removalCheck.current = null
+          invalidate()
+          if (!rows) return
+          const latest = rows.find((other) => other.id === item.id)
+          if (code === 'STALE_REVISION' && latest) {
+            // 새 값은 다시 확인받기 전에는 보내지 않는다.
+            setRemoval((current) => (current ? { item: latest, position } : null))
+            setRemovalError({ id: item.id, message: '분류가 바뀌었습니다. 다시 확인해 주세요.' })
+          } else if (code !== 'STALE_REVISION' && !latest) {
+            toast(`${quoted(item.name)}${particle(item.name, '을')} 삭제했습니다.`)
+            done()
+          }
+        })
       } else {
         setRemovalError({ id: item.id, message: failedMessage })
         if (isAccessDenied(error)) invalidate()
@@ -635,6 +641,7 @@ export function CategoryCard({
                                 locked={locked}
                                 onClick={() => {
                                   if (busy.current) return
+                                  removalCheck.current = null
                                   setRefusal(null)
                                   closedForLeave.current = false
                                   afterLeaveRemoval.current = null

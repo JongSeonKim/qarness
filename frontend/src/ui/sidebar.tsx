@@ -378,11 +378,13 @@ function SidebarMenuButton({
   className,
   children,
   onClick,
+  onMobileSelect,
   ...props
 }: React.ComponentProps<'button'> & {
   asChild?: boolean
   active?: boolean
   tooltip?: string
+  onMobileSelect?: () => void
 }) {
   const { compact, sheet } = useSidebarAppearance()
   const { closeMobile } = useSidebar()
@@ -399,7 +401,10 @@ function SidebarMenuButton({
       )}
       onClick={(event) => {
         onClick?.(event)
-        if (sheet) closeMobile()
+        if (!sheet || event.defaultPrevented || event.button !== 0) return
+        if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return
+        if (onMobileSelect) event.preventDefault()
+        closeMobile(onMobileSelect)
       }}
       {...props}
     >

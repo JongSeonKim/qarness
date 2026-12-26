@@ -339,6 +339,25 @@ test('저장한 모델이 후보에서 빠지면 값을 두고 저장을 막는�
   expect(sent).toHaveLength(0)
 })
 
+test('프로필 삭제 확인 중 떠나려 하면 떠나기만 묻고 머무르면 삭제 버튼으로 돌아온다', async () => {
+  const { input, router } = show(`/environment/profiles?profile=${ids.custom}`)
+  const panel = await sheet('결제 재현 편집')
+  const memo = panel.getByRole('textbox', { name: /사용 시점/ })
+  const opener = panel.getByRole('button', { name: '결제 재현 삭제' })
+  await input.type(memo, ' 추가')
+  await input.click(opener)
+  const removal = await screen.findByRole('dialog', { name: '결제 재현 프로필을 삭제할까요?' })
+
+  act(() => {
+    void router.navigate({ to: '/environment/profiles', search: {} })
+  })
+  const stay = await screen.findByRole('button', { name: '머무르기' })
+  expect(removal).not.toBeInTheDocument()
+  await input.click(stay)
+  await waitFor(() => expect(opener).toHaveFocus())
+  expect(memo).toHaveValue('결제 오류 추가')
+})
+
 test('저장하지 않은 편집이 있으면 닫기 전에 확인하고 머무르면 입력을 둔다', async () => {
   // 메모리 기록은 뒤로 가기를 막지 않으므로 주소로 바로 연 시트로 확인한다.
   const { input, router } = show(`/environment/profiles?profile=${ids.custom}`)

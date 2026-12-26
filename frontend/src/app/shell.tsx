@@ -1,4 +1,4 @@
-import { Link, Outlet, useLocation } from '@tanstack/react-router'
+import { Link, Outlet, useLocation, useRouter } from '@tanstack/react-router'
 import { cn } from 'cn'
 import {
   Check,
@@ -46,6 +46,7 @@ import {
   DropdownMenuTrigger,
 } from '@/ui/dropdown-menu'
 import { mainScrollId } from '@/ui/main-scroll'
+import { returnFocus } from '@/ui/return-focus'
 import {
   Sidebar,
   SidebarContent,
@@ -146,7 +147,19 @@ function isCurrent(pathname: string, to: MenuItem['to']) {
 }
 
 function MenuLink({ item, current }: { item: MenuItem; current: boolean }) {
+  const router = useRouter()
   const Icon = item.icon
+  async function navigateFromSheet() {
+    const previous = router.state.location.pathname
+    const focused = document.activeElement
+    await router.navigate({ to: item.to })
+    if (
+      router.state.location.pathname !== previous &&
+      (document.activeElement === focused || document.activeElement === document.body)
+    ) {
+      returnFocus(null)
+    }
+  }
   const content = (
     <>
       <Icon aria-hidden="true" className="size-4 shrink-0" />
@@ -154,7 +167,7 @@ function MenuLink({ item, current }: { item: MenuItem; current: boolean }) {
     </>
   )
   return (
-    <SidebarMenuButton asChild active={current} tooltip={item.label}>
+    <SidebarMenuButton asChild active={current} tooltip={item.label} onMobileSelect={() => void navigateFromSheet()}>
       <Link to={item.to} activeOptions={{ exact: true }}>
         {content}
       </Link>

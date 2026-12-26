@@ -379,6 +379,47 @@ test.each(writes)(
   },
 )
 
+test('삭제 제한 시간이 지나면 목록을 읽는 중에도 삭제 확인을 닫을 수 있다', async () => {
+  const deadline = new AbortController()
+  const write = holdResponse()
+  const reading = holdResponse()
+  const response = holdResponse()
+  let sent = false
+  server.use(
+    http.get(endpoint(base), async () => {
+      if (sent) {
+        reading.release()
+        await response.pending
+      }
+      return HttpResponse.json([order])
+    }),
+    http.post(endpoint(`${base}/${order.id}/delete`), async () => {
+      sent = true
+      write.release()
+      await response.pending
+      return HttpResponse.json({ removedCount: 0 })
+    }),
+  )
+  const { card, input } = await showCard()
+  const opener = await card.findByRole('button', { name: '주문 삭제' })
+  await input.click(opener)
+  const dialog = within(screen.getByRole('dialog'))
+  const timeout = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(deadline.signal)
+  try {
+    await input.click(dialog.getByRole('button', { name: '삭제' }))
+    await write.pending
+    deadline.abort(new DOMException('', 'TimeoutError'))
+    await reading.pending
+    expect(await dialog.findByRole('alert')).toBeVisible()
+    await input.click(dialog.getByRole('button', { name: '취소' }))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(opener).toHaveFocus()
+  } finally {
+    response.release()
+    timeout.mockRestore()
+  }
+})
+
 test('오프라인이 되어 목록을 읽을 수 없으면 기다리지 않고 실패를 알린다', async () => {
   server.use(
     http.post(endpoint(base), () => {
