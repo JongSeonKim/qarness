@@ -10,6 +10,7 @@ import type { CurrentUser, EnvironmentView, ProjectView } from '@/api/schema.gen
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { setupNote, setupWait, unknownValue, unsetTcProfile } from '@/domain/environment'
 import { useEnvironment, useServerConnection } from '@/domain/environment-context'
+import { useFollowProject } from '@/domain/live-context'
 import { PreviousPcNotice } from '@/domain/previous-pc-notice'
 import { noProject } from '@/domain/project-messages'
 import { noWrite } from '@/domain/round-messages'
@@ -82,6 +83,7 @@ function useRounds(userId: string, projects: ProjectView[], caseProjectId: strin
   const writable =
     withCases.find(({ query }) => query.data?.canWriteRounds) ?? withCases.find(({ query }) => !query.data)
   return {
+    caseProjectQuery,
     pending: queries.some((query) => query.isPending && query.errorUpdateCount === 0),
     created: queries.some((query) => (query.data?.rounds.length ?? 0) > 0),
     fetching: queries.some((query) => query.isFetching),
@@ -123,6 +125,12 @@ export function StartChecklist({
   // 이번에 홈을 열며 처음 읽어 확인한 결과다. 체크리스트를 보이는 동안 끝난 줄은 다음에 열 때부터 반영한다.
   const [done, setDone] = useState<boolean>()
   const rounds = useRounds(user.id, done ? [] : projects, caseProject?.id)
+  // 내 PC 조회는 연결 뒤에 시작한다. 홈을 고르는 동안에는 먼저 읽는 회차 목록의 위치를 쓴다.
+  useFollowProject(
+    done || denied ? null : (selectedProjectId ?? null),
+    rounds.caseProjectQuery?.data,
+    rounds.caseProjectQuery?.isFetchedAfterMount ?? false,
+  )
   const { view, pending } = useEnvironment()
   const { writeBlocked, describedBy: noticeId } = useServerConnection()
   const title = useRef<HTMLHeadingElement>(null)

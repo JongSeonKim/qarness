@@ -8,15 +8,20 @@ import { LiveContext } from './live-context'
 export function LiveProvider({
   userId,
   paused,
+  waitForProject,
   children,
 }: {
   userId: string
   /** 세션이 끝나 다시 로그인하기를 기다린다. */
   paused: boolean
+  waitForProject: boolean
   children: ReactNode
 }) {
   const client = useQueryClient()
   const [live] = useState(() => createLiveConnection(client, userId))
+  useEffect(() => {
+    live.waitForInitialProject(waitForProject)
+  }, [live, waitForProject])
   useEffect(() => {
     live.start()
     return () => live.stop()

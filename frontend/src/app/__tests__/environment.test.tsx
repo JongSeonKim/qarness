@@ -1,18 +1,20 @@
 import '@testing-library/jest-dom/vitest'
 
-import { focusManager, onlineManager } from '@tanstack/react-query'
+import { focusManager, onlineManager, QueryClient } from '@tanstack/react-query'
 import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { setupServer } from 'msw/node'
 import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest'
 
+import { projectList } from '@/api/catalog'
 import type { EnvironmentView, ExecutionView, ProjectView, Workload } from '@/api/schema.gen'
 import { owner as user, signIn } from '@/test/account'
+import { caseRunsBody, caseRunsPath } from '@/test/case-runs'
 import { refusal } from '@/test/contract-error'
 import { connectedEnvironment, noEnvironment, noWorkload } from '@/test/environment'
 import { environmentChanged, returnToTab, streamPosition, streams } from '@/test/event-source'
-import { holdResponse } from '@/test/hold-response'
-import { inboxHandler } from '@/test/inbox'
+import { holdRequest, holdResponse } from '@/test/hold-response'
+import { emptyInbox, inboxHandler } from '@/test/inbox'
 import { renderRoute as show } from '@/test/render-route'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -94,6 +96,115 @@ const chip = (name: string | RegExp) => screen.findByRole('button', { name })
 const lost = () => screen.queryByText(/^서버 연결 끊김/)
 /** PC 상태가 바뀌었다는 신호다. */
 const changed = () => environmentChanged(user.id)
+
+test('TC 목록을 처음 열 때 프로젝트 범위로 한 번 연결하고 개인 상태를 한 번 읽는다', async () => {
+  let workloadReads = 0
+  let inboxReads = 0
+  let caseRunsAfterOpen = false
+  server.use(
+    http.get(endpoint('/projects'), async () => {
+      await delay(100)
+      return HttpResponse.json([project])
+    }),
+    http.get(endpoint('/projects/:projectId/test-cases'), () => HttpResponse.json([])),
+    http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
+    http.get(caseRunsPath, async () => {
+      caseRunsAfterOpen ||= streams.current()?.opened === true
+      await delay(100)
+      return HttpResponse.json(caseRunsBody())
+    }),
+    http.get(endpoint('/me/workload'), () => {
+      workloadReads += 1
+      return HttpResponse.json(noWorkload)
+    }),
+    http.get(endpoint('/projects/:projectId/inbox'), () => {
+      inboxReads += 1
+      return HttpResponse.json(emptyInbox)
+    }),
+  )
+
+  const { client } = show('/tcs')
+  await waitFor(() => {
+    const stream = streams.current()
+    expect(stream?.opened).toBe(true)
+    expect(stream?.url.searchParams.get('projectId')).toBe(project.id)
+    expect(reads).toBeGreaterThan(0)
+    expect(workloadReads).toBeGreaterThan(0)
+    expect(inboxReads).toBeGreaterThan(0)
+    expect(client.isFetching()).toBe(0)
+  })
+  expect({ connections: streams.all.length, daemon: reads, workload: workloadReads, inbox: inboxReads }).toEqual({
+    connections: 1,
+    daemon: 1,
+    workload: 1,
+    inbox: 1,
+  })
+  expect(caseRunsAfterOpen).toBe(true)
+  expect(lost()).not.toBeInTheDocument()
+})
+
+test('프로젝트 목록이 2초 늦으면 개인 신호를 먼저 받고 목록이 오면 프로젝트 신호를 받는다', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  const projects = holdRequest()
+  server.use(
+    http.get(endpoint('/projects'), async () => {
+      await projects.waitForRelease()
+      return HttpResponse.json([project])
+    }),
+    http.get(endpoint('/projects/:projectId/test-cases'), () => HttpResponse.json([])),
+    http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
+    http.get(caseRunsPath, () => HttpResponse.json(caseRunsBody())),
+  )
+
+  show('/tcs')
+  await projects.started
+  await act(() => vi.advanceTimersByTimeAsync(1_900))
+  expect(streams.all).toHaveLength(0)
+  expect(reads).toBe(0)
+  expect(lost()).not.toBeInTheDocument()
+  await act(() => vi.advanceTimersByTimeAsync(150))
+  expect(streams.all.map(({ url }) => url.searchParams.get('projectId'))).toEqual([null])
+  expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
+  expect(lost()).not.toBeInTheDocument()
+
+  act(() => projects.release())
+  await waitFor(() => expect(streams.current()?.url.searchParams.get('projectId')).toBe(project.id))
+  expect(streams.all.map(({ url }) => url.searchParams.get('projectId'))).toEqual([null, project.id])
+})
+
+test.each([
+  ['프로젝트가 없으면', () => HttpResponse.json([])],
+  ['프로젝트 조회가 실패하면', () => new HttpResponse(null, { status: 500 })],
+])('%s 바로 개인 신호를 받는다', async (_label, response) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true })
+  server.use(http.get(endpoint('/projects'), response))
+  show('/tcs')
+  expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
+  expect(streams.all.map(({ url }) => url.searchParams.get('projectId'))).toEqual([null])
+  expect(lost()).not.toBeInTheDocument()
+})
+
+test('캐시에 프로젝트가 있으면 목록을 다시 읽는 동안에도 프로젝트 신호를 받는다', async () => {
+  const projects = holdRequest()
+  server.use(
+    http.get(endpoint('/projects'), async () => {
+      await projects.waitForRelease()
+      return HttpResponse.json([project])
+    }),
+    http.get(endpoint('/projects/:projectId/test-cases'), () => HttpResponse.json([])),
+    http.get(endpoint('/projects/:projectId/tc-categories'), () => HttpResponse.json([])),
+    http.get(caseRunsPath, () => HttpResponse.json(caseRunsBody())),
+  )
+  const client = new QueryClient()
+  client.setQueryData(projectList(user.id).queryKey, [project])
+  show('/tcs', client)
+  try {
+    expect(await chip('실행 환경 · 슬롯 0/2')).toBeVisible()
+    expect(streams.all.map(({ url }) => url.searchParams.get('projectId'))).toEqual([project.id])
+  } finally {
+    act(() => projects.release())
+  }
+})
 
 test('현황과 칩이 한 조회를 함께 쓰고 이전 PC를 따로 보인다', async () => {
   show('/environment')

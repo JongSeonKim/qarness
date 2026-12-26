@@ -17,6 +17,8 @@ const reopenSeconds = [1, 2, 4, 8, 16, 30]
 const gatherTime = 50
 /** 다시 읽기가 이보다 오래 걸리면 끊긴 것으로 본다. */
 const readLimit = 30_000
+/** 첫 화면이 프로젝트 범위를 정하기까지 기다리는 상한이다. */
+const initialProjectWait = 2_000
 
 export interface LiveState {
   /** 끊겼거나, 다시 열어 읽는 중이다. */
@@ -107,6 +109,9 @@ export function createLiveConnection(client: QueryClient, user: string) {
   let phase: Phase = 'connecting'
   let state: LiveState = { lost: false, reconnecting: false, lostAsOf: 0, ready: false }
   let running = false
+  let first = true
+  let waitingForProject = false
+  let initialWait: ReturnType<typeof setTimeout> | undefined
   /** 다시 로그인하기를 기다린다. 신호 연결을 열지 않는다. */
   let paused = false
   /** 연 연결의 프로젝트다. 개인 신호만 받으면 null, 연 적이 없으면 undefined다. */
@@ -179,12 +184,15 @@ export function createLiveConnection(client: QueryClient, user: string) {
     if (!hidden) silence = setTimeout(() => drop(), silenceLimit)
   }
 
-  function connect() {
+  function connect(follow: Followed | null | undefined = wanted()) {
+    const firstFromHead = first && !!follow && !follow.settled
+    first = false
+    clearTimeout(initialWait)
+    initialWait = undefined
     disconnect()
     const current = generation
-    const follow = wanted()
     project = follow?.project ?? null
-    if (phase !== 'lost') applied = fromHead ? null : (follow?.cursor ?? null)
+    if (phase !== 'lost') applied = fromHead || firstFromHead ? null : (follow?.cursor ?? null)
     const after = fromHead ? null : applied
     let opened = false
     const mine =
@@ -205,9 +213,20 @@ export function createLiveConnection(client: QueryClient, user: string) {
           publish({ reconnecting: false })
           // 지금부터 받으면 먼저 읽은 값 뒤의 변경을 모른다. 이어받아도 개인 신호는 다른 조회의 위치에서 시작한다.
           if (after && follow?.seq !== undefined) catchUp(follow.project, follow.seq)
+          // 첫 응답을 기다리는 조회는 무효화만 하면 앞서 보낸 요청을 그대로 쓴다.
+          const beforeOpen = new Set(
+            firstFromHead
+              ? client.getQueryCache().findAll({
+                  type: 'active',
+                  fetchStatus: 'fetching',
+                  predicate: (query) => isLive(query) && query.state.data === undefined,
+                })
+              : [],
+          )
+          if (beforeOpen.size) void client.cancelQueries({ predicate: (query) => beforeOpen.has(query) })
           void client.invalidateQueries({
             predicate: (query) =>
-              (query.state.data !== undefined || query.state.fetchStatus !== 'idle') &&
+              (query.state.data !== undefined || query.state.fetchStatus !== 'idle' || beforeOpen.has(query)) &&
               isLive(query) &&
               (!after || query.queryKey[0] !== 'rounds'),
           })
@@ -451,9 +470,17 @@ export function createLiveConnection(client: QueryClient, user: string) {
   function reconcile() {
     if (!running || paused) return
     const follow = wanted()
+    if (first && waitingForProject && !follow && !isLost()) {
+      initialWait ??= setTimeout(() => {
+        initialWait = undefined
+        waitingForProject = false
+        if (running && !paused) connect(null)
+      }, initialProjectWait)
+      return
+    }
     const next = follow?.project ?? null
     if (next === project) return
-    if (follow && !follow.settled) {
+    if (follow && !follow.settled && !(first && waitingForProject)) {
       // 다른 프로젝트의 신호는 새 화면을 읽는 동안에도 받지 않는다.
       if (!project) return
       disconnect()
@@ -512,6 +539,11 @@ export function createLiveConnection(client: QueryClient, user: string) {
       if (!onlineManager.isOnline()) drop()
       queueMicrotask(reconcile)
     },
+    waitForInitialProject(wait: boolean) {
+      if (!first) return
+      waitingForProject = wait
+      queueMicrotask(reconcile)
+    },
     /** 세션이 끝난 동안 연결과 다시 열기를 멈춘다. */
     pause() {
       paused = true
@@ -524,6 +556,9 @@ export function createLiveConnection(client: QueryClient, user: string) {
     },
     stop() {
       running = false
+      first = true
+      clearTimeout(initialWait)
+      initialWait = undefined
       disconnect()
       project = undefined
       phase = 'connecting'

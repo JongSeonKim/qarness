@@ -1,4 +1,4 @@
-import { Link, Outlet, useLocation } from '@tanstack/react-router'
+import { Link, Outlet, useLocation, useRouterState } from '@tanstack/react-router'
 import { cn } from 'cn'
 import {
   Check,
@@ -23,7 +23,7 @@ import {
   Users,
   Wrench,
 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { EnvironmentChip } from '@/app/environment-chip'
@@ -369,6 +369,26 @@ function LocationSwitcher({ pathname, label, items }: { pathname: string; label:
   )
 }
 
+const projectStreamRoutes = new Set([
+  '/',
+  '/tcs/',
+  '/tcs/$caseId/',
+  '/rounds/',
+  '/rounds/$no',
+  '/rounds/$no/runs/$tc/$attempt',
+])
+
+function ShellLive({ userId, paused, children }: { userId: string; paused: boolean; children: ReactNode }) {
+  const route = useRouterState({ select: (state) => state.matches.at(-1)?.routeId })
+  const { project, projectsLoading } = useProject()
+  const waitForProject = !!route && projectStreamRoutes.has(route) && (projectsLoading || !!project)
+  return (
+    <LiveProvider userId={userId} paused={paused} waitForProject={waitForProject}>
+      {children}
+    </LiveProvider>
+  )
+}
+
 export function Shell({
   user,
   pathname,
@@ -405,7 +425,7 @@ export function Shell({
 
   return (
     <ProjectProvider key={user.id} user={user}>
-      <LiveProvider userId={user.id} paused={ended}>
+      <ShellLive userId={user.id} paused={ended}>
         <EnvironmentProvider userId={user.id} onSessionLost={() => void reload()} reloadSession={confirmUserId}>
           <SidebarProvider>
             <TooltipProvider>
@@ -514,7 +534,7 @@ export function Shell({
             </TooltipProvider>
           </SidebarProvider>
         </EnvironmentProvider>
-      </LiveProvider>
+      </ShellLive>
     </ProjectProvider>
   )
 }
