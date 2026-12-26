@@ -21,7 +21,7 @@ import type {
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { caseRunHandlers } from '@/test/case-runs'
-import { environmentHandler, workloadHandler } from '@/test/environment'
+import { connectedEnvironment, environmentHandler, noWorkload, workloadHandler } from '@/test/environment'
 import { helpHtml } from '@/test/help-html'
 import { inboxHandler } from '@/test/inbox'
 import { setViewportWidth } from '@/test/setup'
@@ -844,22 +844,35 @@ test('화면을 옮겨 조회가 권한으로 거절되면 바로 세션을 다�
   await waitFor(() => expect(within(nav).queryByRole('link', { name: '감사 기록' })).not.toBeInTheDocument())
 })
 
-test('접근을 잃은 프로젝트의 조회가 거절되면 바로 프로젝트 목록을 다시 읽는다', async () => {
+test('접근을 잃은 프로젝트의 조회가 거절되면 바로 프로젝트 목록과 작업 합계, 세션을 다시 읽는다', async () => {
   let listed = [projectA, projectB]
-  server.use(http.get(endpoint('/projects'), () => HttpResponse.json(listed)))
-  const { queryClient, input } = show('/tcs')
+  server.use(
+    http.get(endpoint('/projects'), () => HttpResponse.json(listed)),
+    http.get(endpoint('/me'), () => HttpResponse.json({ ...member, accessibleProjects: listed })),
+    http.get(endpoint('/me/daemon'), () => HttpResponse.json(connectedEnvironment)),
+    // 접근 범위가 바뀌어도 개인 순번과 작업 버전은 그대로다.
+    http.get(endpoint('/me/workload'), () =>
+      HttpResponse.json({ ...noWorkload, connection: 'connected', running: listed.includes(projectA) ? 1 : 0 }),
+    ),
+    http.get(endpoint('/me/author-key'), () => HttpResponse.json(null)),
+  )
+  const { queryClient, input } = show('/tools')
   await waitForProjects(queryClient, member.id)
   expect(await screen.findByRole('button', { name: `${projectA.name} · 프로젝트 선택` })).toBeVisible()
+  expect(await screen.findByRole('button', { name: /^실행 환경 · .*실행 중 1$/ })).toBeVisible()
 
   listed = [projectB]
   server.use(
-    http.get(endpoint(`/projects/${projectA.id}/tools`), () =>
+    http.get(endpoint(`/projects/${projectA.id}/test-cases`), () =>
       HttpResponse.json<ContractError>({ code: 'NOT_FOUND', reason: 'Not found', retryable: false }, { status: 404 }),
     ),
   )
-  await openMenu(input, 'Tool')
+  await openMenu(input, 'TC')
   expect(await screen.findByRole('button', { name: `${projectB.name} · 프로젝트 선택` })).toBeVisible()
-  expect(await screen.findByRole('heading', { name: '등록된 Tool이 없습니다' })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '이 프로젝트에 TC가 없습니다.' })).toBeVisible()
+  await waitFor(() => expect(screen.queryByRole('button', { name: /실행 중 1/ })).not.toBeInTheDocument())
+  await openMenu(input, '계정 설정')
+  expect(await screen.findByText(projectB.name, { selector: 'main *' })).toBeVisible()
 })
 
 test('방금 접근을 받은 프로젝트의 주소로 옮기면 목록을 다시 읽어 그 프로젝트를 연다', async () => {

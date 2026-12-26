@@ -176,6 +176,17 @@ export function ProjectProvider({ user, children }: { user: CurrentUser; childre
     [client, user.id],
   )
 
+  // 접근 범위가 줄어도 개인 순번은 늘지 않는다. 빠진 프로젝트가 있으면 그 작업을 센 합계를 지우고 세션도 다시 읽는다.
+  const listed = useRef(projects)
+  useEffect(() => {
+    if (!projects) return
+    const lost = listed.current?.some((before) => !projects.some((item) => item.id === before.id))
+    listed.current = projects
+    if (!lost) return
+    recheckSession(client)
+    void client.resetQueries({ queryKey: ['workload', user.id] })
+  }, [client, projects, user.id])
+
   function refetchProjects() {
     void refetch({ cancelRefetch: false })
   }
