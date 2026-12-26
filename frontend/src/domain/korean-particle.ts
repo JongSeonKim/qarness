@@ -11,7 +11,7 @@ export function objectParticle(word: string) {
 
 /** MacBook(맥북)과 Laptop(랩톱)은 받침으로, default(디폴트)는 모음으로 읽는다. */
 function pcHasFinal(name: string) {
-  return /(?:[kp]|[aeiou]t)$/i.test(name.trimEnd()) || hasFinal(name)
+  return /(?:[ckp]|[aeiou]t)$/i.test(name.trimEnd()) || hasFinal(name)
 }
 
 export function pcObjectParticle(name: string) {

@@ -515,7 +515,10 @@ function RejectDialog({
           }}
         >
           <div className="space-y-1.5 px-4 pt-4">
-            <Dialog.Title className="text-base leading-5 font-semibold">제안 {proposalKey}을 거절할까요?</Dialog.Title>
+            <Dialog.Title className="text-base leading-5 font-semibold">
+              제안 {proposalKey}
+              {objectParticle(proposalKey)} 거절할까요?
+            </Dialog.Title>
             <Dialog.Description className="text-muted-foreground">
               거절한 제안은 사유와 함께 남고 다시 승인할 수 없습니다.
             </Dialog.Description>

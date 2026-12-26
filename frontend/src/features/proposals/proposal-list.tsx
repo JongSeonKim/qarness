@@ -252,7 +252,7 @@ export function ProposalsPage({
                     <EmptyMedia variant="icon">
                       <InboxIcon aria-hidden="true" />
                     </EmptyMedia>
-                    <EmptyTitle>대기 중인 Agent 제안이 없습니다.</EmptyTitle>
+                    <EmptyTitle>대기 중인 제안이 없습니다.</EmptyTitle>
                     <EmptyDescription>
                       {entity === 'tool'
                         ? '현재 등록된 Tool은 Tool 목록에서 확인할 수 있습니다.'

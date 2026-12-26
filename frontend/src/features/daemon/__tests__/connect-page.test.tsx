@@ -91,7 +91,7 @@ const conflict: ApprovalConflict = {
   os: 'macos',
   arch: 'arm64',
   expiresAt: '2026-12-24T14:00:00.000Z',
-  currentDevice: previousDevice('QA-Desktop'),
+  currentDevice: previousDevice('iMac'),
 }
 
 function unavailable(reason: ApprovalUnavailable['reason']): ApprovalUnavailable {
@@ -839,7 +839,7 @@ test('404 요청과 기한 경과와 다른 PC 등록은 상태별 안내와 동
   showRoute(`/daemon/connect?request=${requestId}`)
   expect(await screen.findByText('다른 PC가 이미 등록돼 있습니다')).toBeVisible()
   expect(
-    screen.getByText('QA-Desktop이 등록돼 있습니다. 이 PC로 바꾸려면 PC에서 「PC 바꾸기」로 다시 시작하세요.'),
+    screen.getByText('iMac이 등록돼 있습니다. 이 PC로 바꾸려면 PC에서 「PC 바꾸기」로 다시 시작하세요.'),
   ).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: '취소' }))
   await waitFor(() => expect(forms).toHaveLength(1))
