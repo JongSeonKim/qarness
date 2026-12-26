@@ -1444,6 +1444,29 @@ test('동작 메뉴를 연 뒤 연결이 끊기면 항목과 버튼 모두 확�
 
 const disabledTarget: User = { ...disableTarget, status: 'disabled', version: 5 }
 
+test('열린 동작 메뉴에서 다른 행의 동작 버튼을 누르면 그 행의 메뉴와 키보드 초점이 이어진다', async () => {
+  const other = { ...disabledTarget, userId: '6f47fd18-4b27-4aa8-a4a4-93e2a8f9d111', email: 'disabled@example.org' }
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(fullAdmin)),
+    http.get(endpoint('/users'), () => HttpResponse.json([...roster, disableTarget, other])),
+  )
+
+  const input = showRoute('/admin/users')
+  const first = await screen.findByRole('button', { name: `${disableTarget.email} 동작` })
+  const second = screen.getByRole('button', { name: `${other.email} 동작` })
+  await input.click(first)
+  expect(await screen.findByRole('menuitem', { name: '비활성화' })).toBeVisible()
+
+  // Chromium에서는 새 메뉴가 열리면서 이전 메뉴가 문서의 pointerdown을 받기 전에 닫힌다.
+  second.closest('body > div')!.addEventListener('pointerdown', (event) => event.stopPropagation(), { once: true })
+  await input.click(second)
+  const menu = await screen.findByRole('menu', { name: `${other.email} 동작` })
+  await input.keyboard('{ArrowDown}')
+  expect(within(menu).getByRole('menuitem', { name: '재활성화' })).toHaveFocus()
+  await input.keyboard('{Escape}')
+  await waitFor(() => expect(second).toHaveFocus())
+})
+
 test('목록을 다시 읽어 열린 메뉴의 사용자 상태가 바뀌면 메뉴를 닫고 같은 행 버튼으로 초점을 돌린다', async () => {
   let target = disableTarget
   server.use(

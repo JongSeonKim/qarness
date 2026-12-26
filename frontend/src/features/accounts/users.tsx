@@ -163,7 +163,8 @@ function UserActions({
         // 확인 창을 바로 닫아도 다음에 열리는 메뉴가 새로 초점을 받는다.
         className="border-border border shadow-[0_4px_12px_rgb(0_0_0/0.12)] data-closed:animate-none!"
         onCloseAutoFocus={(event) => {
-          if (!restoreOnClose.current) event.preventDefault()
+          // 다른 행의 메뉴가 먼저 초점을 받았다면 닫히는 메뉴가 가져가지 않는다.
+          if (!restoreOnClose.current || document.activeElement !== document.body) event.preventDefault()
         }}
       >
         {actions.map((action) => (
@@ -424,7 +425,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
             </TableHeader>
             <TableBody>
               {rows.map((user) => (
-                <TableRow key={user.userId} className="group hover:bg-muted has-aria-expanded:bg-muted">
+                <TableRow key={user.userId} className="group">
                   <TableHead scope="row" className="py-2 font-normal break-all whitespace-normal">
                     {user.email}
                     {user.userId === userId && ' 나'}
@@ -441,7 +442,7 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
                     )}
                   </TableCell>
                   <TableCell
-                    className={`${actionColumn} group-hover:bg-muted group-has-aria-expanded:bg-muted transition-colors`}
+                    className={`${actionColumn} transition-colors group-hover:bg-[color-mix(in_srgb,var(--card),var(--muted))] group-has-aria-expanded:bg-[color-mix(in_srgb,var(--card),var(--muted))]`}
                   >
                     {user.userId === userId ? (
                       <div className="flex h-7 items-center justify-center">
