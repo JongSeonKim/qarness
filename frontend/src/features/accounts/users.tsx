@@ -13,9 +13,10 @@ import { ConnectionNotice } from '@/domain/connection-notice'
 import { confirmSession, useEnvironment, useServerConnection } from '@/domain/environment-context'
 import { roleLabel } from '@/domain/role-label'
 import { AccessDenied } from '@/ui/access-denied'
+import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
-import { formatDateTime } from '@/ui/date-time'
+import { formatDateTime, formatMonthDayTime } from '@/ui/date-time'
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/ui/dialog'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/ui/dropdown-menu'
 import { EmptyValue } from '@/ui/empty-value'
@@ -187,6 +188,34 @@ function UserActions({
         ))}
       </DropdownMenuContent>
     </DropdownMenu>
+  )
+}
+
+function UserStatus({ user, now, menuOpen }: { user: User; now: number; menuOpen: boolean }) {
+  if (user.status === 'disabled') return <Badge variant="neutral">비활성</Badge>
+  if (!user.mustChangePassword) return <span className="sr-only">활성</span>
+  if (!user.expiresAt) return <Badge variant="warning">암호 변경 필요</Badge>
+
+  const expired = Date.parse(user.expiresAt) <= now
+  const description = `임시 암호는 ${formatMonthDayTime(user.expiresAt)}에 ${expired ? '만료됐습니다' : '만료됩니다'}.`
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Badge
+          variant="warning"
+          tabIndex={0}
+          aria-description={description}
+          className="focus-visible:ring-ring focus-visible:ring-2 focus-visible:outline-none"
+        >
+          {expired ? '임시 암호 만료' : '암호 변경 필요'}
+        </Badge>
+      </TooltipTrigger>
+      {!menuOpen && (
+        <TooltipContent sideOffset={4} aria-hidden="true" className="data-closed:animate-none!">
+          {description}
+        </TooltipContent>
+      )}
+    </Tooltip>
   )
 }
 
@@ -370,6 +399,9 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
   const dangerous = intent?.type === 'confirm' && intent.action === 'disable'
   const forbidden = refusal instanceof AccountError && refusal.code === 'FORBIDDEN'
   const rows = blocked ? undefined : roster.data
+  // 목록을 다시 그릴 때 같은 시각을 기준으로 모든 행의 만료 여부를 판단한다.
+  // eslint-disable-next-line react-hooks/purity
+  const now = Date.now()
   // 재조회로 동작이 달라지면 열린 메뉴 안에서 항목을 바꾸지 않는다.
   if (openMenu && !rows?.some((user) => user.userId === openMenu.userId && user.status === openMenu.status)) {
     setOpenMenu(null)
@@ -404,20 +436,18 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
       ) : null}
       {rows && (
         <div className="border-border bg-card overflow-hidden rounded-[14px] border">
-          <Table aria-labelledby="users-title" className="min-w-[742px] table-fixed">
+          <Table aria-labelledby="users-title" className="min-w-[340px] table-fixed">
             <colgroup>
-              <col className="w-[240px]" />
-              <col className="w-[108px]" />
-              <col className="w-[140px]" />
               <col />
-              <col className="w-11" />
+              <col className="w-[96px]" />
+              <col className="w-[152px]" />
+              <col className="w-[44px]" />
             </colgroup>
             <TableHeader>
               <TableRow>
                 <TableHead scope="col">이메일</TableHead>
                 <TableHead scope="col">역할</TableHead>
                 <TableHead scope="col">상태</TableHead>
-                <TableHead scope="col">임시 암호 만료</TableHead>
                 <TableHead scope="col" className={actionColumn}>
                   <span className="sr-only">동작</span>
                 </TableHead>
@@ -425,21 +455,14 @@ export function Users({ userId, refreshSession }: { userId: string; refreshSessi
             </TableHeader>
             <TableBody>
               {rows.map((user) => (
-                <TableRow key={user.userId} className="group">
+                <TableRow key={user.userId} className="group h-[45px]">
                   <TableHead scope="row" className="py-2 font-normal break-all whitespace-normal">
                     {user.email}
                     {user.userId === userId && ' 나'}
                   </TableHead>
                   <TableCell>{roleLabel(user.role)}</TableCell>
                   <TableCell>
-                    {user.status === 'disabled' ? '비활성' : user.mustChangePassword ? '암호 변경 필요' : '활성'}
-                  </TableCell>
-                  <TableCell>
-                    {user.expiresAt ? (
-                      <time dateTime={user.expiresAt}>{formatDateTime(user.expiresAt)}</time>
-                    ) : (
-                      <EmptyValue />
-                    )}
+                    <UserStatus user={user} now={now} menuOpen={openMenu !== null} />
                   </TableCell>
                   <TableCell
                     className={`${actionColumn} transition-colors group-hover:bg-[color-mix(in_srgb,var(--card),var(--muted))] group-has-aria-expanded:bg-[color-mix(in_srgb,var(--card),var(--muted))]`}
