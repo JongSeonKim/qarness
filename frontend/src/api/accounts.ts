@@ -307,9 +307,9 @@ async function send<T>(
   if (read && user) openReads.set(covering, user)
   const stop = read ? AbortSignal.any([covering.signal, ...(signal ? [signal] : [])]) : signal
   try {
-    const early = method === 'GET' ? await takeEarlyRead(path, identify ? null : user, stop) : null
+    const early = method === 'GET' ? takeEarlyRead(path, identify ? null : user, stop) : null
     const response =
-      early ??
+      (early && (await early)) ??
       (await fetch(new URL('/api/v1/console' + path, window.location.origin), {
         credentials: 'same-origin',
         method,

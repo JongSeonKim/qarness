@@ -31,8 +31,9 @@ export function dropEarlyRead(path: string) {
 /**
  * 같은 계정으로 먼저 보낸 조회의 답을 한 번만 돌려준다. 없거나 쓸 수 없으면 null이고, 부른 쪽이 새로 보낸다.
  * `/me`의 거절은 세션의 상태를 알리는 답이라 그대로 돌려준다.
+ * 없으면 기다리지 않고 바로 null을 주어, 부른 쪽이 같은 순간에 요청을 보내게 한다.
  */
-export async function takeEarlyRead(path: string, user: string | null, signal: AbortSignal | undefined) {
+export function takeEarlyRead(path: string, user: string | null, signal: AbortSignal | undefined) {
   const read = remove(path)
   if (!read) return null
   if (read.user !== user || performance.now() - read.sentAt > freshFor) {
@@ -43,10 +44,8 @@ export async function takeEarlyRead(path: string, user: string | null, signal: A
   const stop = () => read.cancel.abort(signal?.reason)
   if (signal?.aborted) stop()
   signal?.addEventListener('abort', stop, { once: true })
-  try {
-    const response = await read.response
-    return response.ok || user === null ? response : null
-  } catch {
-    return null
-  }
+  return read.response.then(
+    (response) => (response.ok || user === null ? response : null),
+    () => null,
+  )
 }
