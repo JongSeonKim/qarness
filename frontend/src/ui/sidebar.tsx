@@ -69,8 +69,8 @@ function SidebarProvider({ children }: { children: React.ReactNode }) {
   const afterMobileClose = React.useRef<(() => void) | null>(null)
   const closeMobile = React.useCallback((afterClose?: () => void) => {
     if (afterClose) {
-      // 메뉴가 닫히는 사이 폭이 바뀔 수 있으므로 호출 시점에 열려 있는 시트를 확인한다.
-      if (!document.querySelector('[data-sidebar-sheet][data-state="open"]')) {
+      // 시트가 닫히는 중이면 마지막 동작을 남기고, 폭 전환 등으로 시트가 사라졌으면 바로 실행한다.
+      if (!document.querySelector('[data-sidebar-sheet]')) {
         afterClose()
         return
       }
