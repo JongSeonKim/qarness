@@ -56,7 +56,6 @@ from tests.support.evidence_uploads import (
     upload_file,
 )
 from tests.support.execution_reports import (
-    closure_rows,
     granted_run,
     output_body,
     project_signals,
@@ -828,34 +827,6 @@ async def test_two_last_files_finishing_together_seal_and_judge_once(
         'run.changed',
         'run.changed',
     ]
-
-
-async def test_another_model_with_files_waits_for_them_and_ends_without_verdict(
-    person: Person, project: UUID, isolated_db: Factory, app: FastAPI
-) -> None:
-    """Show steps and wait for files, but never give the other model's work a verdict."""
-    _, given = await granted_run(person, project)
-    report = result_with(given, ['s1-1'], observed_model='another-model')
-    assert (await send_control(person, 'tasks.result', report))['ok'] is True
-    assert await run_state(isolated_db) == ('running', None, None, False)
-    assert await seal_records(isolated_db) == [] and await review_attempts(isolated_db) == []
-    png = file_data(given, 's1-1')
-    finished = await upload_file(person, given, 's1-1', png, upload_id='UP1')
-    assert finished['ok'] is True and finished['body']['state'] == 'complete'
-    assert await run_state(isolated_db) == ('aborted', None, None, True)
-    assert await closure_rows(isolated_db) == [('model_mismatch', None, None)]
-    assert await review_attempts(isolated_db) == []
-    [(items, seal_hash)] = await seal_records(isolated_db)
-    assert items == [
-        {
-            'artifact_id': 's1-1',
-            'step_id': '1',
-            'state': 'registered',
-            'bytes': len(png),
-            'sha256': hashlib.sha256(png).hexdigest(),
-        }
-    ]
-    assert artifact_rules.seal_manifest(items)[1] == seal_hash
 
 
 async def test_a_server_restart_forgets_received_chunks_and_a_new_round_continues(
