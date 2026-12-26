@@ -141,7 +141,7 @@ async def test_a_verdict_is_recorded_once_with_its_steps_model_seal_and_first_re
     assert (await _launch(isolated_db)).started_at is not None
     [(items, seal_hash)] = await seal_records(isolated_db)
     assert items == []
-    assert await review_attempts(isolated_db) == [('ended', 'review_held', True, seal_hash)]
+    assert await review_attempts(isolated_db) == [('ended', 'review_held', 1, seal_hash)]
     assert await assignment_rows(isolated_db) == [(1, 8, 'D2', False, False)]
     assert await job_rows(isolated_db) == [('terminal', None, 4)]
     assert await closure_rows(isolated_db) == []
@@ -1256,6 +1256,8 @@ async def test_the_database_keeps_one_first_review_and_known_values(
     _, given = await granted_run(person, project)
     await send_control(person, 'tasks.result', ran_report(given))
     run_id, job_id = UUID(given['attempt_id']), UUID(given['task_id'])
+    async with isolated_db() as db:
+        initial = (await db.scalars(select(ReviewAttempt).where(ReviewAttempt.run_id == run_id))).one()
 
     async def unknown_verdict(db: AsyncSession) -> None:
         await db.execute(update(run_model.Run).values(verdict='OK'))
@@ -1271,15 +1273,17 @@ async def test_the_database_keeps_one_first_review_and_known_values(
         kept: dict[str, Any] = {
             'id': uuid4(),
             'run_id': run_id,
+            'case_id': initial.case_id,
+            'round_id': initial.round_id,
             'requester_id': person.owner_id,
             'seal_hash': b'0' * 32,
         }
-        kept |= {'initial': False, 'state': 'waiting', 'created_at': person.clock[0]}
+        kept |= {'no': 2, 'state': 'waiting', 'created_at': person.clock[0]}
         return ReviewAttempt(**kept | values)
 
     ended = {'ended_at': person.clock[0]}
     refused: list[dict[str, Any]] = [
-        {'initial': True, 'state': 'ended', 'end_reason': 'review_held', **ended},
+        {'no': 1, 'state': 'ended', 'end_reason': 'review_held', **ended},
         {'state': 'paused'},
         {'end_reason': 'review_held'},
         {'state': 'completed', 'end_reason': 'review_held', **ended},
@@ -1314,10 +1318,13 @@ async def test_the_database_keeps_one_first_review_and_known_values(
         )
         db.add_all([
             review(),
-            review(state='running'),
-            review(state='completed', **ended),
-            review(state='failed', end_reason='timeout', **ended),
+            review(no=3, state='completed', **ended),
+            review(no=4, state='failed', end_reason='timeout', **ended),
         ])
+    async with isolated_db.begin() as db:
+        await db.execute(
+            update(ReviewAttempt).where(ReviewAttempt.run_id == run_id, ReviewAttempt.no == 2).values(state='running')
+        )
 
 
 async def test_the_database_keeps_a_launch_exit_state_and_its_confirmed_time(

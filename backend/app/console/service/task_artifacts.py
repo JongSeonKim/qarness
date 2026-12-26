@@ -23,9 +23,9 @@ if TYPE_CHECKING:
 
 
 async def _signal(db: AsyncSession, owner_id: UUID, outcome: Outcome, now: datetime) -> Outcome:
-    if outcome.judged is not None:
+    if (judged := outcome.judged) is not None:
         await initial_reviews.ensure_initial_review(
-            db, outcome.judged.run_id, outcome.judged.requester_id, outcome.judged.seal_hash, now=now
+            db, judged.run_id, judged.case_id, judged.round_id, judged.requester_id, judged.seal_hash, now=now
         )
     await task_claims.signal(db, owner_id, outcome.changes, now)
     return outcome

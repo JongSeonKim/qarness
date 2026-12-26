@@ -627,6 +627,7 @@ def upgrade() -> None:
         sa.Column('author_id', sa.Uuid(), sa.ForeignKey('account.id'), nullable=False),
         sa.Column('submitter_kind', sa.Text(), nullable=False),
         sa.Column('origin_round_id', sa.Uuid(), nullable=True),
+        sa.Column('review_attempt_id', sa.Uuid(), nullable=True),
         sa.Column('entity', sa.Text(), nullable=False),
         sa.Column('operation', sa.Text(), nullable=False),
         sa.Column('target_id', sa.Uuid(), nullable=True),
@@ -637,6 +638,12 @@ def upgrade() -> None:
         sa.Column('submitted_at', sa.DateTime(timezone=True), nullable=False),
         sa.Column('state', sa.Text(), nullable=False),
         sa.UniqueConstraint('project_id', 'proposal_key'),
+        sa.UniqueConstraint('review_attempt_id', 'entity', 'target_id', name='uq_proposal_review_target'),
+        sa.CheckConstraint(
+            "(submitter_kind = 'review_agent') = (review_attempt_id IS NOT NULL) "
+            "AND (submitter_kind <> 'review_agent' OR operation = 'update')",
+            name='ck_proposal_review',
+        ),
         sa.CheckConstraint("entity IN ('tc', 'tool')", name='ck_proposal_entity'),
         sa.CheckConstraint("state IN ('pending', 'approved', 'rejected')", name='ck_proposal_state'),
         sa.CheckConstraint(
@@ -685,7 +692,8 @@ def upgrade() -> None:
     op.execute("""
     CREATE TABLE round_case (
       id uuid PRIMARY KEY, project_id uuid NOT NULL, round_id uuid NOT NULL, tc_id uuid NOT NULL,
-      UNIQUE(round_id,tc_id), FOREIGN KEY(project_id,round_id) REFERENCES qa_round(project_id,id),
+      UNIQUE(round_id,tc_id), CONSTRAINT uq_round_case_round UNIQUE(id,round_id),
+      FOREIGN KEY(project_id,round_id) REFERENCES qa_round(project_id,id),
       FOREIGN KEY(project_id,tc_id) REFERENCES tc(project_id,id)
     );
     """)
@@ -787,6 +795,7 @@ def upgrade() -> None:
       snapshot_id uuid NOT NULL REFERENCES snapshot(id), attempt integer NOT NULL, run_tag text NOT NULL UNIQUE,
       requester_id uuid NOT NULL REFERENCES account(id), status text NOT NULL, version integer NOT NULL,
       verdict text, reason text, ended_at timestamptz, UNIQUE(case_id,attempt),
+      CONSTRAINT uq_run_case UNIQUE(id,case_id),
       CONSTRAINT ck_run_numbers CHECK(attempt > 0 AND version > 0),
       CONSTRAINT ck_run_tag CHECK(run_tag ~ '^[a-z0-9]{8}$'),
       CONSTRAINT ck_run_status CHECK(status IN ('waiting','running','recorded','aborted')),
@@ -844,18 +853,68 @@ def upgrade() -> None:
     );
     """)
     op.execute("""
+    CREATE TABLE review_attempt (
+      id uuid PRIMARY KEY, run_id uuid NOT NULL, case_id uuid NOT NULL, round_id uuid NOT NULL, no integer NOT NULL,
+      requester_id uuid NOT NULL REFERENCES account(id), seal_hash bytea NOT NULL,
+      state text NOT NULL, end_reason text, created_at timestamptz NOT NULL, ended_at timestamptz,
+      UNIQUE(run_id,no), UNIQUE(id,run_id), UNIQUE(id,round_id),
+      FOREIGN KEY(run_id,case_id) REFERENCES run(id,case_id),
+      FOREIGN KEY(case_id,round_id) REFERENCES round_case(id,round_id),
+      CONSTRAINT ck_review_attempt_no CHECK(no > 0),
+      CONSTRAINT ck_review_attempt_state CHECK(state IN ('waiting','running','completed','failed','ended')),
+      CONSTRAINT ck_review_attempt_end CHECK(
+        (end_reason IS NOT NULL) = (state IN ('failed','ended'))
+        AND (ended_at IS NOT NULL) = (state IN ('completed','failed','ended'))),
+      CONSTRAINT ck_review_attempt_reason CHECK(
+        CASE state
+          WHEN 'ended' THEN end_reason IN ('review_held','round_finalized','device_replaced')
+          WHEN 'failed' THEN end_reason IN (
+            'start_rejected','not_permitted','grant_lost','config_mismatch','spawn_failed','login_required',
+            'model_mismatch','timeout','output_invalid','evidence_unread','outcome_unknown','worker_error')
+          ELSE end_reason IS NULL END)
+    );
+    """)
+    op.create_foreign_key(
+        'fk_proposal_origin_round',
+        'proposal',
+        'qa_round',
+        ['project_id', 'origin_round_id'],
+        [
+            'project_id',
+            'id',
+        ],
+    )
+    op.create_foreign_key(
+        'fk_proposal_review_round',
+        'proposal',
+        'review_attempt',
+        ['review_attempt_id', 'origin_round_id'],
+        ['id', 'round_id'],
+    )
+    op.execute("""
+    CREATE UNIQUE INDEX uq_review_attempt_open ON review_attempt(run_id) WHERE state IN ('waiting','running');
+    """)
+    op.execute("""
     CREATE TABLE job (
-      id uuid PRIMARY KEY, run_id uuid NOT NULL REFERENCES run(id), owner_id uuid NOT NULL REFERENCES account(id),
-      role text NOT NULL, spec jsonb NOT NULL, spec_fingerprint text NOT NULL,
+      id uuid PRIMARY KEY, run_id uuid NOT NULL REFERENCES run(id), review_attempt_id uuid UNIQUE,
+      owner_id uuid NOT NULL REFERENCES account(id),
+      role text NOT NULL, spec jsonb, spec_fingerprint text,
       queue_no integer NOT NULL, queued_at timestamptz NOT NULL, state text NOT NULL, wait_reason text,
-      UNIQUE(run_id,role), UNIQUE(owner_id,queue_no),
+      UNIQUE(owner_id,queue_no),
+      FOREIGN KEY(review_attempt_id,run_id) REFERENCES review_attempt(id,run_id),
       CONSTRAINT ck_job_role CHECK(role IN ('tc','review')),
+      CONSTRAINT ck_job_review CHECK((role = 'review') = (review_attempt_id IS NOT NULL)),
+      CONSTRAINT ck_job_spec CHECK(
+        (spec IS NULL) = (spec_fingerprint IS NULL) AND (role = 'review' OR spec IS NOT NULL)),
       CONSTRAINT ck_job_fingerprint CHECK(spec_fingerprint ~ '^[0-9a-f]{64}$'),
       CONSTRAINT ck_job_wait_reason CHECK(wait_reason IN (
         'person_limit','exclusive','slot','connection','login','cleanup','not_ready','isolation_not_ready',
         'isolation_unknown','profile_required','provider_disabled','provider_not_installed','role_unsupported',
         'model_unavailable','effort_unsupported'))
     );
+    """)
+    op.execute("""
+    CREATE UNIQUE INDEX uq_job_tc ON job(run_id) WHERE role = 'tc';
     """)
     op.execute("""
     CREATE INDEX ix_job_owner ON job(owner_id,state,queue_no);
@@ -935,9 +994,40 @@ def upgrade() -> None:
       object_key text NOT NULL UNIQUE, bytes bigint NOT NULL, sha256 bytea NOT NULL,
       registered_at timestamptz NOT NULL,
       FOREIGN KEY(run_id,step_id) REFERENCES run_step(run_id,step_id),
-      UNIQUE(run_id,artifact_id),
+      UNIQUE(run_id,artifact_id), CONSTRAINT uq_evidence_run UNIQUE(id,run_id),
       CONSTRAINT ck_evidence_hash CHECK(octet_length(sha256) = 32),
       CONSTRAINT ck_evidence_bytes CHECK(bytes > 0)
+    );
+    """)
+    op.execute("""
+    CREATE TABLE review_profile (
+      review_attempt_id uuid PRIMARY KEY REFERENCES review_attempt(id),
+      owner_id uuid NOT NULL REFERENCES account(id), snapshot jsonb NOT NULL, bound_at timestamptz NOT NULL
+    );
+    """)
+    op.execute("""
+    CREATE TABLE review_result (
+      review_attempt_id uuid PRIMARY KEY REFERENCES review_attempt(id),
+      result text NOT NULL, summary text NOT NULL, steps jsonb NOT NULL,
+      suggested_cause text, cause_rationale text, proposal_outcomes jsonb NOT NULL,
+      CONSTRAINT ck_review_result CHECK(
+        result IN ('confirmed','insufficient_evidence','verdict_mismatch','missing_procedure')),
+      CONSTRAINT ck_review_result_summary CHECK(summary ~ '[^[:space:]]'),
+      CONSTRAINT ck_review_result_steps CHECK(jsonb_typeof(steps) = 'array'),
+      CONSTRAINT ck_review_result_outcomes CHECK(jsonb_typeof(proposal_outcomes) = 'array'),
+      CONSTRAINT ck_review_result_cause CHECK(
+        (suggested_cause IS NULL) = (cause_rationale IS NULL)
+        AND (suggested_cause IS NULL OR suggested_cause IN ('tc_defect','tool_env','agent_run'))
+        AND (cause_rationale IS NULL OR cause_rationale ~ '[^[:space:]]'))
+    );
+    """)
+    op.execute("""
+    CREATE TABLE review_evidence (
+      review_attempt_id uuid, evidence_id uuid, run_id uuid NOT NULL,
+      sent_at timestamptz NOT NULL, read_source text, PRIMARY KEY(review_attempt_id,evidence_id),
+      FOREIGN KEY(review_attempt_id,run_id) REFERENCES review_attempt(id,run_id),
+      FOREIGN KEY(evidence_id,run_id) REFERENCES evidence(id,run_id),
+      CONSTRAINT ck_review_evidence_source CHECK(read_source IN ('provider_event','tool_result'))
     );
     """)
     op.execute("""
@@ -946,20 +1036,6 @@ def upgrade() -> None:
       sealed_at timestamptz NOT NULL,
       CONSTRAINT ck_seal_hash CHECK(octet_length(manifest_hash) = 32)
     );
-    """)
-    op.execute("""
-    CREATE TABLE review_attempt (
-      id uuid PRIMARY KEY, run_id uuid NOT NULL REFERENCES run(id),
-      requester_id uuid NOT NULL REFERENCES account(id), seal_hash bytea NOT NULL, initial boolean NOT NULL,
-      state text NOT NULL, end_reason text, created_at timestamptz NOT NULL, ended_at timestamptz,
-      CONSTRAINT ck_review_attempt_state CHECK(state IN ('waiting','running','completed','failed','ended')),
-      CONSTRAINT ck_review_attempt_end CHECK(
-        (end_reason IS NOT NULL) = (state IN ('failed','ended'))
-        AND (ended_at IS NOT NULL) = (state IN ('completed','failed','ended')))
-    );
-    """)
-    op.execute("""
-    CREATE UNIQUE INDEX uq_review_attempt_initial ON review_attempt(run_id) WHERE initial;
     """)
     op.execute("""
     CREATE TABLE closure (
@@ -1048,7 +1124,11 @@ def downgrade() -> None:
     op.drop_table('request_item')
     op.drop_table('request_replay')
     for table in (
-        'review_attempt',
+        'proposal_decision',
+        'proposal',
+        'review_evidence',
+        'review_result',
+        'review_profile',
         'seal',
         'evidence',
         'artifact',
@@ -1060,6 +1140,7 @@ def downgrade() -> None:
         'occupancy',
         'assignment',
         'job',
+        'review_attempt',
         'run_profile',
         'run_step',
         'inbox_state',
@@ -1080,8 +1161,6 @@ def downgrade() -> None:
         op.drop_table(table)
     op.execute('DROP FUNCTION require_assignee()')
     op.execute('DROP FUNCTION preserve_round()')
-    op.drop_table('proposal_decision')
-    op.drop_table('proposal')
     op.drop_column('project', 'last_tc_no')
     op.drop_column('project', 'sut_targets_version')
     op.drop_table('tc_revision_category')

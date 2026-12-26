@@ -49,6 +49,7 @@ from tests.support.daemon_owner import Owner
 from tests.support.daemon_pairing import example_step
 from tests.support.daemon_person import Person, login_expired, with_pc
 from tests.support.project_locks import ordered_behind_row_lock
+from tests.support.stored_reviews import store_review_attempt
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Coroutine
@@ -290,7 +291,7 @@ async def test_a_review_goes_first_and_then_the_roles_take_turns(
 ) -> None:
     """Nothing queues reviews yet, so rows stand in for them beside the accepted runs."""
     monkeypatch.setattr(app.state, 'review_dispatch_enabled', True)
-    await queued_world(person, project, 2)
+    world = await queued_world(person, project, 2)
     async with isolated_db.begin() as db:
         jobs = list(await db.scalars(select(run_model.Job).order_by(run_model.Job.queue_no)))
         await db.execute(
@@ -307,12 +308,16 @@ async def test_a_review_goes_first_and_then_the_roles_take_turns(
             )
         )
         for number, job in enumerate(jobs, 3):
+            run = await db.get_one(run_model.Run, job.run_id)
+            review = await store_review_attempt(db, run, UUID(world.round_id), now=job.queued_at, state='waiting')
+            assert job.spec is not None
             db.add(
                 run_model.Job(
                     id=uuid4(),
                     run_id=job.run_id,
                     owner_id=job.owner_id,
                     role='review',
+                    review_attempt_id=review.id,
                     spec=job.spec
                     | {
                         'role': 'review',
@@ -510,6 +515,7 @@ _ENDS = {
 async def _queued_as(isolated_db: Factory) -> tuple[int, datetime, dict[str, object]]:
     async with isolated_db() as db:
         job = (await db.scalars(select(run_model.Job))).one()
+        assert job.spec is not None
         return job.queue_no, job.queued_at, job.spec
 
 

@@ -70,6 +70,7 @@ class Evidence(Base):
     __table_args__ = (
         ForeignKeyConstraint(['run_id', 'step_id'], ['run_step.run_id', 'run_step.step_id']),
         UniqueConstraint('run_id', 'artifact_id'),
+        UniqueConstraint('id', 'run_id', name='uq_evidence_run'),
         CheckConstraint('octet_length(sha256) = 32', name='ck_evidence_hash'),
         CheckConstraint('bytes > 0', name='ck_evidence_bytes'),
     )

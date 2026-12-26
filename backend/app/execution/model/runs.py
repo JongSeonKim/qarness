@@ -5,6 +5,7 @@ from sqlalchemy import (
     CheckConstraint,
     DateTime,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     LargeBinary,
     Text,
@@ -36,6 +37,7 @@ class Run(Base):
     __tablename__ = 'run'
     __table_args__ = (
         UniqueConstraint('case_id', 'attempt'),
+        UniqueConstraint('id', 'case_id', name='uq_run_case'),
         CheckConstraint('attempt > 0 AND version > 0', name='ck_run_numbers'),
         CheckConstraint("run_tag ~ '^[a-z0-9]{8}$'", name='ck_run_tag'),
         CheckConstraint("status IN ('waiting','running','recorded','aborted')", name='ck_run_status'),
@@ -112,9 +114,15 @@ class RunProfile(Base):
 class Job(Base):
     __tablename__ = 'job'
     __table_args__ = (
-        UniqueConstraint('run_id', 'role'),
+        ForeignKeyConstraint(['review_attempt_id', 'run_id'], ['review_attempt.id', 'review_attempt.run_id']),
         UniqueConstraint('owner_id', 'queue_no'),
         CheckConstraint("role IN ('tc','review')", name='ck_job_role'),
+        CheckConstraint("(role = 'review') = (review_attempt_id IS NOT NULL)", name='ck_job_review'),
+        CheckConstraint(
+            "(spec IS NULL) = (spec_fingerprint IS NULL) AND (role = 'review' OR spec IS NOT NULL)",
+            name='ck_job_spec',
+        ),
+        Index('uq_job_tc', 'run_id', unique=True, postgresql_where=text("role = 'tc'")),
         CheckConstraint("spec_fingerprint ~ '^[0-9a-f]{64}$'", name='ck_job_fingerprint'),
         CheckConstraint(
             "wait_reason IN ('person_limit','exclusive','slot','connection','login','cleanup','not_ready',"
@@ -128,8 +136,9 @@ class Job(Base):
     run_id: Mapped[UUID] = mapped_column(ForeignKey('run.id'))
     owner_id: Mapped[UUID] = mapped_column(ForeignKey('account.id'))
     role: Mapped[str] = mapped_column(Text)
-    spec: Mapped[dict[str, object]] = mapped_column(JSONB)
-    spec_fingerprint: Mapped[str] = mapped_column(Text)
+    review_attempt_id: Mapped[UUID | None] = mapped_column(unique=True)
+    spec: Mapped[dict[str, object] | None] = mapped_column(JSONB(none_as_null=True))
+    spec_fingerprint: Mapped[str | None] = mapped_column(Text)
     queue_no: Mapped[int]
     queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     state: Mapped[str] = mapped_column(Text)
