@@ -68,7 +68,7 @@ export function RoundAction(props: Props) {
     setOpen(true)
   }
   const lastEmail = row.assignees.at(-1)?.email ?? ''
-  const lastCharacter = Array.from(lastEmail).at(-1) ?? ''
+  const assigneeButtonClass = '-ml-7 align-middle'
   const lockNotice = lock && (
     <span id={id} className="muted">
       {lock}
@@ -101,24 +101,19 @@ export function RoundAction(props: Props) {
               .slice(0, -1)
               .map((a) => a.email)
               .join(', ')}, `}
-          <span className="inline-block max-w-full align-middle">
-            {lastEmail.slice(0, lastEmail.length - lastCharacter.length)}
-            {/* 한 이메일이 줄보다 길어도 마지막 글자와 버튼은 같은 줄에 둔다. */}
-            <span className="inline-flex items-center gap-1 align-middle whitespace-nowrap">
-              {lastCharacter}
-              <IconButton
-                label="담당자 변경"
-                tooltip={disconnected && !lock ? false : undefined}
-                ref={trigger}
-                blocked={!!lock}
-                aria-describedby={lock ? id : undefined}
-                onClick={openEditor}
-                {...(!lock ? offlineButton('ghost') : undefined)}
-              >
-                <Pencil aria-hidden="true" />
-              </IconButton>
-            </span>
-          </span>
+          <span className="pr-8">{lastEmail}</span>
+          <IconButton
+            label="담당자 변경"
+            tooltip={disconnected && !lock ? false : undefined}
+            ref={trigger}
+            blocked={!!lock}
+            aria-describedby={lock ? id : undefined}
+            className={assigneeButtonClass}
+            onClick={openEditor}
+            {...(!lock ? offlineButton('ghost', undefined, assigneeButtonClass) : undefined)}
+          >
+            <Pencil aria-hidden="true" />
+          </IconButton>
           {lock && <> {lockNotice}</>}
         </p>
       )}

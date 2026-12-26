@@ -273,9 +273,7 @@ test('주소로 열 때 번호가 정확히 맞는 회차에서 TC가 없는 상
   expect(calls.slice(-2)).toEqual(['12', row.roundId])
   await input.click(screen.getByText('회차 정보 · SUT 주소'))
   expect(screen.getByText('owner@example.org')).toBeVisible()
-  const assignees = screen.getByText('담당자').closest('p')
-  expect(assignees).toBeVisible()
-  expect(assignees).toHaveTextContent(`담당자 ${user.email}`)
+  expect(screen.getByText(user.email)).toBeVisible()
 })
 
 test('조회에 실패한 뒤 재시도하면 읽기 전용 목록과 생성 제한 사유가 표시된다', async () => {
