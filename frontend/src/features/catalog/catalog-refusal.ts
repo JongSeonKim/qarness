@@ -13,6 +13,12 @@ export function isCatalogAccessDenied(error: unknown) {
   return error instanceof AccountError && (error.code === 'FORBIDDEN' || error.code === 'NOT_FOUND')
 }
 
+export function isMissingCatalogItem(error: unknown, revision?: number) {
+  if (!(error instanceof AccountError)) return false
+  // 저장 버전 조회의 404는 저장 버전 안내를 사용한다.
+  return error.status === 422 || (error.status === 404 && revision === undefined)
+}
+
 export function refusalNotice(error: unknown): Refusal | null {
   if (!(error instanceof AccountError)) return null
   switch (error.code) {

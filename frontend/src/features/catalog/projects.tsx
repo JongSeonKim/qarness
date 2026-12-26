@@ -754,8 +754,10 @@ export function ProjectEditor({
   const nameDirty = !!item && nameDraft !== null && nameDraft !== item.name
   const loading = query.isPending || (blocked && query.isSuccess)
   const title = item?.name ?? '프로젝트 상세'
-  const notFound = failed && query.error instanceof AccountError && query.error.code === 'NOT_FOUND'
-  const generalError = failed && !fatal
+  const notFound =
+    query.error instanceof AccountError &&
+    (query.error.code === 'NOT_FOUND' || (query.error.status === 422 && query.data === undefined))
+  const generalError = failed && !fatal && !notFound
   function retry(event: MouseEvent<HTMLButtonElement>) {
     if (event.detail > 1) return
     void query.refetch({ cancelRefetch: false })

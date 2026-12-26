@@ -10,6 +10,7 @@ import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
 
 import { refusalNotice } from './catalog-refusal'
+import { revisionSearch } from './revision-search'
 
 export type CatalogKind = 'tc' | 'tool'
 
@@ -66,20 +67,53 @@ export function CatalogRefusalNotice({ error }: { error: unknown }) {
   )
 }
 
-export function CatalogMissingDetailNotice({ kind, project }: { kind: CatalogKind; project: string }) {
+export function CatalogListLink({
+  kind,
+  project,
+  itemId,
+  missing = false,
+}: {
+  kind: CatalogKind
+  project: string
+  itemId: string
+  missing?: boolean
+}) {
+  const label = missing ? '목록으로' : kind === 'tc' ? 'TC 목록' : 'Tool 목록'
+  return (
+    <Button
+      asChild
+      variant={missing ? 'default' : 'link'}
+      className={missing ? 'no-underline hover:no-underline' : undefined}
+    >
+      {kind === 'tc' ? (
+        <Link to="/tcs" search={(prev) => ({ ...revisionSearch(prev), project })} state={{ catalogFocus: itemId }}>
+          {label}
+        </Link>
+      ) : (
+        <Link to="/tools" search={{ project }}>
+          {label}
+        </Link>
+      )}
+    </Button>
+  )
+}
+
+export function CatalogMissingDetailNotice({
+  kind,
+  project,
+  itemId,
+}: {
+  kind: CatalogKind
+  project: string
+  itemId: string
+}) {
   return (
     <EmptyNotice
       icon={InboxIcon}
       title={kind === 'tc' ? 'TC를 찾을 수 없습니다' : 'Tool을 찾을 수 없습니다'}
       role="alert"
       bordered={false}
-      action={
-        <Button asChild className="no-underline hover:no-underline">
-          <Link to={kind === 'tc' ? '/tcs' : '/tools'} search={{ project }}>
-            목록으로
-          </Link>
-        </Button>
-      }
+      action={<CatalogListLink kind={kind} project={project} itemId={itemId} missing />}
     />
   )
 }

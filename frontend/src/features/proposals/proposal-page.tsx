@@ -27,6 +27,7 @@ import { comparisonCategories, hasToolReferences, proposalComparison } from './p
 import {
   entityLabels,
   proposalError,
+  proposalNotFound,
   proposalTargetId,
   proposalTargetText,
   stateBadgeVariants,
@@ -780,7 +781,9 @@ export function ProposalPage({
     revealInMain(target)
   }, [row?.decidedByEmail])
 
-  const missing = proposal.error instanceof AccountError && proposal.error.code === 'NOT_FOUND'
+  const missing =
+    proposal.error instanceof AccountError &&
+    (proposal.error.code === 'NOT_FOUND' || (proposal.error.status === 422 && proposal.data === undefined))
   return (
     <section className="stack flex-1">
       <div className="flex h-8 min-w-0 items-center justify-between gap-3">
@@ -802,7 +805,7 @@ export function ProposalPage({
       {proposal.isError &&
         !refreshFailed &&
         (missing ? (
-          <EmptyNotice icon={Inbox} title={proposalError(proposal.error)} role="alert" bordered={false} />
+          <EmptyNotice icon={Inbox} title={proposalNotFound} role="alert" bordered={false} />
         ) : (
           <p role="alert">{proposalError(proposal.error)}</p>
         ))}

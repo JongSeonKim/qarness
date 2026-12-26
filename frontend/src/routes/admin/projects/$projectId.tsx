@@ -12,7 +12,13 @@ export const Route = createFileRoute('/admin/projects/$projectId')({
     } = useSession()
     const { projectId } = Route.useParams()
     if (data?.state !== 'full') return null
-    if (!data.user.isAdmin) return <AccessDenied adminOnly />
+    if (!data.user.isAdmin)
+      return (
+        <section className="stack">
+          <h1>프로젝트</h1>
+          <AccessDenied />
+        </section>
+      )
     return (
       <ProjectEditor
         key={`${data.user.id}:${projectId}`}

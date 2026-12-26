@@ -20,8 +20,8 @@ import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectVa
 
 import { CaseHistoryCard } from './case-history'
 import { CatalogEditLookup, CatalogProjectPage, type CatalogProjectProps } from './catalog-edit-page'
-import { type CatalogKind, CatalogMissingDetailNotice } from './catalog-notice'
-import { isCatalogAccessDenied } from './catalog-refusal'
+import { type CatalogKind, CatalogListLink, CatalogMissingDetailNotice } from './catalog-notice'
+import { isCatalogAccessDenied, isMissingCatalogItem } from './catalog-refusal'
 import {
   clearRevisionTransition,
   type RevisionTransitionRef,
@@ -34,13 +34,6 @@ interface DetailPageProps extends CatalogProjectProps {
   revision: number | undefined
   from: number | undefined
   to: number | undefined
-}
-
-function missingDetailNotice(error: unknown, kind: CatalogKind, project: string, revision?: number) {
-  if (!(error instanceof AccountError)) return null
-  // 저장 버전 조회의 404는 저장 버전 안내를 사용한다.
-  if (error.status !== 422 && (error.status !== 404 || revision !== undefined)) return null
-  return <CatalogMissingDetailNotice kind={kind} project={project} />
 }
 
 export function CaseDetailPage({
@@ -106,7 +99,11 @@ function CaseDetailQuery({
       queryKey={options.queryKey}
       query={selected}
       item={selected.data}
-      renderMissing={(error) => missingDetailNotice(error, 'tc', project.key, revision)}
+      renderMissing={(error) =>
+        isMissingCatalogItem(error, revision) ? (
+          <CatalogMissingDetailNotice kind="tc" project={project.key} itemId={caseId} />
+        ) : null
+      }
       renderForm={(current) => (
         <CaseDetail
           key={`${current.id}:${current.revision}`}
@@ -186,7 +183,11 @@ function ToolDetailQuery({
       queryKey={options.queryKey}
       query={selected}
       item={selected.data}
-      renderMissing={(error) => missingDetailNotice(error, 'tool', project.key, revision)}
+      renderMissing={(error) =>
+        isMissingCatalogItem(error, revision) ? (
+          <CatalogMissingDetailNotice kind="tool" project={project.key} itemId={toolId} />
+        ) : null
+      }
       renderForm={(current) => (
         <ToolDetail
           key={`${current.id}:${current.revision}`}
@@ -226,31 +227,15 @@ function DetailHeader({ kind, project, itemId }: { kind: CatalogKind; project: P
   return (
     <div className="flex h-8 min-w-0 items-center justify-between gap-3">
       <div className="flex min-w-0 items-center gap-3">
-        {kind === 'tc' ? (
-          <Button variant="link" asChild>
-            <Link
-              to="/tcs"
-              search={(prev) => ({ ...revisionSearch(prev), project: project.key })}
-              state={{ catalogFocus: itemId }}
-            >
-              TC 목록
-            </Link>
-          </Button>
-        ) : (
-          <>
-            <Button variant="link" asChild>
-              <Link to="/tools" search={{ project: project.key }}>
-                Tool 목록
-              </Link>
-            </Button>
-            <Link
-              to="/proposals"
-              search={{ project: project.id, targetId: itemId }}
-              className="text-link text-sm leading-5 underline underline-offset-4"
-            >
-              이 항목 제안
-            </Link>
-          </>
+        <CatalogListLink kind={kind} project={project.key} itemId={itemId} />
+        {kind === 'tool' && (
+          <Link
+            to="/proposals"
+            search={{ project: project.id, targetId: itemId }}
+            className="text-link text-sm leading-5 underline underline-offset-4"
+          >
+            이 항목 제안
+          </Link>
         )}
       </div>
       {kind === 'tc' ? (

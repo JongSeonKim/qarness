@@ -37,7 +37,7 @@ import {
   EditLoadingNotice,
 } from '@/features/catalog/catalog-edit-page'
 import { BaseRevision, CatalogForm } from '@/features/catalog/catalog-form'
-import { refusalNotice } from '@/features/catalog/catalog-refusal'
+import { isMissingCatalogItem, refusalNotice } from '@/features/catalog/catalog-refusal'
 import { MarkdownField } from '@/features/catalog/markdown-field'
 import { StepEditor, type StepEditorHandle } from '@/features/catalog/step-editor'
 import { Alert } from '@/ui/alert'
@@ -50,7 +50,7 @@ import { SectionCard } from '@/ui/section-card'
 import { TagPicker } from '@/ui/tag-picker'
 
 import { type CaseDraft, CaseDraftContext } from './case-draft'
-import { CatalogRefusalNotice } from './catalog-notice'
+import { CatalogMissingDetailNotice, CatalogRefusalNotice } from './catalog-notice'
 const MAX_CATEGORIES = 10
 const CREATE_REPLAY_NOTICE = 'tc-create-replay'
 
@@ -703,6 +703,11 @@ function CaseEditQuery({
       query={selected}
       item={selected.data}
       keepInput
+      renderMissing={(error) =>
+        selected.data === undefined && isMissingCatalogItem(error) ? (
+          <CatalogMissingDetailNotice kind="tc" project={project.key} itemId={itemId} />
+        ) : null
+      }
       renderForm={(current, withheld) => (
         <CaseForm
           key={current.id}

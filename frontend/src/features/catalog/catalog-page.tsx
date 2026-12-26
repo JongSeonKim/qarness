@@ -215,6 +215,21 @@ function CatalogItems({
     )
   }
 
+  const searchField = (
+    <label className="w-[256px] max-w-full">
+      {kind === 'tc' ? '이름 · 키 검색' : '이름 또는 용도 검색'}
+      <Input
+        ref={searchInputRef}
+        value={query}
+        onChange={(event) => changeQuery(event.target.value)}
+        onCompositionStart={() => {
+          composing.current = true
+        }}
+        onCompositionEnd={endComposition}
+      />
+    </label>
+  )
+
   let content: ReactNode
   if (refusal) {
     content = <CatalogRefusalNotice error={active.error} />
@@ -226,33 +241,25 @@ function CatalogItems({
     content = <CatalogLoadingNotice />
   } else if (active.data.length === 0) {
     content = (
-      <EmptyNotice
-        icon={InboxIcon}
-        title={kind === 'tc' ? '이 프로젝트에 TC가 없습니다.' : '등록된 Tool이 없습니다'}
-        description={
-          kind === 'tc'
-            ? '계정 설정에서 작성 키를 발급하면 작성 Agent의 제안을 받을 수 있습니다.'
-            : 'TC에서 참조할 Tool을 등록하세요.'
-        }
-        action={createLink()}
-      />
+      <>
+        {kind === 'tc' && <div className="flex min-h-[60px] flex-wrap items-end gap-3">{searchField}</div>}
+        <EmptyNotice
+          icon={InboxIcon}
+          title={kind === 'tc' ? '이 프로젝트에 TC가 없습니다.' : '등록된 Tool이 없습니다'}
+          description={
+            kind === 'tc'
+              ? '계정 설정에서 작성 키를 발급하면 작성 Agent의 제안을 받을 수 있습니다.'
+              : 'TC에서 참조할 Tool을 등록하세요.'
+          }
+          action={createLink()}
+        />
+      </>
     )
   } else {
     content = (
       <>
         <div className="flex min-h-[60px] flex-wrap items-end gap-3">
-          <label className="w-[256px] max-w-full">
-            {kind === 'tc' ? '이름 · 키 검색' : '이름 또는 용도 검색'}
-            <Input
-              ref={searchInputRef}
-              value={query}
-              onChange={(event) => changeQuery(event.target.value)}
-              onCompositionStart={() => {
-                composing.current = true
-              }}
-              onCompositionEnd={endComposition}
-            />
-          </label>
+          {searchField}
           {kind === 'tc' && (
             <div ref={categoryFieldRef} className="w-[156px] max-w-full">
               <CategoryFilter
