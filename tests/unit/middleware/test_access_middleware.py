@@ -12,7 +12,6 @@ pytestmark = pytest.mark.unit
 
 
 async def test_access_log_records_only_the_request_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the query string out of access records while logging the request path."""
     debug = Mock()
     monkeypatch.setattr(access_middleware.log, 'debug', debug)
 

@@ -26,7 +26,6 @@ pytestmark = pytest.mark.integration
 async def test_reused_console_app_isolates_each_client_scope(
     worker_console_app: WorkerConsoleApp, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Reuse routing while refreshing app state, overrides, middleware instances and schema cache."""
     ready = AsyncMock(return_value=EntryState.READY)
     origin_check = RequireOrigin.dependency
     assert origin_check is not None
@@ -62,7 +61,6 @@ async def test_reused_console_app_isolates_each_client_scope(
 async def test_reused_evidence_client_cannot_mutate_the_shared_bucket(
     worker_console_app: WorkerConsoleApp, worker_evidence_client: S3Client
 ) -> None:
-    """Read the real marker on both sides of a scope and refuse writes before they reach storage."""
     config = registrar.settings
     with worker_console_app.borrow() as first:
         assert first.state.evidence_client is worker_evidence_client
@@ -81,7 +79,6 @@ async def test_reused_evidence_client_cannot_mutate_the_shared_bucket(
 
 
 async def test_integration_password_hash_uses_lightweight_argon2() -> None:
-    """Exercise actual Argon2 hashing and verification with the integration-only profile."""
     value = 'Fixture password 7'
     encoded = await passwords.hash_password(value)
     params = extract_parameters(encoded)

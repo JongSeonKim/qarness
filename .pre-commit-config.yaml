@@ -52,19 +52,11 @@ repos:
         entry: uv run ruff check --fix --unsafe-fixes
         language: system
         types: [python]
-        exclude: ^tests/
 
       - id: ruff-format
         name: ruff-format
         entry: uv run ruff format
         language: system
-        types: [python]
-
-      - id: ruff-test-docstrings
-        name: ruff-test-docstrings (enforce test docstrings via D103)
-        entry: uv run ruff check --fix --unsafe-fixes --extend-select D103
-        language: system
-        files: ^tests/
         types: [python]
 
       - id: lint-imports

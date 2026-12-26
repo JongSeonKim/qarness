@@ -1,5 +1,3 @@
-"""Signing in again with a PC that is already connected: the proof of the PC and the approval nobody is asked for."""
-
 import asyncio
 
 from datetime import datetime, timedelta
@@ -94,7 +92,6 @@ async def _prepare(
     login_method: str = 'browser',
     device_epoch: int = _EPOCH,
 ) -> httpx.Response:
-    """Send what a PC with a stored registration sends; a register or replace carries no registration."""
     payload = prepare_payload(observed_at=clock[0], intent=intent, login_method=login_method)
     if intent == 'resume':
         payload['known_registration'] = {
@@ -109,7 +106,6 @@ async def _prepare(
 async def _open(
     client: httpx.AsyncClient, headers: dict[str, str], request_id: str, login_method: str = 'browser'
 ) -> None:
-    """Take the step that lets the person read the request."""
     if login_method == 'browser':
         assert (await authorize(client, request_id)).status_code == 303
         return
@@ -171,7 +167,6 @@ async def test_prepare_proves_the_pc_without_telling_whether_it_did(
     sent: str,
     proven: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
 ) -> None:
-    """Keep only whether the credential of the registration to resume came, and answer every prepare alike."""
     state: dict[str, Any] = {}
     if sent == 'current_expired':
         state = {'credential_expires_at': START - timedelta(seconds=1)}
@@ -207,7 +202,6 @@ async def test_only_a_proven_browser_resume_is_approved_without_asking(
     registration: str,
     expected: bool,  # ruff:ignore[boolean-type-hint-positional-argument]
 ) -> None:
-    """Tell the screen to skip the confirmation only where an approval nobody confirmed is also accepted."""
     await _connected_pc(isolated_db, administrator)
     headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
@@ -240,7 +234,6 @@ async def test_only_a_proven_browser_resume_is_approved_without_asking(
         assert_contract_error(response, 409, 'REGISTRATION_CONFLICT')
         assert await _pairing_values(isolated_db, request_id) == before
         assert await _view(client, headers, request_id) == view
-        # Where the screen asks, the person's own approval still goes through.
         if view['phase'] == 'awaiting_approval':
             confirmed = await approve(client, headers, request_id, _EPOCH)
             assert confirmed.status_code == 200, confirmed.text
@@ -252,7 +245,6 @@ async def test_a_disconnect_while_the_automatic_approval_waits_refuses_it(
     clock: list[datetime],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Judge the registration again under the owner lock and leave it and the request as they are."""
     await _connected_pc(isolated_db, administrator)
     headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
@@ -289,7 +281,6 @@ async def test_the_credential_shown_at_prepare_is_neither_kept_nor_echoed(
     clock: list[datetime],
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Sign in again and find the credential in no row, audit record, log line, address or answer."""
     await _connected_pc(isolated_db, administrator)
     headers = await issue_session_headers(isolated_db, administrator)
     lines: list[str] = []
@@ -343,7 +334,6 @@ async def test_the_environment_says_why_the_pc_must_be_looked_at_again(
     connection: str,
     reason: str | None,
 ) -> None:
-    """Send the reason only with reconnect_required, the expired credential first."""
     await _connected_pc(
         isolated_db,
         administrator,
@@ -366,7 +356,6 @@ async def test_the_environment_says_why_the_pc_must_be_looked_at_again(
 async def test_the_approval_flag_must_be_a_boolean(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], automatic: object
 ) -> None:
-    """Refuse a flag that could read as a confirmation the person never gave."""
     headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         response = await client.post(

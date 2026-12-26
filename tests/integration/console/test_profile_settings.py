@@ -49,7 +49,6 @@ _ADDED = {'name': 'smoke', 'provider': 'codex', 'model': 'mock-exec', 'reasoning
 
 @pytest.fixture
 def app(worker_console_app: WorkerConsoleApp) -> Generator[FastAPI]:
-    """Serve both the console and the PC endpoints from one borrowed app."""
     with worker_console_app.borrow() as borrowed:
         yield borrowed
 
@@ -58,7 +57,6 @@ def app(worker_console_app: WorkerConsoleApp) -> Generator[FastAPI]:
 async def person(
     app: FastAPI, isolated_db: async_sessionmaker[AsyncSession], administrator: UUID, clock: list[datetime]
 ) -> AsyncGenerator[Person]:
-    """The administrator with one registered PC that has not connected yet."""
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
         yield await with_pc(client, isolated_db, administrator, clock)
 
@@ -70,12 +68,10 @@ async def _other_account(person: Person) -> UUID:
 
 @pytest.fixture
 def review_enabled(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Open AI review on this deployment."""
     monkeypatch.setattr(app.state, 'review_dispatch_enabled', True)
 
 
 async def test_the_first_save_makes_the_default_runnable_and_completes_setup_once(person: Person) -> None:
-    """Commit the value, one audit record and one signal, and keep the first completion time."""
     await person.connect()
     assert (await person.view())['tcExecution'] == {'state': 'blocked', 'reason': 'tc_unset'}
     signals, _ = await person.recorded()
@@ -102,7 +98,6 @@ async def test_the_first_save_makes_the_default_runnable_and_completes_setup_onc
         )
         assert record.details == {'actorRole': 'admin'}
 
-    # Losing support and regaining it later neither clears nor moves the record.
     person.clock[0] += timedelta(seconds=10)
     await person.report(login_expired('claude'))
     assert (await person.view())['setupCompletedAt'] == completed
@@ -113,7 +108,6 @@ async def test_the_first_save_makes_the_default_runnable_and_completes_setup_onc
 
 @pytest.mark.usefixtures('review_enabled')
 async def test_setup_can_first_complete_when_a_heartbeat_arrives(person: Person) -> None:
-    """With review open, ask for both defaults, and record the moment a later report supports them."""
     await person.connect()
     assert (await person.save_default('tc_default', _SETTINGS)).status_code == 200
     assert (await person.view())['setupCompletedAt'] is None
@@ -134,7 +128,6 @@ async def test_setup_can_first_complete_when_a_heartbeat_arrives(person: Person)
 
 
 async def test_two_saves_of_the_same_revision_apply_only_one(person: Person) -> None:
-    """Serialize concurrent first saves so that the loser changes and records nothing."""
     await person.connect()
     profile_id = (await person.profile('tc_default'))['profileId']
     signals, _ = await person.recorded()
@@ -152,7 +145,6 @@ async def test_two_saves_of_the_same_revision_apply_only_one(person: Person) -> 
 
 
 async def test_a_resent_request_gets_the_first_answer(person: Person) -> None:
-    """Answer the same key and body from storage, and refuse the key for anything else."""
     await person.connect()
     created = await asyncio.gather(person.create(_ADDED, key='add-1'), person.create(_ADDED, key='add-1'))
     assert [response.status_code for response in created] == [201, 201]
@@ -176,7 +168,6 @@ async def test_a_resent_request_gets_the_first_answer(person: Person) -> None:
 
 
 async def test_an_added_profile_is_named_once_and_hidden_when_archived(person: Person) -> None:
-    """Keep names unique among live added profiles, and free the name of an archived one."""
     await person.connect()
     profile_id = (await person.create(_ADDED)).json()['profileId']
     shown = await person.profile('custom')
@@ -206,7 +197,6 @@ async def test_an_added_profile_is_named_once_and_hidden_when_archived(person: P
 async def test_revisions_follow_the_contract_table(
     person: Person, kind: str, stored: int, expected: int, outcome: int | str
 ) -> None:
-    """Check the revision on every write, the first one included."""
     await person.connect()
     value = {'tc_default': _SETTINGS, 'review_default': _REVIEW_SETTINGS, 'custom': _ADDED}[kind]
     if kind == 'custom':
@@ -234,11 +224,9 @@ def _without_default_effort(body: dict[str, Any]) -> None:
 @pytest.mark.parametrize(
     ('edit', 'value', 'status', 'code'),
     [
-        # A model reported for the other role only is not a candidate for this default.
         (None, _SETTINGS | {'model': 'mock-review'}, 422, 'INVALID_MODEL'),
         (None, _SETTINGS | {'reasoningEffort': 'max'}, 422, 'INVALID_PAYLOAD'),
         (_without_default_effort, _SETTINGS, 422, 'INVALID_EFFORT'),
-        # A built-in profile takes its settings only, and no value can be cleared.
         (None, _SETTINGS | {'name': 'renamed'}, 422, 'INVALID_PAYLOAD'),
         (None, _SETTINGS | {'model': None}, 422, 'INVALID_PAYLOAD'),
     ],
@@ -246,7 +234,6 @@ def _without_default_effort(body: dict[str, Any]) -> None:
 async def test_a_value_the_pc_does_not_offer_is_refused(
     person: Person, edit: Edit | None, value: dict[str, Any], status: int, code: str
 ) -> None:
-    """Refuse a value the contract table leaves out, and store nothing."""
     await person.connect(*([edit] if edit is not None else []))
     profile_id = (await person.profile('tc_default'))['profileId']
     before = (await person.stored(), await person.recorded())
@@ -269,7 +256,6 @@ async def test_a_value_the_pc_does_not_offer_is_refused(
 async def test_every_write_requires_the_current_connected_pc(
     person: Person, body: dict[str, Any], silence: int, code: str
 ) -> None:
-    """Refuse all four operations for another generation or a PC that is not connected."""
     await person.connect()
     added = (await person.create(_ADDED)).json()['profileId']
     default = (await person.profile('tc_default'))['profileId']
@@ -289,7 +275,6 @@ async def test_every_write_requires_the_current_connected_pc(
 
 
 async def test_only_the_person_changes_their_own_settings(person: Person) -> None:
-    """Refuse other credentials, other people's profiles and requests without the write checks."""
     await person.connect()
     other = await _other_account(person)
     async with person.sessions() as db:
@@ -326,7 +311,6 @@ async def test_only_the_person_changes_their_own_settings(person: Person) -> Non
 async def test_switching_off_compares_the_confirmed_defaults(
     person: Person, current: list[str], confirmed: list[str] | None, outcome: str
 ) -> None:
-    """Recompute which defaults use the provider and refuse a confirmation that saw something else."""
     await person.connect()
     for role, kind, model in (('tc', 'tc_default', 'mock-exec'), ('review', 'review_default', 'mock-review')):
         provider = 'codex' if role in current else 'claude'
@@ -347,7 +331,6 @@ async def test_switching_off_compares_the_confirmed_defaults(
 async def test_only_saved_defaults_of_the_provider_are_affected(
     person: Person, provider: str, tc_saved: str | None, review_saved: str | None, affected: list[str]
 ) -> None:
-    """Ask to confirm only the saved defaults that use the provider."""
     await person.connect()
     for kind, saved, model in (
         ('tc_default', tc_saved, 'mock-exec'),
@@ -363,7 +346,6 @@ async def test_only_saved_defaults_of_the_provider_are_affected(
 
 
 async def test_a_switched_off_provider_keeps_the_saved_values(person: Person) -> None:
-    """Block new runs and saves for the provider while its profiles stay as they were."""
     await person.connect()
     assert (await person.save_default('tc_default', _SETTINGS)).status_code == 200
     signals, audits = await person.recorded()
@@ -382,12 +364,10 @@ async def test_a_switched_off_provider_keeps_the_saved_values(person: Person) ->
     assert_contract_error(await person.switch('claude', 0, enabled=True), 409, 'STALE_REVISION')
     response = await person.switch('claude', 1, enabled=True, acknowledgedDefaults=[])
     assert_contract_error(response, 422, 'INVALID_PAYLOAD')
-    # Moving the default to a provider that is on remains possible.
     assert (await person.save(profile_id, 1, _SETTINGS | {'provider': 'codex'})).status_code == 200
 
 
 async def test_a_provider_switched_back_on_is_judged_by_its_latest_report(person: Person) -> None:
-    """Use a report under 60 seconds old at once, even one made before the switch, and no older one."""
     await person.connect()
     assert (await person.save_default('tc_default', _SETTINGS)).status_code == 200
     profile_id = (await person.profile('tc_default'))['profileId']
@@ -414,7 +394,6 @@ async def test_a_provider_switched_back_on_is_judged_by_its_latest_report(person
 
 
 async def test_a_memo_stays_out_of_the_audit_and_replay_records(person: Person) -> None:
-    """Keep the memo out of the audit record, the change signal and the stored answer."""
     await person.connect()
     assert (await person.create(_ADDED)).status_code == 201
     async with person.sessions() as db:
@@ -428,7 +407,6 @@ _REFUSALS = {'WRONG_OWNER': 403, 'NOT_FOUND': 404, 'INVALID_PAYLOAD': 422, 'INVA
 
 
 async def _lose_support(person: Person, change: dict[str, Any], provider: str) -> None:
-    """Put the provider or the PC into the state the row describes, after anything it needed was saved."""
     if change.get('enabled') is False:
         assert (await person.switch(provider, 0, enabled=False)).status_code == 204
     if change.get('installed') is False:
@@ -445,7 +423,6 @@ async def _lose_support(person: Person, change: dict[str, Any], provider: str) -
     async with person.sessions.begin() as db:
         if change.get('compatible') is False:
             (await db.get_one(DaemonRegistration, (person.owner_id, 8))).update_reason = 'capability'
-        # Another PC has been approved since the screen was read.
         if change.get('wrong_generation'):
             (await db.get_one(DaemonOwner, person.owner_id)).last_epoch = 9
 
@@ -508,9 +485,7 @@ def _assert_nothing_new(response: httpx.Response, outcome: str, first: httpx.Res
 async def test_personal_settings_writes_follow_the_contract_table(
     person: Person, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], outcome: str
 ) -> None:
-    """Apply, repeat or refuse a write as the table says, keeping nothing of a refused one."""
     operation = change.get('operation', 'update')
-    # Only an added profile has a name, and only an added profile can be archived.
     kind = change.get('kind', 'custom' if change.get('name_taken') or operation == 'archive' else 'tc_default')
     value: dict[str, Any] = {'tc_default': _SETTINGS, 'review_default': _REVIEW_SETTINGS, 'custom': _ADDED}[kind]
     provider = value['provider']
@@ -558,7 +533,6 @@ async def test_personal_settings_writes_follow_the_contract_table(
 async def test_a_key_belongs_to_one_settings_request_of_one_account(
     person: Person, owner: str, store: str, operation: str, target: str | None, key: str, body: str, outcome: str
 ) -> None:
-    """Repeat only the same account's same request; other accounts and other kinds of work keep their own keys."""
     assert _TABLES['settings_replay']['first'] == ['A', 'settings', 'update', 'P1', 'K1', 'b1']
     await person.connect()
     profiles = {
@@ -612,7 +586,6 @@ async def test_a_key_belongs_to_one_settings_request_of_one_account(
 async def test_settings_writes_are_audited_as_the_contract_table_says(
     person: Person, monkeypatch: pytest.MonkeyPatch, operation: str, result: str, event: str | None, subject: str | None
 ) -> None:
-    """Record one event about the account for each applied write, and none for a repeat or a refusal."""
     await person.connect()
     profile_id = (await person.profile('tc_default'))['profileId']
     added = (await person.create(_ADDED)).json()['profileId'] if operation == 'archive' else None
@@ -649,7 +622,6 @@ async def test_settings_writes_are_audited_as_the_contract_table_says(
 async def test_a_role_the_provider_does_not_support_takes_no_candidates(
     person: Person, kind: str, tc: str, review: str, model_roles: list[str], outcome: str
 ) -> None:
-    """Save only a model for a role the provider can serve, and show what each model reports unchanged."""
     daemon_roles = {'tc': 'exec', 'review': 'review'}
 
     def edit(body: dict[str, Any]) -> None:
@@ -681,7 +653,6 @@ async def test_a_role_the_provider_does_not_support_takes_no_candidates(
 async def test_the_view_says_review_is_held_and_a_changed_setting_is_signalled_once(
     person: Person, app: FastAPI, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Report the deployment's setting with or without a PC, and signal a restart that changed it once."""
     other = await _other_account(person)
     without_pc = await issue_session_headers(person.sessions, other)
     await person.connect()

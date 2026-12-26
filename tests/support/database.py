@@ -1,5 +1,3 @@
-"""Create, clone, and drop the test run's PostgreSQL databases."""
-
 import asyncio
 import os
 import re
@@ -35,7 +33,6 @@ _BASELINE_TABLES = frozenset({
 
 
 def reset_statement(connection: Connection) -> Delete:
-    """Build one PostgreSQL statement to empty every table outside the immutable baseline."""
     names = set(inspect(connection).get_table_names(schema='public')) - _BASELINE_TABLES
     deletes = [delete(table(name, schema='public')) for name in sorted(names)]
     return deletes[-1].add_cte(*(statement.cte() for statement in deletes[:-1]))
@@ -48,7 +45,6 @@ class WorkerConnections:
 
 
 def configure_worker_pool(engine: AsyncEngine) -> WorkerConnections:
-    """Reset returned PostgreSQL sessions and track any test connections left open."""
     connections = WorkerConnections()
 
     @event.listens_for(engine.sync_engine, 'do_connect')
@@ -89,8 +85,6 @@ def configure_worker_pool(engine: AsyncEngine) -> WorkerConnections:
 
 
 async def dispose_with_open_connections(engine: AsyncEngine, connections: WorkerConnections) -> None:
-    """Close both the idle pool and any sessions the test left open."""
-
     def invalidate_leftovers(_engine: Engine) -> None:
         for entry in tuple(connections.checked_out):
             entry.invalidate()
@@ -115,7 +109,6 @@ def _run_db_prefix() -> str:
 
 
 def _require_test_database(name: str) -> str:
-    """Refuse DDL on any database outside this run's test namespace."""
     prefix = _run_db_prefix()
     if len(name) > 63 or not re.fullmatch(rf'{prefix}(_[a-zA-Z0-9_]+)?', name):
         msg = f'refusing to touch non-test database {name!r}'
@@ -141,7 +134,6 @@ def _server_engine() -> AsyncEngine:
 
 
 def engine_for(name: str) -> AsyncEngine:
-    """Create an engine with the test pool for the named database."""
     from backend.database.db import create_database_async_engine
 
     url = _test_database_url()
@@ -159,19 +151,16 @@ async def _terminate_connections(conn: AsyncConnection, name: str) -> None:
 
 
 def process_db_name() -> str:
-    """The database this pytest process (an xdist worker, or the only process) tests against."""
     from backend.database.db import create_database_url
 
     return str(create_database_url(unittest=True).database)
 
 
 def template_db_name() -> str:
-    """Resolve the run's template name without changing the process's worker suffix."""
     return f'{_run_db_prefix()}_template'
 
 
 async def drop_database(name: str) -> None:
-    """Disconnect clients and drop a database within this test run's namespace."""
     quoted = _require_test_database(name)
     engine = _server_engine()
     try:
@@ -183,7 +172,6 @@ async def drop_database(name: str) -> None:
 
 
 async def clone_template(name: str) -> None:
-    """Create ``name`` as a fresh copy of the migrated template, replacing any leftover."""
     quoted = _require_test_database(name)
     template = template_db_name()
     quoted_template = _require_test_database(template)
@@ -202,7 +190,6 @@ async def clone_template(name: str) -> None:
 
 
 async def create_database(name: str) -> None:
-    """Create a pristine database from template0, replacing any leftover."""
     quoted = _require_test_database(name)
     await drop_database(name)
     engine = _server_engine()
@@ -214,7 +201,6 @@ async def create_database(name: str) -> None:
 
 
 def migrate(name: str) -> None:
-    """Upgrade the named test database and check that head matches the models."""
     from alembic import command
     from alembic.config import Config
 
@@ -238,7 +224,6 @@ def migrate(name: str) -> None:
 
 
 def build_template() -> None:
-    """Create an empty template database and upgrade it to the Alembic head."""
     name = template_db_name()
     try:
         with setup_phase('PostgreSQL template creation'):

@@ -1,5 +1,3 @@
-"""Cancel a waiting attempt or stop a running one, with replay, notifications and races."""
-
 import asyncio
 import hashlib
 
@@ -124,7 +122,6 @@ def _cancel_reply(frame: dict[str, Any]) -> dict[str, Any]:
 async def test_cancelling_a_waiting_run_ends_it_and_keeps_the_offer_open(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """End a waiting run at once while keeping its open offer for the PC."""
     _world, given = await given_offer(person, project)
     run_id = given['attempt_id']
     before = await project_signals(isolated_db)
@@ -192,7 +189,6 @@ async def test_cancelling_a_waiting_run_ends_it_and_keeps_the_offer_open(
 async def test_cancelling_a_run_that_has_no_offer_releases_nothing(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Cancel a queued run that has no offer without touching any PC or slot."""
     await queued_world(person, project)
     [run_id] = await _runs(isolated_db)
 
@@ -208,7 +204,6 @@ async def test_cancelling_a_run_that_has_no_offer_releases_nothing(
 async def test_a_running_run_can_be_stopped_once_with_a_reason(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Store one stop request with its reason, replay it, and refuse another."""
     _world, given = await granted_run(person, project)
     run_id = given['attempt_id']
     before_signals = await project_signals(isolated_db)
@@ -265,7 +260,6 @@ async def test_a_running_run_can_be_stopped_once_with_a_reason(
 async def test_action_bodies_are_validated_before_they_change_anything(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Reject malformed bodies, attempt numbers and idempotency keys with 422."""
     _, given = await granted_run(person, project)
     run_id = given['attempt_id']
     for response in (
@@ -302,7 +296,6 @@ async def test_action_bodies_are_validated_before_they_change_anything(
 async def test_action_reasons_are_saved_optional_and_keep_written_text(
     person: Person, project: UUID, isolated_db: Factory, body: dict[str, Any], stored: str | None
 ) -> None:
-    """Accept every reason form, keep a written sentence as sent, and show who stopped the run without one."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
     response = await person.client.post(
@@ -321,7 +314,6 @@ async def test_action_reasons_are_saved_optional_and_keep_written_text(
 
 
 async def test_action_reason_forms_replay_as_one_request(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Treat omitted, null and blank reasons as the same request and refuse another sentence under the key."""
     _, given = await granted_run(person, project)
     run_id = given['attempt_id']
     empty = [body for body, stored in ACTIONS['action_reasons'] if stored is None]
@@ -341,7 +333,6 @@ async def test_action_reason_forms_replay_as_one_request(person: Person, project
 async def test_a_stopping_progress_and_result_end_a_stopped_run_as_human_stop(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Receive stopping progress, then end a stopped run as human_stop without a verdict."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
     before_signals = await project_signals(isolated_db)
@@ -409,7 +400,6 @@ async def test_a_stopping_progress_and_result_end_a_stopped_run_as_human_stop(
 async def test_a_result_stored_after_a_stop_records_its_receipt_and_ends_as_human_stop(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Record receipt when a result arrives after a stop and end as human_stop."""
     _world, given = await granted_run(person, project)
     run_id = given['attempt_id']
     assert (await stop_run(person.client, person.headers, run_id, 1, reason='멈춤', key='stop')).status_code == 202
@@ -424,7 +414,6 @@ async def test_a_result_stored_after_a_stop_records_its_receipt_and_ends_as_huma
 async def test_a_stop_while_files_are_pending_shows_evidence_pending_and_finishes_as_human_stop(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Show pending files after a stop and finish them as human_stop."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
     artifact_id = declared_files(given)[0]
@@ -481,7 +470,6 @@ async def test_stopping_shows_the_abort_cause_while_evidence_is_pending(
     reason: str | None,
     unconfirmed_cause: str | None,
 ) -> None:
-    """Read the stored result's producer and model while the last files are still pending."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
     artifact_id = declared_files(given)[0]
@@ -505,7 +493,6 @@ async def test_stopping_shows_the_abort_cause_while_evidence_is_pending(
 async def test_results_after_a_server_closed_offer_replay_or_go_stale(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """A report for a server-closed offer replays the same result or answers stale_dispatch."""
     _, given = await granted_run(person, project)
     artifact_id = declared_files(given)[0]
     stored = result_with(given, [artifact_id])
@@ -524,7 +511,6 @@ async def test_results_after_a_server_closed_offer_replay_or_go_stale(
 async def test_a_cancel_acknowledgement_records_receipt_once(
     app: FastAPI, person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Record the PC's tasks.cancel acknowledgement once and show terminating."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
     socket = await connect_pc_socket(app, person)
@@ -556,7 +542,6 @@ async def test_a_cancel_acknowledgement_records_receipt_once(
 async def test_stop_received_records_only_the_first_receipt_path(
     app: FastAPI, person: Person, project: UUID, isolated_db: Factory, event: str, *, expected: bool
 ) -> None:
-    """Record receipt at the acknowledgement, stopping progress or stored result, and not elsewhere."""
     _world, given = await granted_run(person, project)
     run_id = given['attempt_id']
     key = f'receipt-{event}'
@@ -600,7 +585,6 @@ async def test_stop_received_records_only_the_first_receipt_path(
 async def test_cancelling_a_waiting_offer_notifies_its_pc_and_keeps_the_offer_open(
     app: FastAPI, person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Notify the PC when a waiting offer is cancelled and keep the offer open."""
     _world, given = await given_offer(person, project)
     run_id = given['attempt_id']
     socket = await connect_pc_socket(app, person)
@@ -621,7 +605,6 @@ async def test_cancelling_a_waiting_offer_notifies_its_pc_and_keeps_the_offer_op
 async def test_other_project_members_can_cancel_and_stop_runs(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Let another project member cancel and stop the requester's runs."""
     other_id = await _member(isolated_db, 'other@example.org', project)
     other = await issue_session_headers(isolated_db, other_id)
     world = await queued_world(person, project, 2)
@@ -648,7 +631,6 @@ async def test_other_project_members_can_cancel_and_stop_runs(
 async def test_stop_and_cancel_require_project_access_and_qa_write(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Require project access for both actions and console.qa.write before judging."""
     outsider = await issue_session_headers(isolated_db, await _member(isolated_db, 'outsider@example.org', None))
     _world, given = await granted_run(person, project)
     run_id = given['attempt_id']
@@ -673,7 +655,6 @@ async def test_stop_and_cancel_require_project_access_and_qa_write(
 async def test_cancel_and_stop_on_a_finalized_round_answer_already_ended(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Answer already_ended on a finalized round's recorded run."""
     _, given = await granted_run(person, project)
     run_id = given['attempt_id']
     assert (await send_control(person, 'tasks.result', ran_report(given)))['ok'] is True
@@ -689,7 +670,6 @@ async def test_cancel_and_stop_on_a_finalized_round_answer_already_ended(
 async def test_a_resend_start_after_a_stop_is_refused_as_canceled_without_a_new_launch(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """A resent start after a stop answers canceled and adds no launch."""
     _, given = await granted_run(person, project)
     run_id = given['attempt_id']
     assert (await stop_run(person.client, person.headers, run_id, 1, reason='멈춤', key='stop')).status_code == 202
@@ -704,7 +684,6 @@ async def test_a_resend_start_after_a_stop_is_refused_as_canceled_without_a_new_
 async def test_cancel_and_start_take_turns(
     person: Person, project: UUID, isolated_db: Factory, *, cancel_first: bool
 ) -> None:
-    """Serialize cancel and start so exactly one outcome commits without a deadlock."""
     _world, given = await given_offer(person, project)
     run_id = given['attempt_id']
 
@@ -738,7 +717,6 @@ async def test_cancel_and_start_take_turns(
 async def test_stop_and_result_take_turns(
     person: Person, project: UUID, isolated_db: Factory, *, stop_first: bool
 ) -> None:
-    """Serialize stop and result so either outcome commits once without a deadlock."""
     _world, given = await granted_run(person, project)
     run_id = given['attempt_id']
 
@@ -774,7 +752,6 @@ async def test_stop_and_result_take_turns(
 async def test_stop_and_last_file_finish_take_turns(
     person: Person, project: UUID, isolated_db: Factory, *, stop_first: bool
 ) -> None:
-    """Serialize stop and last-file finish so either outcome commits once without a deadlock."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
     artifact_id = declared_files(given)[0]
@@ -813,7 +790,6 @@ async def test_stop_and_last_file_finish_take_turns(
 async def test_assignment_closers_are_recorded_by_each_closing_path(
     person: Person, project: UUID, administrator: UUID, isolated_db: Factory, closer: str, expected: str
 ) -> None:
-    """Close an offer as a judged result or as the server, as the closing path says."""
     if closer == 'result_judged':
         _world, given = await granted_run(person, project)
         assert (await send_control(person, 'tasks.result', ran_report(given)))['ok'] is True
@@ -871,7 +847,6 @@ async def test_assignment_closers_are_recorded_by_each_closing_path(
 async def test_a_late_confirmation_and_a_stop_leave_one_outcome(
     person: Person, project: UUID, isolated_db: Factory, *, confirm_first: bool
 ) -> None:
-    """Let either commit first: one closure, one seal, no deadlock and the matching answer."""
     world, given = await granted_run(person, project)
     run_id = given['attempt_id']
     assert (await send_control(person, 'tasks.result', unconfirmed_report(given)))['ok'] is True
@@ -916,7 +891,6 @@ async def test_a_late_confirmation_and_a_stop_leave_one_outcome(
 async def test_a_late_confirmation_and_its_resend_end_the_run_once(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Answer both copies the same way and write one closure, seal and run version."""
     world, given = await granted_run(person, project)
     assert (await send_control(person, 'tasks.result', unconfirmed_report(given)))['ok'] is True
     update = late_confirmation(given, 4, observed_at='2026-12-23T01:00:59.000Z')
@@ -943,7 +917,6 @@ async def test_a_late_confirmation_and_its_resend_end_the_run_once(
 async def test_a_late_confirmation_from_another_registration_changes_nothing(
     person: Person, project: UUID, isolated_db: Factory, change: str
 ) -> None:
-    """A replacement or a disconnect leaves another registration's run untouched by its confirmation."""
     _, given = await granted_run(person, project)
     assert (await send_control(person, 'tasks.result', unconfirmed_report(given)))['ok'] is True
     owner = owner_of(person)

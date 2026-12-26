@@ -1,5 +1,3 @@
-"""Isolated TLS PostgreSQL for preview access tests."""
-
 import asyncio
 import os
 import shutil
@@ -30,7 +28,6 @@ class PreviewPostgres:
     wrong_ca: Path
 
     async def connect(self, user: str, password: str, *, ssl: bool = False) -> asyncpg.Connection:
-        """Use only this disposable PostgreSQL server."""
         return await asyncpg.connect(
             host='127.0.0.1', port=self.port, user=user, password=password, database=DATABASE, ssl=ssl, timeout=3
         )

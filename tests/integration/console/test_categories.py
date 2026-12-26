@@ -26,7 +26,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 
-# The category IDs of the contract vectors, mapped to the IDs the server issues.
 _VECTOR_A, _VECTOR_B, _VECTOR_C = (f'71000000-0000-4000-8000-00000000000{number}' for number in (1, 2, 3))
 _NAMES = {_VECTOR_A: '주문', _VECTOR_B: '결제', _VECTOR_C: '배송'}
 
@@ -42,8 +41,6 @@ def _case(name: str = '확인', **fields: object) -> dict[str, object]:
 
 
 class Project:
-    """One project with the contract's three categories, managed by an administrator."""
-
     def __init__(self, client: httpx.AsyncClient, admin: dict[str, str], project_id: str) -> None:
         self.client = client
         self.admin = admin
@@ -112,7 +109,6 @@ async def _category_events(isolated_db: async_sessionmaker[AsyncSession]) -> lis
 async def test_category_names_projects_and_management_rights(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Keep names unique per project and leave management to an administrator with the permission."""
     admin = await issue_session_headers(isolated_db, administrator)
     async with isolated_db.begin() as db:
         member_id = await add_human(db, email='member@example.org', hashed_password='fixture', role='user')
@@ -173,7 +169,6 @@ async def test_category_names_projects_and_management_rights(
 async def test_rename_keeps_revisions_and_numbered_reads_keep_saved_names(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Show the new name everywhere current, without a new TC revision, and the saved name by number."""
     admin = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         project = await Project.create(client, admin)
@@ -211,7 +206,6 @@ async def test_case_category_sets(
     *,
     changed: bool,
 ) -> None:
-    """Treat the selection as a set, keep it when omitted and clear it when empty."""
     admin = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         project = await Project.create(client, admin)
@@ -243,7 +237,6 @@ async def _pins(isolated_db: async_sessionmaker[AsyncSession], case_id: str) -> 
 async def test_category_only_save_keeps_pinned_tools(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Copy the base revision's Tool pins when only the categories differ and pin the latest otherwise."""
     admin = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         project = await Project.create(client, admin)
@@ -263,7 +256,6 @@ async def test_category_only_save_keeps_pinned_tools(
 
 
 async def test_case_category_limits(administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]) -> None:
-    """Accept ten categories and refuse an eleventh or the same ID twice."""
     admin = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         project = await Project.create(client, admin)
@@ -285,7 +277,6 @@ async def test_case_category_limits(administrator: UUID, isolated_db: async_sess
 async def _change_before_confirmation(
     project: Project, before: str, second: dict, third: dict, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Apply what happens between the administrator's confirmation and the deletion."""
     renames = {'unrelated_rename': (_VECTOR_C, '발송', '배송'), 'renamed': (_VECTOR_A, '주문서', '주문')}
     saves: dict[str, list[tuple[dict, list[str]]]] = {
         'removed_one': [(second, [])],
@@ -319,7 +310,6 @@ async def test_category_deletion(
     outcome: str,
     written: int,
 ) -> None:
-    """Delete only what the administrator confirmed, one new revision per TC, or change nothing."""
     admin = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         project = await Project.create(client, admin)
@@ -392,7 +382,6 @@ async def test_save_after_category_deletion(
     selected: list[str],
     outcome: str,
 ) -> None:
-    """Report a moved revision first, then a selection that names a deleted category."""
     admin = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         project = await Project.create(client, admin)
@@ -423,7 +412,6 @@ async def _writer(isolated_db: async_sessionmaker[AsyncSession], email: str, rol
 async def test_category_deletion_and_case_save_serialize(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], order: str, operation: str
 ) -> None:
-    """Match the result to whichever of the deletion and the save committed first."""
     admin = await issue_session_headers(isolated_db, administrator)
     member_id, member = await _writer(isolated_db, 'writer@example.org', 'user')
     async with client_for_console() as client:
@@ -437,7 +425,6 @@ async def test_category_deletion_and_case_save_serialize(
         if operation == 'keep':
             edited, fields, count = holder, {'outlineMarkdown': '고침'}, 1
         else:
-            # The form newly selects the category that is being deleted.
             edited, fields = await project.case(fields={'name': '선택'}), {'categoryIds': [project.ids[_VECTOR_A]]}
             count = 1
 
@@ -468,7 +455,6 @@ async def test_category_deletion_and_case_save_serialize(
 async def test_concurrent_registration_of_one_name(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Register one of two equal names submitted at the same time by two administrators."""
     admin = await issue_session_headers(isolated_db, administrator)
     _, other = await _writer(isolated_db, 'second@example.org', 'admin')
     async with client_for_console() as client:
@@ -485,7 +471,6 @@ async def test_concurrent_registration_of_one_name(
 
 
 async def test_category_storage_constraints(administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]) -> None:
-    """Refuse a link across projects or revisions and two active categories with one key."""
     admin = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         project = await Project.create(client, admin)

@@ -41,7 +41,6 @@ _CASE_RESULT = schema.Definition(entity='tc', id=_ID, project_id=_ID, key='QA-00
 
 
 def test_wheel_tool_names_match_server_dispatch() -> None:
-    """Expose exactly the read tools and proposal submission accepted by the server."""
     assert set(_TOOLS) == tools._READ_TOOLS | {'proposal_submit'}
 
 
@@ -88,7 +87,6 @@ def test_wheel_tool_names_match_server_dispatch() -> None:
 def test_wheel_contract_matches_server_models(
     name: str, input_type: type[BaseModel], payload: dict[str, object], result: BaseModel
 ) -> None:
-    """Compare request fields and validate serialized server results with the bundled schemas."""
     request = _TOOLS[name]['input']
     server_input = input_type.model_json_schema()
     request_fields = request
@@ -119,7 +117,6 @@ def test_wheel_contract_matches_server_models(
 
 
 def test_wheel_dependency_declarations_exclude_controller_and_docker() -> None:
-    """Keep the package and its locked dependencies independent of Docker and the controller."""
     manifest: dict[str, Any] = tomllib.loads((_ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
     declared = manifest['project']['dependencies'] + manifest['build-system']['requires']
     for group in (

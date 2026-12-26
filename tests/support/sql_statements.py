@@ -1,5 +1,3 @@
-"""Record the SQL a test database receives."""
-
 from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
@@ -15,7 +13,6 @@ if TYPE_CHECKING:
 def statements_sent(
     isolated_db: async_sessionmaker[AsyncSession], *, starting: str | tuple[str, ...] = ''
 ) -> Generator[list[str]]:
-    """Collect in order the statements sent while the block runs that begin with one of ``starting``."""
     engine = isolated_db.kw['bind'].engine
     sent: list[str] = []
 

@@ -1,5 +1,3 @@
-"""Partition the live pytest collection and report completed tests to CI."""
-
 import base64
 import json
 import os
@@ -22,7 +20,6 @@ if TYPE_CHECKING:
 
 
 def partition(nodeids: list[str], timings: dict[str, float], count: int) -> dict[str, int]:
-    """Place each test on the lightest shard, using a stable tie-breaker."""
     known = [timings[nodeid] for nodeid in nodeids if nodeid in timings]
     fallback = median(known) if known else 1.0
     weights = {nodeid: timings.get(nodeid, fallback) for nodeid in nodeids}
@@ -121,7 +118,6 @@ class ControllerShard:
             return False
 
     def finish(self, exitstatus: int) -> int:
-        """Write the successful shard report after xdist has torn down its workers."""
         if exitstatus != pytest.ExitCode.OK:
             return exitstatus
         if (

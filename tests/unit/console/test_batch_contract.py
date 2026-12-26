@@ -1,5 +1,3 @@
-"""The bodies the run request screens send and why a connection refuses a batch."""
-
 from pathlib import Path
 
 import pytest
@@ -20,7 +18,6 @@ _BODIES = {'Batch': Batch, 'ChooseProfile': ChooseProfile, 'RoundCreate': RoundC
 
 @pytest.mark.parametrize(('name', 'valid', 'value'), _TABLES['schema'])
 def test_request_body(name: str, *, valid: bool, value: dict) -> None:
-    """Accept and refuse the request bodies the contract lists."""
     if valid:
         _BODIES[name].model_validate(value)
         return
@@ -37,7 +34,6 @@ def test_request_body(name: str, *, valid: bool, value: dict) -> None:
 def test_a_connection_state_refuses_with_its_code(
     state: judgement.Connection, *, awaiting_first_hello: bool, code: str | None
 ) -> None:
-    """A state without a code goes on to the isolation and the profile."""
     block = judgement.connection_block(state, awaiting_first_hello=awaiting_first_hello)
 
     assert (block and judgement.refusal_code(judgement.Execution('blocked', block))) == code

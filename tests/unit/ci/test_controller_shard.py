@@ -124,7 +124,6 @@ def healthy_report(tmp_path_factory: pytest.TempPathFactory) -> bytes:
 def test_failed_worker_after_passing_tests_prevents_report_and_timing_cache(
     tmp_path: Path, failure: str, healthy_report: bytes
 ) -> None:
-    """A worker's nonzero exit fails the shard even after reporting every passing test."""
     _write_sample(tmp_path)
     failed = _run_shard(tmp_path, 0, failure)
 
@@ -178,13 +177,11 @@ def test_failed_worker_after_passing_tests_prevents_report_and_timing_cache(
 
 
 def test_timing_snapshot_ignores_huge_integer_and_keeps_valid_timings() -> None:
-    """Unrepresentable timings do not prevent sharding or discard healthy entries."""
     snapshot = base64.b64encode(zlib.compress(json.dumps({'bad': 10**399, 'good': 0.5}).encode())).decode()
     assert _timings(snapshot) == {'good': 0.5}
 
 
 def test_rerun_downloads_latest_reports_by_shard_across_attempts() -> None:
-    """Retrying one job replaces only its shard's report in the same workflow run."""
     workflow = yaml.safe_load((ROOT / '.github/workflows/ci.yml').read_text())['jobs']
     upload = next(step for step in workflow['controller-tests']['steps'] if 'upload-artifact' in step.get('uses', ''))
     download = next(step for step in workflow['result']['steps'] if 'download-artifact' in step.get('uses', ''))

@@ -1,5 +1,3 @@
-"""Replay the supported parts of the daemon-control cancel example over WSS and HTTP."""
-
 import hashlib
 
 from datetime import UTC, datetime
@@ -46,7 +44,6 @@ _CANCEL_AFTER = ['reconcile-waiting', 'canceled-not-started', 'canceled-not-star
 async def test_the_task_cancel_example_stops_a_running_run_as_written(
     app: FastAPI, person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Replay the example's running-stop segment over WSS and HTTP."""
     job = await queue_example_run(person, project, isolated_db, _STEPS['claim'])
     names = {
         '"T1"': f'"{job.id}"',
@@ -84,7 +81,6 @@ async def test_the_task_cancel_example_stops_a_running_run_as_written(
 async def test_the_task_cancel_example_cancels_a_waiting_run_as_written(
     app: FastAPI, person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Replay the example's waiting-cancel segment over WSS and HTTP."""
     job = await queue_example_run(person, project, isolated_db, _STEPS['claim-waiting'])
     names = {
         '"T3"': f'"{job.id}"',

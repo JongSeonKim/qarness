@@ -38,7 +38,6 @@ _CHOICES = yaml.safe_load(
 
 @pytest.fixture
 async def project(isolated_db: Factory, administrator: UUID) -> UUID:
-    """Install an empty project with one versioned target."""
     async with isolated_db.begin() as db:
         project = await projects.create_project(db, key='QA', name='QA')
         db.add(
@@ -55,7 +54,6 @@ async def project(isolated_db: Factory, administrator: UUID) -> UUID:
 
 
 async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
-    """Read live labels and emails while replay preserves the initial membership and frozen targets."""
     path = f'{API}/projects/{project}'
     async with isolated_db.begin() as db:
         user = await add_human(db, email='one@example.org', hashed_password='fixture', role='user')
@@ -158,7 +156,6 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
                 )
         numbered = await client.get(path + '/execution-view?screen=S6&roundNo=1', headers=headers)
         assert numbered.json() == detail.json()
-        # The second number is missing here, though another project has it.
         assert_contract_error(
             await client.get(path + '/execution-view?screen=S6&roundNo=2', headers=headers), 404, 'NOT_FOUND'
         )
@@ -180,7 +177,6 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
 
 
 async def test_profile_selection(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
-    """Keep only usable references of the creator, without a PC, and show them to nobody else."""
     async with isolated_db.begin() as db:
         other = await add_human(db, email='other@example.org', hashed_password='fixture', role='user')
         db.add(AccountProject(account_id=other, project_id=project))
@@ -240,8 +236,6 @@ async def test_profile_selection(project: UUID, administrator: UUID, isolated_db
 
 @dataclass
 class Chooser:
-    """A writer of the project who neither created the round nor is assigned to it, and their profiles."""
-
     client: httpx.AsyncClient
     sessions: Factory
     user_id: UUID
@@ -261,7 +255,6 @@ class Chooser:
             return {(row.owner_id, row.role, str(row.profile_id)) for row in await db.scalars(select(RoundProfile))}
 
     async def footprint(self) -> tuple[object, ...]:
-        """What a change to the round itself would move."""
         async with self.sessions() as db:
             row = await db.get_one(Round, UUID(self.round_id))
             return (
@@ -274,7 +267,6 @@ class Chooser:
 
 @pytest.fixture
 async def chooser(project: UUID, administrator: UUID, isolated_db: Factory) -> AsyncGenerator[Chooser]:
-    """A round of the administrator, seen by another person who may write."""
     async with isolated_db.begin() as db:
         user = await add_human(db, email='writer@example.org', hashed_password='fixture', role='user')
         db.add(AccountProject(account_id=user, project_id=project))
@@ -301,7 +293,6 @@ async def chooser(project: UUID, administrator: UUID, isolated_db: Factory) -> A
 
 @pytest.mark.parametrize(('value', 'faults', 'outcome'), _CHOICES)
 async def test_round_choice(chooser: Chooser, value: str | None, faults: list[str], outcome: str) -> None:
-    """Store only one's own live added profile, without changing anything about the round itself."""
     role = 'review' if value == 'review_default' else 'tc'
     assert (await chooser.choose(role, chooser.profiles['kept'])).status_code == 200
     fault = next((name for name in faults if name != 'round_finalized'), None)
@@ -327,7 +318,6 @@ async def test_round_choice(chooser: Chooser, value: str | None, faults: list[st
 
 
 async def test_a_late_resend_does_not_undo_a_newer_choice(chooser: Chooser, project: UUID) -> None:
-    """Each role is kept on its own, the last write wins, and a key answers only the request it was used for."""
     first, second = chooser.profiles['custom'], chooser.profiles['kept']
     answered = await chooser.choose('tc', first, key='first')
     review = await chooser.choose('review', first, key='review')
@@ -354,7 +344,6 @@ async def test_a_late_resend_does_not_undo_a_newer_choice(chooser: Chooser, proj
 
 @pytest.mark.parametrize(('loss', 'status', 'code'), [('write', 403, 'FORBIDDEN'), ('project', 404, 'NOT_FOUND')])
 async def test_choosing_requires_write_access(chooser: Chooser, loss: str, status: int, code: str) -> None:
-    """Without write access or the project, nothing is stored."""
     async with chooser.sessions.begin() as db:
         if loss == 'write':
             db.add(AccountPermission(account_id=chooser.user_id, code='console.qa.write', effect='deny'))
@@ -368,14 +357,12 @@ async def test_choosing_requires_write_access(chooser: Chooser, loss: str, statu
 
 
 async def test_only_the_two_roles_can_be_chosen(chooser: Chooser) -> None:
-    """Any other role in the path is an invalid request."""
     assert_contract_error(await chooser.choose('judge', chooser.profiles['custom']), 422, 'INVALID_PAYLOAD')
 
 
 async def test_round_writes_replay_under_any_spelling_of_the_path(
     project: UUID, administrator: UUID, isolated_db: Factory
 ) -> None:
-    """The same key and body are a resend even when the path writes the ID differently."""
     async with isolated_db.begin() as db:
         content = test_cases.CaseContent('Login', 'Intro', False, (test_cases.Step('Open', 'Body'),), ())
         tc = await test_cases.create_case(db, project, content, actor_id=administrator)
@@ -402,7 +389,6 @@ async def test_round_writes_replay_under_any_spelling_of_the_path(
 
 @pytest.mark.fresh_db
 async def test_profile_removal_race(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
-    """A creation that waits for a profile removal is judged against what that write committed."""
     async with isolated_db.begin() as db:
         profile = await accounts.add_profile(
             db, administrator, name='mine', provider='codex', model='alpha', effort=None, memo=''
@@ -462,7 +448,6 @@ async def test_concurrent_rounds(project: UUID, administrator: UUID, isolated_db
 @pytest.mark.fresh_db
 @pytest.mark.parametrize('table', ['audit', 'change'])
 async def test_creation_rollback(project: UUID, administrator: UUID, isolated_db: Factory, table: str) -> None:
-    """A failed audit or signal rolls back every effect including the replay receipt."""
     headers = await issue_session_headers(isolated_db, administrator) | {'Idempotency-Key': 'fault'}
     async with isolated_db.begin() as db:
         content = test_cases.CaseContent('Login', 'Intro', False, (test_cases.Step('Open', 'Body'),), ())
@@ -513,7 +498,6 @@ async def test_defaults_race(project: UUID, administrator: UUID, isolated_db: Fa
 
 
 async def test_shared_assignment(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
-    """An explicit team omits the author and keeps only active readers within this project."""
     async with isolated_db.begin() as db:
         users = [
             await add_human(db, email=f'qa{i}@example.org', hashed_password='fixture', role='user') for i in range(5)
@@ -559,7 +543,6 @@ async def test_shared_assignment(project: UUID, administrator: UUID, isolated_db
 
 
 async def test_assignment_locks_candidate(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
-    """Recheck the nominated reader after a concurrent deactivation commits."""
     async with isolated_db.begin() as db:
         reader = await add_human(db, email='reader@example.org', hashed_password='fixture', role='user')
         db.add(AccountProject(account_id=reader, project_id=project))
@@ -586,7 +569,6 @@ async def test_assignment_locks_candidate(project: UUID, administrator: UUID, is
 
 
 async def test_project_access_loss_blocks_replay(project: UUID, isolated_db: Factory) -> None:
-    """Removing the original project assignment blocks both replay paths, even for a different requested project."""
     async with isolated_db.begin() as db:
         writer = await add_human(db, email='writer@example.org', hashed_password='fixture', role='user')
         other = await projects.create_project(db, key='XX', name='Other')
@@ -607,7 +589,6 @@ async def test_project_access_loss_blocks_replay(project: UUID, isolated_db: Fac
 
 
 async def test_list_order_and_literal_search(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
-    """Match literal wildcards and order both search and unfiltered results newest number first."""
     headers = await issue_session_headers(isolated_db, administrator)
     path = f'{API}/projects/{project}'
     async with client_for_console() as client:
@@ -624,7 +605,6 @@ async def test_list_order_and_literal_search(project: UUID, administrator: UUID,
 
 
 async def test_round_reads_require_permission(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
-    """Project access alone cannot expose round options, the list or a known round."""
     headers = await issue_session_headers(isolated_db, administrator)
     path = f'{API}/projects/{project}'
     async with client_for_console() as client:
@@ -640,7 +620,6 @@ async def test_round_reads_require_permission(project: UUID, administrator: UUID
 async def test_permission_change_during_request(
     project: UUID, administrator: UUID, isolated_db: Factory, *, writing: bool
 ) -> None:
-    """Keep an in-flight screen consistent, but recheck a write after the account lock."""
     headers = await issue_session_headers(isolated_db, administrator) | {'Idempotency-Key': 'permission'}
     path = f'{API}/projects/{project}'
     listing = f'{path}/execution-view?screen=S4'
@@ -665,7 +644,6 @@ async def test_permission_change_during_request(
 
 
 async def test_detail_writes(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
-    """Preserve the original response across concurrent adds and later membership changes."""
     async with isolated_db.begin() as db:
         user = await add_human(db, email='member@example.org', hashed_password='fixture', role='user')
         db.add(AccountProject(account_id=user, project_id=project))
@@ -817,7 +795,6 @@ async def test_replace_race(project: UUID, administrator: UUID, isolated_db: Fac
 @pytest.mark.fresh_db
 @pytest.mark.parametrize('failure', ['audit', 'change', 'no_candidate', 'none'])
 async def test_bulk_loss(project: UUID, administrator: UUID, isolated_db: Factory, failure: str) -> None:
-    """Deduplicate inbox recipients and roll back all rounds if one replacement cannot commit."""
     async with isolated_db.begin() as db:
         user = await add_human(db, email='sole@example.org', hashed_password='fixture', role='user')
         db.add(AccountProject(account_id=user, project_id=project))
@@ -856,7 +833,6 @@ async def test_bulk_loss(project: UUID, administrator: UUID, isolated_db: Factor
 
 
 async def test_loss_across_projects(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
-    """Preserve finalized history and retained readers, and select the lowest eligible manager."""
     async with isolated_db.begin() as db:
         other = await projects.create_project(db, key='ZZ', name='Other')
         second = await add_human(db, email='second@example.org', hashed_password='fixture', role='admin')
@@ -915,7 +891,6 @@ async def test_loss_across_projects(project: UUID, administrator: UUID, isolated
 @pytest.mark.fresh_db
 @pytest.mark.parametrize('table', ['audit', 'change'])
 async def test_direct_change_failure(project: UUID, administrator: UUID, isolated_db: Factory, table: str) -> None:
-    """The same key remains available after a failed assignment transaction."""
     async with isolated_db.begin() as db:
         reader = await add_human(db, email='reader@example.org', hashed_password='fixture', role='user')
         db.add(AccountProject(account_id=reader, project_id=project))
@@ -947,7 +922,6 @@ async def test_direct_change_failure(project: UUID, administrator: UUID, isolate
 
 
 async def test_creator_precedes_manager(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
-    """An eligible creator takes priority over a manager with a lower ID."""
     async with isolated_db.begin() as db:
         other = await add_human(db, email='manager@example.org', hashed_password='fixture', role='admin')
         user = await add_human(db, email='sole@example.org', hashed_password='fixture', role='user')
@@ -977,7 +951,6 @@ async def test_creator_precedes_manager(project: UUID, administrator: UUID, isol
 async def test_detail_write_requires_permission(
     project: UUID, administrator: UUID, isolated_db: Factory, action: str
 ) -> None:
-    """A reader may open the round but cannot add a valid case or replace its team."""
     async with isolated_db.begin() as db:
         user = await add_human(db, email='reader@example.org', hashed_password='fixture', role='user')
         db.add(AccountProject(account_id=user, project_id=project))

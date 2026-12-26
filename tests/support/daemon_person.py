@@ -1,5 +1,3 @@
-"""One signed-in person and their registered PC, driven through the real console and PC control endpoints."""
-
 import json
 
 from collections.abc import Callable
@@ -37,25 +35,20 @@ VIEW = Draft202012Validator(
 )
 TOKEN = 'example-device-token'
 PROFILES = f'{API}/me/daemon/profiles'
-# The web's provider names and the ones the PC reports.
 _DAEMON_PROVIDERS = {'claude': 'claude_code', 'codex': 'codex'}
 
 type Edit = Callable[[dict[str, Any]], None]
 
 
 def iso(moment: datetime) -> str:
-    """Write a time as the PC sends it."""
     return moment.isoformat(timespec='milliseconds').replace('+00:00', 'Z')
 
 
 def reported_provider(body: dict[str, Any], web_name: str) -> dict[str, Any]:
-    """The heartbeat entry of one provider."""
     return next(item for item in body['providers'] if item['provider'] == _DAEMON_PROVIDERS[web_name])
 
 
 def login_expired(web_name: str) -> Edit:
-    """Report that the provider is no longer signed in."""
-
     def edit(body: dict[str, Any]) -> None:
         provider = reported_provider(body, web_name)
         provider['login'] = 'expired'
@@ -66,8 +59,6 @@ def login_expired(web_name: str) -> Edit:
 
 
 class Person:
-    """One signed-in person, their PC and the console requests they send."""
-
     def __init__(
         self,
         client: httpx.AsyncClient,
@@ -83,7 +74,6 @@ class Person:
         self.headers = headers
         self.clock = clock
         self.token = token
-        # The registration the PC speaks for.
         self.device_id = 'D2'
         self.generation = 8
         self.session_id = ''
@@ -109,7 +99,6 @@ class Person:
         self.sequence = 0
 
     async def report(self, *edits: Edit, observed_at: datetime | None = None) -> None:
-        """Send one heartbeat observed now, changed as the test needs."""
         stamp = iso(observed_at or self.clock[0])
         example = _STEPS['beat-1']
         body = json.loads(json.dumps(example['request']['body']).replace(example['at'], stamp))
@@ -124,7 +113,6 @@ class Person:
         await self._control(payload | {'session_id': self.session_id})
 
     async def reconcile(self, *held: dict[str, object]) -> dict[str, Any]:
-        """Compare what the PC holds, which a new session does before it takes new work."""
         body = {'held_task_ids': [item['task_id'] for item in held], 'held': list(held)}
         return await self._control(self._message('tasks.reconcile', body) | {'session_id': self.session_id})
 
@@ -172,14 +160,12 @@ class Person:
         return await self.write('PUT', f'{API}/me/daemon/providers/{provider}', sent, key=key)
 
     async def recorded(self) -> tuple[list[str], int]:
-        """The change signals and the number of saved-setting audit records."""
         async with self.sessions() as db:
             changes = list(await db.scalars(select(Change.type).where(Change.id == self.owner_id).order_by(Change.seq)))
             audits = list(await db.scalars(select(Audit).where(Audit.event == 'defaults_saved')))
         return changes, len(audits)
 
     async def stored(self) -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]], int]:
-        """Everything a settings write may change."""
         async with self.sessions() as db:
             profiles = await db.scalars(select(AgentProfile).order_by(AgentProfile.id))
             policies = await db.scalars(select(ProviderPolicy).order_by(ProviderPolicy.provider))
@@ -198,7 +184,6 @@ async def with_pc(
     clock: list[datetime],
     token: str = TOKEN,
 ) -> Person:
-    """Register a PC for the account and sign the person in."""
     async with sessions.begin() as db:
         (await db.get_one(DaemonOwner, owner_id)).last_epoch = 8
         db.add(

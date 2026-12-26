@@ -50,7 +50,6 @@ class ProjectActors:
 
 @pytest.fixture
 async def project_actors(administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]) -> ProjectActors:
-    """Prepare a project, one assigned writer, the submitting author and an independent administrator."""
     async with isolated_db.begin() as db:
         project = await projects.create_project(db, key='QA', name='Proposal project')
         writer = await add_human(db, email='decider@example.org', hashed_password='fixture', role='user')
@@ -160,7 +159,6 @@ def _decision_path(proposal_id: UUID) -> str:
 
 
 async def _read_with_statements(client: httpx.AsyncClient, url: str, headers: dict[str, str]) -> tuple[list[str], dict]:
-    """Read a console URL and record every executed SQL statement."""
     from backend.database.db import async_engine
 
     statements: list[str] = []
@@ -217,7 +215,6 @@ async def test_decision_contract(
     revision: int | None,
     event: str | None,
 ) -> None:
-    """Apply the contract's approval, rejection, stale and rollback vectors through HTTP."""
     async with isolated_db.begin() as db:
         proposal = await _seed_proposal(db, project_actors, entity, operation, base, head, state)
         if condition == 'blank_usage':
@@ -302,7 +299,6 @@ async def test_proposal_access(
     status: int,
     code: str | None,
 ) -> None:
-    """Protect listing, detail, decision and eligibility for each request condition."""
     headers = await issue_session_headers(isolated_db, project_actors.writer) | {'Idempotency-Key': 'first-decision'}
     async with isolated_db.begin() as db:
         proposal = await _seed_proposal(db, project_actors, review=access == 'not_recipient')
@@ -350,7 +346,6 @@ async def test_decision_replay(
     status: int,
     outcome: dict | str,
 ) -> None:
-    """Replay the persisted decision, reauthorize it and preserve the originally applied revision."""
     expected_revision = saved['applied']['revision'] if saved['applied'] is not None else None
     async with isolated_db.begin() as db:
         if expected_revision == 4:
@@ -387,7 +382,6 @@ async def test_decided_proposals_show_current_decider_email_and_query_once(
     administrator: UUID,
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Return current decider emails on decided reads, batch the lookup and omit it elsewhere."""
     async with isolated_db.begin() as db:
         first = await _seed_proposal(db, project_actors, 'tc')
         second = await _seed_proposal(db, project_actors, 'tool', proposal_key='P-2')
@@ -477,7 +471,6 @@ async def test_catalog_detail_revision(
     status: int,
     outcome: int | str,
 ) -> None:
-    """Read the specified immutable revision without exposing another project's objects."""
     async with isolated_db.begin() as db:
         item, _ = await _asset(db, project_actors, entity, head)
     collection = 'test-cases' if entity == 'tc' else 'tools'
@@ -498,7 +491,6 @@ async def test_catalog_detail_revision(
 async def test_decided_tab_orders_by_instant_and_filters_audit(
     project_actors: ProjectActors, administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Sort decision timestamps by instant across offsets and expose both decision audit filters."""
     async with isolated_db.begin() as db:
         first = await _seed_proposal(db, project_actors, 'tc')
         second = await _seed_proposal(db, project_actors, 'tool', proposal_key='P-2')
@@ -540,7 +532,6 @@ async def test_decided_tab_orders_by_instant_and_filters_audit(
 async def test_detail_shows_distinct_current_and_base_snapshots(
     project_actors: ProjectActors, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Read the exact submitted revision and current revision along with the proposed replacement."""
     async with isolated_db.begin() as db:
         proposal = await _seed_proposal(db, project_actors, 'tool', 'update', 1, 3)
     headers = await issue_session_headers(isolated_db, project_actors.writer)
@@ -556,7 +547,6 @@ async def test_detail_shows_distinct_current_and_base_snapshots(
 async def test_blank_usage_tool_reads_in_proposal_detail(
     project_actors: ProjectActors, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Expose stored blank Tool usage in proposal snapshots and replacement."""
     async with isolated_db.begin() as db:
         tool = await tools.create_tool(
             db,
@@ -581,7 +571,6 @@ async def test_blank_usage_tool_reads_in_proposal_detail(
 async def test_pending_orders_by_submission_and_filters_target(
     project_actors: ProjectActors, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Order pending proposals by submission and filter out proposals targeting a different TC."""
     async with isolated_db.begin() as db:
         latest = await _seed_proposal(db, project_actors, 'tc', 'update', 1, 1)
         oldest = await _seed_proposal(db, project_actors, 'tc', 'update', 1, 1, proposal_key='P-2')
@@ -611,7 +600,6 @@ async def test_pending_orders_by_submission_and_filters_target(
 async def test_decision_requires_nonblank_idempotency_key(
     project_actors: ProjectActors, isolated_db: async_sessionmaker[AsyncSession], key: str
 ) -> None:
-    """Reject an empty or whitespace-only key and leave the proposal pending."""
     async with isolated_db.begin() as db:
         proposal = await _seed_proposal(db, project_actors)
     headers = await issue_session_headers(isolated_db, project_actors.writer) | {'Idempotency-Key': key}
@@ -641,7 +629,6 @@ async def test_proposal_rechecks_session_and_authorization(
     status: int,
     code: str,
 ) -> None:
-    """Apply a permission, scope or session change after the dependency authorizes the write."""
     async with isolated_db.begin() as db:
         proposal = await _seed_proposal(db, project_actors)
     headers = await issue_session_headers(isolated_db, project_actors.writer) | {'Idempotency-Key': 'decision-check'}
@@ -669,7 +656,6 @@ async def test_concurrent_approvals_have_one_winner(
     isolated_db: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Overlap separate human requests at the proposal lock and record one decision and revision."""
     async with isolated_db.begin() as db:
         proposal = await _seed_proposal(db, project_actors)
     first = await issue_session_headers(isolated_db, project_actors.writer) | {'Idempotency-Key': 'first-approve'}
@@ -722,7 +708,6 @@ async def _wait_for_lock_waiter(db: AsyncSession, blocker: int) -> None:
 async def test_decision_holds_actor_lock_until_commit(
     project_actors: ProjectActors, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Serialize a decision with deactivation and reject later decisions from that session."""
     async with isolated_db.begin() as db:
         first = await _seed_proposal(db, project_actors)
         second = await _seed_proposal(db, project_actors, proposal_key='P-2')
@@ -782,7 +767,6 @@ async def test_concurrent_updates_of_same_tc_recheck_base_after_project_lock(
     isolated_db: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Serialize approvals for two proposals on the same TC before either applies its change."""
     async with isolated_db.begin() as db:
         first = await _seed_proposal(db, project_actors, 'tc', 'update', 1, 1)
         assert first.target_id is not None and first.target_key is not None
@@ -847,7 +831,6 @@ async def test_approval_can_commit_while_submitter_revokes_key(
     isolated_db: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Let a distinct human decide an already submitted proposal while the author key is revoked."""
     author = await issue_session_headers(isolated_db, project_actors.author)
     decider = await issue_session_headers(isolated_db, administrator) | {'Idempotency-Key': 'approve-after-revoke'}
     apply = decisions._apply
@@ -892,7 +875,6 @@ async def test_approval_can_commit_while_submitter_revokes_key(
 async def test_decision_dependency_rejects_denied_writer(
     project_actors: ProjectActors, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Refuse a denied writer before the write use case runs its own checks."""
     async with isolated_db.begin() as db:
         proposal = await _seed_proposal(db, project_actors)
         db.add(AccountPermission(account_id=project_actors.writer, code='console.qa.write', effect='deny'))

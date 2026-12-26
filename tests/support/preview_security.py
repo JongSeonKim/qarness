@@ -4,8 +4,6 @@ from deploy import preview_target as preview
 
 
 class FakeSecurity:
-    """Model the macOS security commands in memory using synthetic credentials."""
-
     def __init__(self, installer_password: str) -> None:
         self.items = {
             preview.INSTALLER_PASSWORD: installer_password,

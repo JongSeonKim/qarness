@@ -1,5 +1,3 @@
-"""Allow each offered run to start once, and end what never started, against real PostgreSQL."""
-
 import asyncio
 import json
 
@@ -95,7 +93,6 @@ _EXAMPLES = {
         'reconcile-granted',
         'grant-lost',
     ],
-    # The files that follow the result are not received yet.
     'task-conflict.json': [
         'claim',
         'wrong-spec',
@@ -115,7 +112,6 @@ _EXAMPLES = {
 async def exchange(
     app: FastAPI, person: Person, transport: Literal['https', 'wss']
 ) -> AsyncGenerator[Callable[[dict[str, Any]], Coroutine[Any, Any, Any]]]:
-    """Send one control message over the transport under test."""
     headers = {'Authorization': f'Bearer {person.token}'}
     if transport == 'https':
 
@@ -139,7 +135,6 @@ async def test_the_examples_are_answered_as_written(
     exchange: Callable[[dict[str, Any]], Coroutine[Any, Any, Any]],
     example: str,
 ) -> None:
-    """Replay the example's requests and compare every answer, over both transports."""
     await queued_world(person, project)
     steps = [example_step(example, name) for name in _EXAMPLES[example]]
     spec = json.loads(
@@ -150,7 +145,6 @@ async def test_the_examples_are_answered_as_written(
         job = (await db.scalars(select(run_model.Job))).one()
         job.spec, job.spec_fingerprint = spec, job_spec.fingerprint(spec)
         names = {'"T1"': f'"{job.id}"', '"A1"': f'"{job.run_id}"', '${account_ref}': 'U1'}
-        # The example names its steps itself.
         for step in spec['input']['steps']:
             number = step['artifact_ids'][0].removeprefix('s').split('-')[0]
             await db.execute(
@@ -192,7 +186,6 @@ async def test_the_examples_are_answered_as_written(
 async def test_one_start_is_granted_however_the_requests_race(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Give one launch ID, answer its request the same way again and tell every other one it was given."""
     world, given = await given_offer(person, project)
     assert (await person.view())['activeJobs'] == 0
     signals, own_signals = await project_signals(isolated_db), await person.recorded()
@@ -240,7 +233,6 @@ async def test_one_start_is_granted_however_the_requests_race(
 async def test_a_start_that_does_not_match_the_offer_records_nothing(
     person: Person, project: UUID, isolated_db: Factory, changes: dict[str, Any]
 ) -> None:
-    """Name the current offer and its specification exactly."""
     _, given = await given_offer(person, project)
 
     answer = await start_task(person, given, **changes)
@@ -264,7 +256,6 @@ async def test_a_start_that_does_not_match_the_offer_records_nothing(
 async def test_a_refused_start_ends_the_run_and_frees_the_slot(
     person: Person, project: UUID, isolated_db: Factory, loss: str, code: str
 ) -> None:
-    """Judge the session, the requester and the round again, and keep the offer open for the PC's report."""
     world, given = await given_offer(person, project)
     if loss == 'capability':
         await person.hello(capabilities=['artifacts'])
@@ -302,7 +293,6 @@ async def test_a_refused_start_ends_the_run_and_frees_the_slot(
 async def test_a_run_that_ended_while_offered_is_not_started(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Refuse as canceled without ending the run again."""
     _, given = await given_offer(person, project)
     cancelled = await cancel_run(person.client, person.headers, given['attempt_id'])
     assert cancelled.status_code == 200, cancelled.text
@@ -324,7 +314,6 @@ async def test_the_end_report_is_taken_once(
     *,
     granted: bool,
 ) -> None:
-    """End the run with the PC's cause, and let the TC be requested again as the next attempt."""
     world, given = await given_offer(person, project)
     if granted:
         assert (await start_task(person, given, request_id='start'))['body'] == {'granted': True}
@@ -348,7 +337,6 @@ async def test_the_end_report_is_taken_once(
         offer = (await db.scalars(select(dispatch_model.Assignment))).one()
         assert offer.result == report
 
-    # A closed offer gives no grant back.
     assert (await start_task(person, given, request_id='start'))['error']['code'] == 'stale_dispatch'
     [decision] = (await person.reconcile(held_report(given)))['decisions']
     assert (decision['start_decision'], decision['accepted_result_seq']) == ('granted' if granted else 'not_seen', 3)
@@ -380,7 +368,6 @@ _CAUSES = {(state, reason): (before, after) for state, reason, before, after in 
 async def test_every_well_formed_report_of_no_start_ends_the_run_and_frees_the_slot(
     person: Person, project: UUID, isolated_db: Factory, state: str, reason: str | None, *, granted: bool
 ) -> None:
-    """Refuse no report for its cause; only a rejection or expiry without a reason is malformed."""
     _, given = await given_offer(person, project)
     if granted:
         await start_task(person, given)
@@ -426,7 +413,6 @@ async def test_a_start_and_a_loss_of_access_take_turns(
     *,
     start_first: bool,
 ) -> None:
-    """Grant nothing after the loss, and take back nothing granted before it."""
     world, given = await given_offer(person, project)
     change = await prepare(person, project, administrator)
 
@@ -449,7 +435,6 @@ async def test_a_start_and_a_loss_of_access_take_turns(
 async def test_granted_work_outlives_a_disconnection_and_ends_with_a_replacement(
     person: Person, project: UUID, administrator: UUID, isolated_db: Factory
 ) -> None:
-    """Keep the slot while the old PC may still be running, and count the run the replacement stops."""
     _, given = await given_offer(person, project)
     await start_task(person, given)
     await (await disconnect_pc(person, project, administrator))()
@@ -470,7 +455,6 @@ async def test_granted_work_outlives_a_disconnection_and_ends_with_a_replacement
 
 
 async def test_the_provider_of_granted_work_stays_on(person: Person, project: UUID) -> None:
-    """Count a run that is about to start as using its provider."""
     _, given = await given_offer(person, project)
     await start_task(person, given)
 
@@ -482,7 +466,6 @@ async def test_the_provider_of_granted_work_stays_on(person: Person, project: UU
 async def test_a_replacement_closes_a_refused_offer_the_pc_never_reported(
     person: Person, project: UUID, administrator: UUID, isolated_db: Factory
 ) -> None:
-    """Leave no offer open that no PC can report on any more, and keep the run's cause."""
     _, given = await given_offer(person, project)
     await deny_permission(person)
     await start_task(person, given)
@@ -497,7 +480,6 @@ async def test_a_replacement_closes_a_refused_offer_the_pc_never_reported(
 async def test_a_report_that_waited_while_the_server_closed_the_offer_is_not_taken(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Judge the offer as it is once the round is locked."""
     world, given = await given_offer(person, project)
     closed_at = person.clock[0]
 
@@ -520,7 +502,6 @@ async def test_a_report_that_waited_while_the_server_closed_the_offer_is_not_tak
 async def test_a_replacement_leaves_a_run_that_ended_while_it_waited(
     person: Person, project: UUID, administrator: UUID, isolated_db: Factory, status: str, cause: str | None
 ) -> None:
-    """End only what is still running once the rounds are locked."""
     world, given = await given_offer(person, project)
     await start_task(person, given)
     change = await replace_pc(person, project, administrator)
@@ -542,7 +523,6 @@ async def test_a_replacement_leaves_a_run_that_ended_while_it_waited(
 async def test_new_work_waits_until_the_pc_has_compared_what_it_holds(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Give a new session nothing new, and tell it what was allowed to start and it does not hold."""
     await queued_world(person, project, 2)
     await person.hello()
     await person.report()
@@ -559,7 +539,6 @@ async def test_new_work_waits_until_the_pc_has_compared_what_it_holds(
 async def test_the_database_keeps_one_decision_launch_and_known_cause(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Reject a reason on a grant, a second launch and an unknown cause."""
     _, given = await given_offer(person, project)
     await start_task(person, given)
 

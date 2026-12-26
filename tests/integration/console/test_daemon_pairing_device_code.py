@@ -82,7 +82,6 @@ async def test_device_code_registration_follows_the_contract_example(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Complete the device-code example through pending polls, user code and approval."""
     example = load_example('registration-device-code.json')
     samples = example['samples']
     async with isolated_db.begin() as db:
@@ -195,7 +194,6 @@ async def test_device_code_input_rate_limit_is_per_account(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Allow five attempts per rolling minute and report when the oldest leaves the window."""
     async with client_for_console() as client:
         prepared = await prepare(client, clock, login_method='device_code', device_id='D-rate')
         request_id = prepared.json()['registration_request_id']
@@ -234,7 +232,6 @@ async def test_device_code_approve_and_cancel_have_no_callback(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Approve and cancel device-code requests without browser callback fields."""
     async with client_for_console() as client:
         headers = await issue_session_headers(isolated_db, administrator)
         first = await prepare(client, clock, login_method='device_code', device_id='D-approve')
@@ -274,7 +271,6 @@ async def test_device_endpoint_issues_one_code_and_rejects_expired_requests(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Issue a device code once and answer an expired prepared request."""
     async with client_for_console() as client:
         prepared = await prepare(client, clock, login_method='device_code', device_id='D-once')
         request_id = prepared.json()['registration_request_id']
@@ -301,7 +297,6 @@ async def test_device_code_route_requires_session_origin_and_payload(
     administrator: UUID,
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Enforce the web session, Origin, tab user and device-code payload gates."""
     headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         no_session = await client.post(
@@ -336,7 +331,6 @@ async def test_resume_registration_follows_the_contract_example(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Recover the same registration and generation after a lost token response."""
     samples = load_example('registration-resume.json')['samples']
     async with isolated_db.begin() as db:
         (await db.get_one(DaemonOwner, administrator)).last_epoch = 7
@@ -516,7 +510,6 @@ async def test_resume_unavailable_and_conflict_results(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Show resume_unavailable for a missing or retired target and refuse approval."""
     async with isolated_db.begin() as db:
         owner = await db.get_one(DaemonOwner, administrator)
         owner.last_epoch = 8
@@ -605,7 +598,6 @@ async def test_registration_conflict_example_allows_only_the_first_exchange(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Approve both device-code PCs and let only the first exchange register."""
     async with isolated_db.begin() as db:
         (await db.get_one(DaemonOwner, administrator)).last_epoch = 7
     example = 'registration-conflict.json'
@@ -665,7 +657,6 @@ async def test_concurrent_device_exchanges_register_only_one_pc(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Serialize two approved device-code PCs so only the first exchange registers."""
     headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as setup_client:
         first = await prepare(setup_client, clock, login_method='device_code', device_id='D-one')
@@ -713,7 +704,6 @@ async def test_entering_a_code_follows_the_contract_table(
     actor: str,
     expected: str,
 ) -> None:
-    """Open a code only for an unbound request or its own account, deciding the account before the deadline."""
     accounts = {'A': administrator, 'B': await _member(isolated_db, 'other@example.org')}
     bound_id = None if bound_to is None else accounts[bound_to]
     pairing_id = uuid4()
@@ -761,7 +751,6 @@ async def test_completed_device_code_poll_does_not_overwrite_the_finished_reques
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Return invalid_grant for a finished device pairing without changing it to failed."""
     raw_code = 'completed-device-code'
     pairing_id = uuid4()
     async with isolated_db.begin() as db:

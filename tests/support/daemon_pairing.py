@@ -24,17 +24,14 @@ REDIRECT_URI = SAMPLES['redirect_uri']
 STATE = SAMPLES['state']
 VERIFIER = SAMPLES['code_verifier']
 CHALLENGE = SAMPLES['code_challenge']
-# The moment the examples start from.
 START = datetime(2026, 12, 23, 1, 0, 0, tzinfo=UTC)
 
 
 def load_example(name: str) -> dict:
-    """Read one of the daemon example files."""
     return json.loads((FIXTURES / name).read_text(encoding='utf-8'))
 
 
 def example_step(name: str, step_id: str) -> dict:
-    """Read one step of an example file."""
     return next(step for step in load_example(name)['steps'] if step['id'] == step_id)
 
 
@@ -46,7 +43,6 @@ def _daemon_openapi() -> dict:
 
 
 def assert_declared_error(response: httpx.Response) -> None:
-    """Check an error body against the schema its PC control operation publishes for that status."""
     openapi = _daemon_openapi()
     operation = openapi['paths'][response.request.url.path][response.request.method.lower()]
     schema = operation['responses'][str(response.status_code)]['content']['application/json']['schema']
@@ -54,7 +50,6 @@ def assert_declared_error(response: httpx.Response) -> None:
 
 
 def contract_time(value: datetime) -> str:
-    """Format a contract time with millisecond precision."""
     utc = value.astimezone(UTC)
     return f'{utc:%Y-%m-%dT%H:%M:%S}.{utc.microsecond // 1000:03d}Z'
 
@@ -72,7 +67,6 @@ def prepare_payload(
     reason: str | None = None,
     observed_text: str | None = None,
 ) -> dict:
-    """Build a prepare request body from the shared browser example."""
     return {
         'intent': intent,
         'login_method': login_method,
@@ -99,7 +93,6 @@ async def prepare(
     reason: str | None = None,
     observed_text: str | None = None,
 ) -> httpx.Response:
-    """Send a prepare request with the given clock and device fields."""
     return await client.post(
         '/v1/registrations/prepare',
         json=prepare_payload(
@@ -124,7 +117,6 @@ def authorization_form(
     state: str = STATE,
     code_challenge: str = CHALLENGE,
 ) -> dict[str, str]:
-    """Build the authorize form for a prepared request."""
     return {
         'registration_request_id': request_id,
         'response_type': 'code',
@@ -144,7 +136,6 @@ def token_form(
     verifier: str = VERIFIER,
     grant_type: str = 'authorization_code',
 ) -> dict[str, str]:
-    """Build the authorization code token form."""
     return {
         'grant_type': grant_type,
         'client_id': 'agent-daemon',
@@ -162,7 +153,6 @@ async def authorize(
     state: str = STATE,
     code_challenge: str = CHALLENGE,
 ) -> httpx.Response:
-    """Submit the authorize form for a prepared request."""
     return await client.post(
         '/v1/auth/authorize',
         data=authorization_form(request_id, redirect_uri=redirect_uri, state=state, code_challenge=code_challenge),
@@ -175,7 +165,6 @@ async def approve(
     request_id: str,
     expected_generation: int,
 ) -> httpx.Response:
-    """Approve a request as the signed-in person."""
     return await client.post(
         f'{API}/daemon/pairings/{request_id}/approve',
         headers=headers,
@@ -184,12 +173,10 @@ async def approve(
 
 
 def device_form(request_id: str) -> dict[str, str]:
-    """Build the device login form for a prepared request."""
     return {'client_id': 'agent-daemon', 'registration_request_id': request_id}
 
 
 def device_token_form(device_code: str) -> dict[str, str]:
-    """Build the device-code token exchange form."""
     return {
         'grant_type': 'urn:ietf:params:oauth:grant-type:device_code',
         'client_id': 'agent-daemon',
@@ -198,7 +185,6 @@ def device_token_form(device_code: str) -> dict[str, str]:
 
 
 def substitute(value: object, bindings: dict[str, object]) -> object:
-    """Replace ``${name}`` placeholders in an example payload with test values."""
     if isinstance(value, str):
         result = value
         for name, replacement in bindings.items():
@@ -212,13 +198,11 @@ def substitute(value: object, bindings: dict[str, object]) -> object:
 
 
 def pkce_challenge(verifier: str) -> str:
-    """Derive the S256 challenge from a PKCE verifier."""
     digest = sha256(verifier.encode()).digest()
     return base64.urlsafe_b64encode(digest).rstrip(b'=').decode('ascii')
 
 
 def read_cookie(headers: dict[str, str]) -> dict[str, str]:
-    """Keep only the session cookie for a console read."""
     return {'Cookie': headers['Cookie']}
 
 
@@ -247,7 +231,6 @@ async def start_authorized_request(
     code_challenge: str | None = None,
     prepare_clock: datetime | None = None,
 ) -> StartedPairing:
-    """Prepare and authorize a request, returning its token form inputs."""
     if prepare_clock is not None:
         clock[0] = prepare_clock
     prepared = await prepare(client, clock, device_id=device_id, device_name=device_name, os=os, arch=arch)

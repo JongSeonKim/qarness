@@ -38,7 +38,6 @@ async def test_install_guide_changes(
     current: str | None,
     expected: str,
 ) -> None:
-    """Deduplicate the deployment journal and accept URL changes only from the deployment setting."""
     if actor != 'deployment_admin':
         app = registrar.register_app()
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url=ORIGIN) as client:
@@ -76,7 +75,6 @@ async def test_install_guide_audit_retries_without_scheduling_help(
     isolated_db: async_sessionmaker[AsyncSession],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Keep the original deployment request for replay and serve public help during database recovery."""
     document = tmp_path / 'help.html'
     document.write_text('<article><!-- INSTALL_GUIDE_LINK --></article>')
     monkeypatch.setattr(registrar.settings, 'INSTALL_GUIDE_URL', 'https://install.example.org/download')

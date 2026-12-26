@@ -1,5 +1,3 @@
-"""The control WebSocket registry's senders of cancellation and wake notices."""
-
 import asyncio
 import json
 import operator
@@ -18,7 +16,6 @@ pytestmark = pytest.mark.unit
 async def test_cancel_send_gives_up_after_its_timeout_without_retrying(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Do not send again after a blocked PC connection takes too long to accept tasks.cancel."""
     monkeypatch.setattr(control_connections, 'CANCEL_SEND_TIMEOUT_SECONDS', 0.05)
     gate = asyncio.Event()
     sent: list[str] = []
@@ -68,8 +65,6 @@ async def test_cancel_send_gives_up_after_its_timeout_without_retrying(
 
 
 class _Clock:
-    """Time that passes only when the test moves it."""
-
     def __init__(self) -> None:
         self.now = 0.0
         self._sleepers: list[tuple[float, asyncio.Future[None]]] = []
@@ -112,7 +107,6 @@ def _waking_pc(clock: _Clock, sent: list[int]) -> tuple[ControlConnections, Wake
 
 @pytest.mark.parametrize(('signalled', 'expected'), WAKE['wake_merge'])
 async def test_wake_notices_to_one_pc_are_merged_as_the_table_says(signalled: list[int], expected: list[int]) -> None:
-    """Send at once, then at most one notice per interval, at its end, for what was signalled within it."""
     clock, sent = _Clock(), []
     connections, target = _waking_pc(clock, sent)
 
@@ -129,7 +123,6 @@ async def test_wake_notices_to_one_pc_are_merged_as_the_table_says(signalled: li
 
 
 async def test_closing_the_connection_drops_the_notice_that_was_waiting() -> None:
-    """A PC that has gone is owed nothing."""
     clock, sent = _Clock(), []
     connections, target = _waking_pc(clock, sent)
     connections.wake([target])
@@ -144,7 +137,6 @@ async def test_closing_the_connection_drops_the_notice_that_was_waiting() -> Non
 
 
 async def test_reconnecting_generations_keep_their_interval_and_leave_nothing_behind() -> None:
-    """The interval holds for a PC that reconnects within it, and is forgotten once it has passed."""
     clock, sent = _Clock(), []
 
     async def send(_text: str) -> None:  # ruff:ignore[unused-async]
@@ -174,7 +166,6 @@ async def test_reconnecting_generations_keep_their_interval_and_leave_nothing_be
 async def test_a_wake_notice_that_cannot_be_sent_is_given_up_and_not_sent_again(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A send that times out is given up, which leaves the connection free for the next frame."""
     monkeypatch.setattr(control_connections, 'WAKE_SEND_TIMEOUT_SECONDS', 0.05)
     sent: list[str] = []
 

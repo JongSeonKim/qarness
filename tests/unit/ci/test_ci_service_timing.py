@@ -28,7 +28,6 @@ def _await_file(path: Path, text: str) -> None:
 
 
 def test_service_timing_records_live_progress_and_engine_events(tmp_path: Path) -> None:
-    """Record progress before Compose exits and report both pull and engine milestones."""
     start = int(time.time()) - 1
     (tmp_path / 'started').write_text(str(start))
     (tmp_path / 'log').write_text(' Image postgres:17 Pulling\n')
@@ -89,7 +88,6 @@ def test_service_timing_records_live_progress_and_engine_events(tmp_path: Path) 
 
 @pytest.mark.parametrize('compose_status', [0, 17])
 def test_observer_failure_preserves_compose_conclusion(tmp_path: Path, compose_status: int) -> None:
-    """A failed observer can neither break a healthy stack nor hide a Compose failure."""
     for name, command in (
         ('docker', f'exit {compose_status}'),
         ('flock', 'exit 0'),
@@ -116,7 +114,6 @@ def test_observer_failure_preserves_compose_conclusion(tmp_path: Path, compose_s
 
 
 def test_duplicate_engine_event_does_not_hide_missing_service_event(tmp_path: Path) -> None:
-    """Every service needs its own creation, startup, and healthy event."""
     (tmp_path / 'started').write_text('10')
     (tmp_path / 'returned').write_text('15')
     (tmp_path / 'ready').write_text('12')
@@ -144,7 +141,6 @@ def test_duplicate_engine_event_does_not_hide_missing_service_event(tmp_path: Pa
 
 
 def test_pytest_setup_summary_preserves_operation_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The attempted phase remains failed with either a working or unavailable summary."""
     summary = tmp_path / 'summary'
     monkeypatch.setenv('GITHUB_STEP_SUMMARY', str(summary))
     with pytest.raises(RuntimeError, match='migration failed'), setup_phase('Alembic'):
@@ -170,7 +166,6 @@ def test_setup_clock_failure_preserves_operation_outcome(
     *,
     migration_fails: bool,
 ) -> None:
-    """A clock error on entry or exit preserves both success and the original exception."""
     monkeypatch.setenv('GITHUB_STEP_SUMMARY', str(tmp_path / 'summary'))
     monkeypatch.setattr(ci_setup_timing, 'time', SimpleNamespace(monotonic=Mock(side_effect=clock_calls)))
     migration_error = RuntimeError('migration failed')

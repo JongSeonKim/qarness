@@ -5,7 +5,6 @@ from pathlib import Path
 
 
 def test_services_publish_domain_values_instead_of_database_members() -> None:
-    """Guard the public service surface, including imports used only by type checkers."""
     root = Path(__file__).resolve().parents[2]
     violations = []
     for path in (root / 'backend/app').glob('*/service/**/*.py'):

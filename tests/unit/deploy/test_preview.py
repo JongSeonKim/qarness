@@ -39,7 +39,6 @@ pytestmark = [pytest.mark.unit, pytest.mark.preview]
     ],
 )
 def test_console_reports_only_safe_failure_details(monkeypatch: pytest.MonkeyPatch, failure: str, reason: str) -> None:
-    """Report HTTP status or a fixed connection error without leaking response details."""
     console = preview_bootstrap.Console('https://fixture.invalid', 'examples')
     headers = Message()
     headers['Retry-After'] = 'private-header'
@@ -65,7 +64,6 @@ def test_console_reports_only_safe_failure_details(monkeypatch: pytest.MonkeyPat
 
 
 def test_keychain_detects_unsaved_password(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Fail before changing the database if the Keychain write did not persist."""
     security = FakeSecurity('synthetic-installer-secret')
     security.ignore_write = True
     monkeypatch.setattr(preview_target, 'run', security)
@@ -89,7 +87,6 @@ def test_keychain_detects_unsaved_password(monkeypatch: pytest.MonkeyPatch) -> N
 def test_preview_config_mismatch(
     setting: str, replacement: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Reject a contradictory committed target before reading credentials or reaching a server."""
     source = preview.ROOT / preview.CONFIG_FILE
 
     def export(_commit: str | None, tree: Path) -> str:
@@ -142,7 +139,6 @@ raise SystemExit(preview.main(sys.argv[3:], executable=sys.argv[2]))
 
 
 def test_preview_invokes_only_the_committed_worker(tmp_path: Path) -> None:
-    """Launch the commit's worker in an external locked environment without inherited secrets."""
     repo = tmp_path / 'repo'
     repo.mkdir()
     script = repo / 'deploy/preview.py'
@@ -205,7 +201,6 @@ def test_preview_signals_stop_selected_worker(
     tmp_path: Path,
     interrupt: Signals,
 ) -> None:
-    """Signal the original PID while the selected worker waits before its next step."""
     script = deployment_repo / 'deploy/preview.py'
     script.write_bytes((preview.ROOT / 'deploy/preview.py').read_bytes())
     with script.open('a') as worker:
@@ -255,7 +250,6 @@ async def deploy_preview(tree, sha, *, reset, executable):
 def test_failed_exec_cleans_up_untransferred_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Release the bootstrap workspace and restore cwd when process replacement fails."""
     cwd = Path.cwd()
     monkeypatch.setattr(preview, 'export_commit', Mock(return_value='a' * 40))
     monkeypatch.setattr(preview, 'command', Mock())
@@ -269,7 +263,6 @@ def test_failed_exec_cleans_up_untransferred_workspace(
 
 
 def test_storage_client_uses_verified_target_and_supplied_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Send a signed bulk delete that the preview S3 endpoint can parse."""
     target = preview_target.read_target(preview.ROOT / preview.CONFIG_FILE)
     factory = Mock(wraps=preview_target.boto3.client)
     monkeypatch.setattr(preview_target.boto3, 'client', factory)
@@ -313,7 +306,6 @@ def test_storage_client_uses_verified_target_and_supplied_credentials(monkeypatc
 def test_preview_rejects_admin_input_before_build(
     item: str, value: str | None, reason: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """Fail before connecting or writing when a required value is missing or invalid."""
     security = FakeSecurity('synthetic-installer-secret')
     if value is None:
         del security.items[item]
@@ -335,7 +327,6 @@ def test_preview_registry_login_uses_disposable_config(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Keep registry auth temporary and remove only the digest this invocation pulled."""
     calls = []
     image = 'registry.fly.io/qarness-preview@sha256:' + '1' * 64
     other = image[:-1] + '2'
@@ -385,7 +376,6 @@ def test_preview_server_reaps_attach_when_pipe_close_fails(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Retry an empty Docker port and preserve the original error despite a broken stdin pipe."""
     process = Mock()
     process.poll.return_value = None
     process.stdin.close.side_effect = BrokenPipeError

@@ -16,7 +16,6 @@ def _git(repo: Path, *args: str) -> str:
 
 
 def _init_repo(tmp_path: Path) -> Path:
-    """Create a repository with one commit for testing Git comparisons."""
     _git(tmp_path, 'init', '--quiet', '--initial-branch=main')
     _git(tmp_path, 'config', 'user.name', 'CI test')
     _git(tmp_path, 'config', 'user.email', 'ci@example.invalid')
@@ -26,13 +25,11 @@ def _init_repo(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    """Give each Git comparison a fresh repository."""
     return _init_repo(tmp_path)
 
 
 @pytest.fixture(scope='module')
 def initial_repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """Provide a read-only template for the unclassified path cases."""
     return _init_repo(tmp_path_factory.mktemp('initial-repo'))
 
 
@@ -90,7 +87,6 @@ def _select(
     ],
 )
 def test_selects_ci_for_pull_request(repo: Path, path: str, enabled: set[str]) -> None:
-    """Select applicable jobs across the full pull request, even after an empty tip commit."""
     before = _git(repo, 'rev-parse', 'HEAD')
     changed = repo / path
     changed.parent.mkdir(parents=True, exist_ok=True)
@@ -126,7 +122,6 @@ def test_selects_ci_for_pull_request(repo: Path, path: str, enabled: set[str]) -
 def test_unclassified_pr_paths_require_full_ci(
     initial_repo: Path, tmp_path: Path, unknown: str, *, mixed: bool
 ) -> None:
-    """Any unclassified path enables all jobs, including alongside a classified path."""
     repo = shutil.copytree(initial_repo, tmp_path / 'repo')
     base = _git(repo, 'rev-parse', 'HEAD')
     for name in [unknown, 'frontend/index.html'] if mixed else [unknown]:
@@ -147,7 +142,6 @@ def test_unclassified_pr_paths_require_full_ci(
 
 @pytest.mark.parametrize('event', ['push', 'merge_group', 'workflow_dispatch'])
 def test_non_pr_run_selects_every_job_for_docs_only_changes(repo: Path, event: str) -> None:
-    """Main and the queue run all jobs even for a docs-only diff."""
     base = _git(repo, 'rev-parse', 'HEAD')
     (repo / 'AGENTS.md').touch()
     _git(repo, 'add', 'AGENTS.md')
@@ -164,7 +158,6 @@ def test_non_pr_run_selects_every_job_for_docs_only_changes(repo: Path, event: s
 def test_manual_on_main_compares_first_parent_and_includes_renamed_and_deleted_paths(
     repo: Path, ref: str | None
 ) -> None:
-    """A manual run on main uses the first-parent diff, including moves and removals."""
     (repo / 'backend').mkdir()
     (repo / 'backend/a.py').write_text('print(1)\n')
     (repo / 'docs').mkdir(parents=True)
@@ -190,7 +183,6 @@ def test_manual_on_main_compares_first_parent_and_includes_renamed_and_deleted_p
 
 @pytest.mark.parametrize('ref', ['refs/heads/change', None], ids=['full-ref', 'name-only'])
 def test_manual_on_non_main_branch_fails(repo: Path, ref: str | None) -> None:
-    """Reject a manual run on a topic branch even when it shares history with main."""
     _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
     _git(repo, 'switch', '-c', 'change')
     _git(repo, 'commit', '-qm', 'Branch tip', '--allow-empty')
@@ -212,7 +204,6 @@ def test_manual_on_non_main_branch_fails(repo: Path, ref: str | None) -> None:
     ],
 )
 def test_manual_rejects_unusable_branch_refs(repo: Path, ref: str | None, ref_name: str | None, error: str) -> None:
-    """Reject unusable refs even when the target commit is in origin/main."""
     _git(repo, 'commit', '-qm', 'Main tip', '--allow-empty')
     _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
 
@@ -225,7 +216,6 @@ def test_manual_rejects_unusable_branch_refs(repo: Path, ref: str | None, ref_na
 
 @pytest.mark.parametrize(['event', 'before'], [('push', '0' * 40), ('push', 'a' * 40), ('workflow_dispatch', '')])
 def test_missing_comparison_fails(repo: Path, event: str, before: str) -> None:
-    """Reject push events without a usable base and manual runs with no first parent."""
     result = _select(repo, event, before, ref='refs/heads/main')
 
     assert result.returncode == 1
@@ -234,7 +224,6 @@ def test_missing_comparison_fails(repo: Path, event: str, before: str) -> None:
 
 
 def test_shallow_history_fails(repo: Path, tmp_path: Path) -> None:
-    """Reject shallow history even when both supplied endpoints happen to be present."""
     clone = tmp_path / 'shallow'
     _git(repo, 'clone', '--depth', '1', repo.as_uri(), str(clone))
     result = _select(clone, 'push', _git(clone, 'rev-parse', 'HEAD'))

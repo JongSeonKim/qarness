@@ -132,7 +132,6 @@ async def test_browser_registration_example_reaches_first_hello_on_both_transpor
     worker_console_app: WorkerConsoleApp,
     clock: list[datetime],
 ) -> None:
-    """Complete registration-browser control steps over WSS and HTTPS."""
     await _seed_registration(isolated_db, administrator)
     clock[0] = datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC)
     async with _control(worker_console_app, transport, _TOKEN) as control:
@@ -192,7 +191,6 @@ async def test_session_refused_example_rejects_old_session_and_expired_credentia
     worker_console_app: WorkerConsoleApp,
     clock: list[datetime],
 ) -> None:
-    """Refuse a replaced session and an expired credential over WSS and HTTPS."""
     await _seed_registration(isolated_db, administrator)
     async with _control(worker_console_app, transport, _TOKEN) as control:
         _, first = await control.send(_hello_payload('session-refused.json', 'hello'))
@@ -229,7 +227,6 @@ async def test_hello_protocol_mismatch_and_unimplemented_operations(
     worker_console_app: WorkerConsoleApp,
     clock: list[datetime],
 ) -> None:
-    """Record incompatible hellos and reject omitted or malformed operations in order."""
     await _seed_registration(isolated_db, administrator)
     clock[0] = datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC)
     async with _control(worker_console_app, 'https', _TOKEN) as control:
@@ -324,7 +321,6 @@ async def test_pairing_progress_reports_connecting_update_required_and_activated
     worker_console_app: WorkerConsoleApp,
     clock: list[datetime],
 ) -> None:
-    """Compute S12 phases from the accepted session and protocol update reason."""
     await _seed_registration(isolated_db, administrator)
     pairing_id = await _seed_completed_pairing(isolated_db, administrator, exchanged_at=START)
     clock[0] = datetime(2026, 12, 23, 1, 0, 10, tzinfo=UTC)
@@ -368,7 +364,6 @@ async def test_pairing_progress_reconnect_required_then_activated_after_late_hel
     worker_console_app: WorkerConsoleApp,
     clock: list[datetime],
 ) -> None:
-    """Move a late completed pairing from reconnect_required to activated after hello."""
     await _seed_registration(isolated_db, administrator)
     pairing_id = await _seed_completed_pairing(isolated_db, administrator, exchanged_at=START)
     clock[0] = datetime(2026, 12, 23, 1, 1, 0, tzinfo=UTC)
@@ -392,7 +387,6 @@ async def test_control_limits_and_websocket_upgrade_rejections(
     worker_console_app: WorkerConsoleApp,
     clock: list[datetime],
 ) -> None:
-    """Check upgrade rejection, body and frame limits, and released database connections."""
     await _seed_registration(isolated_db, administrator)
     clock[0] = datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC)
     with worker_console_app.borrow() as app:
@@ -447,7 +441,6 @@ async def test_http_credential_precedes_envelope_and_ws_closes_unreadable_after_
     worker_console_app: WorkerConsoleApp,
     clock: list[datetime],
 ) -> None:
-    """Check the credential before an unreadable HTTPS envelope, and keep WSS unreadable frames at 1008."""
     await _seed_registration(isolated_db, administrator)
     clock[0] = datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC)
     with worker_console_app.borrow() as app:
@@ -499,7 +492,6 @@ async def test_hello_protocol_version_values_and_non_hello_rejection(
     worker_console_app: WorkerConsoleApp,
     clock: list[datetime],
 ) -> None:
-    """Treat any non-1 protocol version on hello as incompatible, with 1.0 equal to 1."""
     await _seed_registration(isolated_db, administrator)
     clock[0] = datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC)
     async with _control(worker_console_app, 'https', _TOKEN) as control:
@@ -567,7 +559,6 @@ async def test_control_rejects_invalid_strings_and_deep_json(
     worker_console_app: WorkerConsoleApp,
     clock: list[datetime],
 ) -> None:
-    """Reject lone surrogates, deep JSON, and NUL or surrogate strings in stored fields."""
     await _seed_registration(isolated_db, administrator)
     clock[0] = datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC)
     surrogate_envelope = (
@@ -632,7 +623,6 @@ async def test_concurrent_hellos_leave_one_valid_session(
     worker_console_app: WorkerConsoleApp,
     clock: list[datetime],
 ) -> None:
-    """Serialize concurrent hellos so the database and heartbeat accept only one session."""
     await _seed_registration(isolated_db, administrator)
     clock[0] = datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC)
     with worker_console_app.borrow() as app:
@@ -688,7 +678,6 @@ async def test_pairing_progress_requires_update_without_exec_capability(
     worker_console_app: WorkerConsoleApp,
     clock: list[datetime],
 ) -> None:
-    """Report update_required on S12 when a hello does not negotiate exec."""
     await _seed_registration(isolated_db, administrator)
     pairing_id = await _seed_completed_pairing(isolated_db, administrator, exchanged_at=START)
     clock[0] = datetime(2026, 12, 23, 1, 0, 10, tzinfo=UTC)
@@ -723,7 +712,6 @@ async def test_invalid_session_id_surrogate_returns_invalid_request_without_echo
     worker_console_app: WorkerConsoleApp,
     clock: list[datetime],
 ) -> None:
-    """Reject a surrogate session_id with invalid_request and omit it from the response."""
     await _seed_registration(isolated_db, administrator)
     clock[0] = datetime(2026, 12, 23, 1, 0, 22, tzinfo=UTC)
     beat = example_step('session-heartbeat.json', 'beat-1')['request']
@@ -760,7 +748,6 @@ async def test_invalid_session_id_surrogate_returns_invalid_request_without_echo
 
 
 async def _control_records(sessions: async_sessionmaker[AsyncSession], owner_id: UUID) -> list[object]:
-    """Read what a control request of generation 8 could change."""
     async with sessions() as db:
         rows = [await db.get(model, (owner_id, 8)) for model in (DaemonRegistration, DaemonSession, DaemonObservation)]
         return [row and {column.key: getattr(row, column.key) for column in row.__table__.columns} for row in rows]
@@ -796,7 +783,6 @@ async def test_next_request_of_an_ended_registration_is_stale_and_changes_nothin
         assert status == 200
         assert answer == steps['old-beat']['response'] | {'session_id': session_id}
         assert await _control_records(isolated_db, administrator) == before
-    # Closing the connection that was already open records nothing for the ended registration either.
     assert await _control_records(isolated_db, administrator) == before
     async with isolated_db() as db:
         assert await db.scalar(text('select count(*) from change')) == signals

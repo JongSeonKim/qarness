@@ -686,7 +686,6 @@ settings_audit:
   - [update, STALE_REVISION, null, null]
   - [switch_provider, PROVIDER_IN_USE, null, null]
 
-# 웹에서 개인 설정을 변경할 때의 조건과 결과
 profile_write:
   - [{}, saved]
   - [{writer: admin_other}, NOT_FOUND]

@@ -70,7 +70,6 @@ async def _session_case(db: AsyncSession, state: str) -> tuple[UUID, str]:
 async def test_me_requires_active_full_session(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], state: str, status: int, code: str | None
 ) -> None:
-    """Restore identity only in a current, active and unrestricted human session."""
     async with isolated_db.begin() as db:
         account_id, token = await _session_case(db, state)
     async with client_for_console() as client:
@@ -104,7 +103,6 @@ async def test_logout_contract_vectors(
     revokes: int,
     clears: bool,
 ) -> None:
-    """Apply the origin and tab rules and clear or revoke exactly what the logout contract permits."""
     async with isolated_db.begin() as db:
         account_id, token = await _session_case(db, state)
 
@@ -139,7 +137,6 @@ async def test_tab_account_read_vectors(
     status: int,
     code: str | None,
 ) -> None:
-    """Refuse a read for another tab account after the session check and before the permission check."""
     async with isolated_db.begin() as db:
         account_id, token = await _session_case(db, state)
 
@@ -162,7 +159,6 @@ async def test_tab_account_read_vectors(
 async def test_every_console_read_refuses_another_tab_account(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Every published console read ends the other tab's session, even when its target does not exist."""
     headers = await issue_session_headers(isolated_db, administrator)
     headers['X-QA-User'] = str(uuid4())
     with console_app() as app:
@@ -178,7 +174,6 @@ async def test_every_console_read_refuses_another_tab_account(
 async def test_existing_password_length_boundary(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Reject 1025 code points and accept a stored 1024-character password for both endpoints."""
     legacy_password = 'Old1!' + '\U00020000' * 1019
     hashed = await passwords.hash_password(legacy_password)
     async with isolated_db.begin() as db:
@@ -207,7 +202,6 @@ async def test_existing_password_length_boundary(
 
 
 async def test_logout_replay_revokes_only_the_selected_session(administrator: UUID) -> None:
-    """Allow logout replay without disturbing another active session of the same account."""
     async with client_for_console() as current, client_for_console() as other:
         first = await log_in(current, ADMIN_EMAIL, PASSWORD)
         assert first.status_code == 200
@@ -225,7 +219,6 @@ async def test_logout_replay_revokes_only_the_selected_session(administrator: UU
 async def test_one_time_password_login_change_and_admin_reset(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Consume a temporary credential once, upgrade it and revoke the old full session on reset."""
     async with client_for_console() as admin, client_for_console() as first, client_for_console() as second:
         login = await log_in(admin, ADMIN_EMAIL.upper(), PASSWORD)
         assert login.status_code == 200
@@ -291,7 +284,6 @@ async def test_one_time_password_login_change_and_admin_reset(
 async def test_me_projects_use_live_roles_and_assignments(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Return only assigned active projects, sorted by display name and ID, and refresh the role on each request."""
     first = UUID('77777777-7777-4777-8777-777777777777')
     second = UUID('88888888-8888-4888-8888-888888888888')
     async with isolated_db.begin() as db:
@@ -321,7 +313,6 @@ async def test_me_projects_use_live_roles_and_assignments(
 
 
 async def test_login_limit_is_shared_by_normalized_email(administrator: UUID) -> None:
-    """Enforce a rolling email limit across separate clients and keep issuing no session on rejection."""
     async with client_for_console() as first, client_for_console() as second:
         for attempt in range(5):
             client = first if attempt % 2 else second
@@ -364,7 +355,6 @@ async def _reset_in_terminal(sessions: async_sessionmaker[AsyncSession]) -> tupl
 async def test_cli_reset_of_last_admin_revokes_session_and_requires_private_terminal(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Refuse redirected output and an occupied row, then recover the last admin from a real TTY."""
     async with client_for_console() as old, client_for_console() as new:
         assert (await log_in(old, ADMIN_EMAIL, PASSWORD)).status_code == 200
         args, env = _reset_cli_args(isolated_db)
@@ -433,7 +423,6 @@ async def test_temporary_login_expiry_boundary(
     remaining: int,
     status: int,
 ) -> None:
-    """Cap the restricted cookie at temporary password expiry and reject at the exact deadline."""
     from backend.app.console.service import account_sessions as service
 
     async with client_for_console() as admin, client_for_console() as member:
@@ -456,7 +445,6 @@ async def test_temporary_login_expiry_boundary(
 async def test_reset_does_not_commit_without_audit(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession]
 ) -> None:
-    """Keep the original temporary password and version when the reset audit cannot commit."""
     async with client_for_console() as admin, client_for_console() as member:
         assert (await log_in(admin, ADMIN_EMAIL, PASSWORD)).status_code == 200
         issued = await create_member(admin, administrator)

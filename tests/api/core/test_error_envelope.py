@@ -32,8 +32,6 @@ class _ValidationEnvelope(BaseModel):
 
 @pytest.fixture
 def app(fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch) -> FastAPI:
-    """Register test operations through the same assembly path as feature routes."""
-
     def include_routers(app: FastAPI) -> None:
         @app.get(f'{_PREFIX}/unauthorized')
         def unauthorized() -> None:
@@ -69,7 +67,6 @@ def app(fresh_http_app: Callable[[], FastAPI], monkeypatch: pytest.MonkeyPatch) 
 async def test_error_responses_keep_http_status_and_redact_private_details(
     app: FastAPI, path: str, status: int, private_detail: str
 ) -> None:
-    """Preserve status, authentication headers and server-issued trace IDs while redacting private text."""
     supplied_trace_id = '00000000000000000000000000000000'
     transport = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     async with httpx.AsyncClient(transport=transport, base_url='http://test') as client:

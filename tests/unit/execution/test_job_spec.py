@@ -1,5 +1,3 @@
-"""The task sent to the PC, checked against the PC control contract and its examples."""
-
 import json
 
 from pathlib import Path
@@ -28,7 +26,6 @@ def test_the_fingerprint_matches_the_one_the_pc_reports_for_the_example() -> Non
 
 @pytest.mark.parametrize(('frozen', 'sent'), _TABLES['exec_steps'])
 def test_a_step_reaches_the_pc_as_it_was_written(frozen: dict, sent: dict) -> None:
-    """Send the number, title and body of a frozen step unchanged."""
     case = job_spec.Case(
         'QA-1', 'Login', '', (job_spec.Step(frozen['stepNo'], frozen['title'], frozen['bodyMarkdown']),), ()
     )
@@ -48,12 +45,10 @@ def test_a_step_reaches_the_pc_as_it_was_written(frozen: dict, sent: dict) -> No
     slots = [f's{frozen["stepNo"]}-{name}' for name in ('1', '2', 't')]
     assert spec['input']['steps'] == [sent | {'artifact_ids': slots}]
     assert [artifact['artifact_id'] for artifact in spec['artifacts']] == slots
-    # An empty overview and an unused Tool list are left out.
     assert not {'overview', 'tools'} & set(spec['input'])
 
 
 def test_the_instructions_end_with_the_criteria_and_name_its_kinds() -> None:
-    """The PC is told which evidence kinds this revision of the criteria accepts."""
     text = job_spec.instructions(job_spec.Criteria(1, '# 증거 기준\n\n본문\n'))
 
     assert '`state`·`response`·`presence`만 쓰고' in text

@@ -1,8 +1,4 @@
-"""Unit tests for RequestConcurrencyLimitMiddleware at the ASGI layer.
-
-Each case holds a class's only slot with a request parked inside the wrapped
-application, then sends the request under test and inspects what it got back.
-"""
+# Park a request inside the app to keep the slot held while the request under test arrives.
 
 from __future__ import annotations
 
@@ -28,8 +24,6 @@ _UNCAPPED_PATH = '/api/v1/example/stream'
 
 
 class _GatedApp:
-    """ASGI test application that parks requests to the held path until released."""
-
     def __init__(self, *held_paths: str) -> None:
         self.calls: list[str] = []
         self.entered = {path: asyncio.Event() for path in held_paths or (_HELD_PATH,)}
@@ -82,7 +76,6 @@ async def _hold_the_slot(middleware: Any, app: _GatedApp, *, path: str = _HELD_P
 
 
 async def test_a_full_class_with_a_full_queue_refuses_without_running_the_request() -> None:
-    """Refuse the overflow request once both the slot and the queue are occupied."""
     app = _GatedApp()
     middleware = _middleware(app, queue_limit=1)
     holder = await _hold_the_slot(middleware, app)
@@ -107,7 +100,6 @@ async def test_a_full_class_with_a_full_queue_refuses_without_running_the_reques
 
 
 async def test_a_request_waiting_past_the_queue_timeout_is_refused() -> None:
-    """Verify a queued request that gets no slot within the wait limit is refused without running."""
     app = _GatedApp()
     middleware = _middleware(app, queue_limit=10, queue_timeout=0.05)
     holder = await _hold_the_slot(middleware, app)
@@ -121,7 +113,6 @@ async def test_a_request_waiting_past_the_queue_timeout_is_refused() -> None:
 
 
 async def test_a_queued_request_runs_once_the_slot_is_returned() -> None:
-    """Verify a request that finds the class full waits for the slot instead of failing."""
     app = _GatedApp()
     middleware = _middleware(app, queue_limit=1)
     holder = await _hold_the_slot(middleware, app)
@@ -137,7 +128,6 @@ async def test_a_queued_request_runs_once_the_slot_is_returned() -> None:
 
 
 async def test_probes_lifespan_and_uncapped_routes_pass_a_full_class() -> None:
-    """Verify health probes, lifespan, and routes marked uncapped neither wait for nor take a slot."""
     app = _GatedApp()
     middleware = _middleware(app, queue_limit=0)
     holder = await _hold_the_slot(middleware, app)
@@ -155,7 +145,6 @@ async def test_probes_lifespan_and_uncapped_routes_pass_a_full_class() -> None:
 
 
 async def test_a_request_that_raises_gives_its_slot_back() -> None:
-    """Verify an admitted request ending in an exception frees its slot for the next request."""
     app = _GatedApp()
     middleware = _middleware(app, queue_limit=0)
 
@@ -167,7 +156,6 @@ async def test_a_request_that_raises_gives_its_slot_back() -> None:
 
 
 async def test_external_io_routes_have_their_own_capacity() -> None:
-    """Admit one I/O request while defaults are full, then refuse further I/O until it completes."""
     app = _GatedApp(_HELD_PATH, _HELD_IO_PATH)
     middleware = _middleware(app, queue_limit=0)
     holder = await _hold_the_slot(middleware, app)

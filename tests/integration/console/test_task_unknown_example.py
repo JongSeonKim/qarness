@@ -1,5 +1,3 @@
-"""Replay the daemon-control unknown-outcome example over WSS, with the web cleanup in its middle."""
-
 from typing import TYPE_CHECKING
 
 import pytest
@@ -41,7 +39,6 @@ _AFTER_CLEANUP = ['late-start', 'resolved', 'confirmed-after-cleanup']
 async def test_the_task_unknown_example_holds_an_unconfirmed_end_until_it_is_cleaned_up(
     app: FastAPI, person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Hold the unconfirmed run, then answer as the example does after a person cleans it up."""
     job = await queue_example_run(person, project, isolated_db, _STEPS['claim'])
     names = {
         '"T1"': f'"{job.id}"',

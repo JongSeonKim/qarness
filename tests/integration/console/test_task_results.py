@@ -1,5 +1,3 @@
-"""Take the progress and the end of work that ran, and record its verdict, against real PostgreSQL."""
-
 import asyncio
 import hashlib
 import json
@@ -120,7 +118,6 @@ async def _offer(isolated_db: Factory) -> dispatch_model.Assignment:
 async def test_a_verdict_is_recorded_once_with_its_steps_model_seal_and_first_review(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Record what the PC judged, free the slot, hold the automatic review and answer a resend the same way."""
     _, given = await granted_run(person, project)
     signals = await project_signals(isolated_db)
     output = output_body(
@@ -163,14 +160,12 @@ async def test_a_verdict_is_recorded_once_with_its_steps_model_seal_and_first_re
     assert await project_signals(isolated_db) == signals
     [decision] = (await person.reconcile(held_report(given)))['decisions']
     assert decision['accepted_result_seq'] == 4
-    # Work that was reported on is not granted again.
     assert (await start_task(person, given, request_id='start'))['error']['code'] == 'stale_dispatch'
 
 
 async def test_agent_text_is_masked_before_storing_and_a_resend_gets_the_same_answer(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Mask the agent's summary, observation and evidence issues everywhere while keeping the raw digest."""
     world, given = await granted_run(person, project)
     secret = _secret()
     output = output_body(
@@ -231,7 +226,6 @@ async def test_agent_text_is_masked_before_storing_and_a_resend_gets_the_same_an
 async def test_a_secret_observed_model_is_masked_in_storage_and_the_run_view(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Judge the model on its raw value, and store and show only the masked one."""
     world, given = await granted_run(person, project)
     secret = _secret()
     observed = f'password={secret}'
@@ -254,7 +248,6 @@ async def test_a_secret_observed_model_is_masked_in_storage_and_the_run_view(
 async def test_a_deeply_nested_result_is_accepted_and_stored_without_recursion_failures(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Accept and store an output nested past the recursion limit, and end it as an invalid output."""
     _, given = await granted_run(person, project)
     secret = _secret()
     nested: object = f'password={secret}'
@@ -298,7 +291,6 @@ _INVALID_OUTPUTS: dict[str, dict[str, Any]] = {
 async def test_a_result_that_is_not_in_the_agreed_form_ends_the_run_without_a_verdict(
     person: Person, project: UUID, isolated_db: Factory, output: dict[str, Any]
 ) -> None:
-    """Take the end all the same, and record neither steps nor a verdict."""
     _, given = await granted_run(person, project)
 
     answer = await send_control(person, 'tasks.result', ran_report(given, output=output))
@@ -318,7 +310,6 @@ async def test_a_result_that_is_not_in_the_agreed_form_ends_the_run_without_a_ve
         ('failed', 'login_required', 'login_required'),
         ('failed', 'output_invalid', 'output_invalid'),
         ('failed', f'crashed with {_SECRET}', 'worker_error'),
-        # A cause that says nothing started does not fit work that ran.
         ('failed', 'grant_lost', 'worker_error'),
         ('failed', None, 'worker_error'),
         ('canceled', None, 'worker_error'),
@@ -328,7 +319,6 @@ async def test_a_result_that_is_not_in_the_agreed_form_ends_the_run_without_a_ve
 async def test_work_that_ended_in_an_error_has_a_cause_and_no_verdict(
     person: Person, project: UUID, isolated_db: Factory, state: str, reason: str | None, cause: str
 ) -> None:
-    """Keep the PC's own words with the offer only."""
     world, given = await granted_run(person, project)
     logged: list[str] = []
     sink = logger.add(logged.append, level='DEBUG')
@@ -376,7 +366,6 @@ async def test_the_model_is_only_what_the_cli_reported(
     *,
     with_file: bool,
 ) -> None:
-    """Judge the reported model the same way with and without evidence files."""
     _, given = await granted_run(person, project)
     artifact_id = 's1-1'
     report = result_with(
@@ -425,7 +414,6 @@ async def test_the_model_is_only_what_the_cli_reported(
 async def test_a_result_for_a_role_the_offer_does_not_have_is_refused(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Refuse the form, and with it the evidence access only a review may report."""
     _, given = await granted_run(person, project)
     access = [{'artifact_id': 's1-1', 'access': 'read'}]
 
@@ -443,7 +431,6 @@ async def test_a_result_for_a_role_the_offer_does_not_have_is_refused(
 async def test_output_another_cli_made_is_not_judged(
     person: Person, project: UUID, isolated_db: Factory, producer: str, state: str
 ) -> None:
-    """Take the end, and use neither its output nor the model it names."""
     _, given = await granted_run(person, project)
     output = output_body(step_body('1', artifact_ids=['s1-1']), step_body('2'))
 
@@ -464,7 +451,6 @@ async def test_output_another_cli_made_is_not_judged(
 async def test_a_success_the_daemon_reports_for_its_cli_is_judged(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """The contract lets the daemon be the producer of any report."""
     _, given = await granted_run(person, project)
 
     await send_control(person, 'tasks.result', ran_report(given, producer='daemon'))
@@ -475,7 +461,6 @@ async def test_a_success_the_daemon_reports_for_its_cli_is_judged(
 async def test_a_request_whose_transaction_failed_is_not_remembered(
     person: Person, project: UUID, isolated_db: Factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Remember a request ID only with what was committed for it."""
     _, given = await granted_run(person, project)
     take = task_launches.take_end
 
@@ -499,7 +484,6 @@ async def test_a_request_whose_transaction_failed_is_not_remembered(
 async def test_only_a_report_received_after_the_grant_ends_its_replay(
     person: Person, project: UUID, isolated_db: Factory, state: str
 ) -> None:
-    """A report from before the grant is kept, and says nothing about whether the grant arrived."""
     _, given = await given_offer(person, project)
     early = progress_report(given, 2, state=state)
     assert (await send_control(person, 'tasks.progress', early))['ok'] is True
@@ -507,7 +491,6 @@ async def test_only_a_report_received_after_the_grant_ends_its_replay(
 
     for _ in range(2):
         assert (await start_task(person, given, request_id='start'))['body'] == {'granted': True}
-    # The same report sent again tells nothing new.
     assert (await send_control(person, 'tasks.progress', early))['ok'] is True
     assert (await start_task(person, given, request_id='start'))['body'] == {'granted': True}
 
@@ -522,7 +505,6 @@ async def test_only_a_report_received_after_the_grant_ends_its_replay(
 async def test_a_result_with_files_waits_for_them_with_its_steps_recorded(
     person: Person, project: UUID, administrator: UUID, isolated_db: Factory
 ) -> None:
-    """Free the slot, keep the offer open and give no verdict until the files are in."""
     _, given = await granted_run(person, project)
     signals = await project_signals(isolated_db)
     output = output_body(
@@ -561,7 +543,6 @@ async def test_a_result_with_files_waits_for_them_with_its_steps_recorded(
 async def test_a_result_with_files_and_another_model_is_not_judged_early(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Wait for the files, and keep the model that will deny the run its verdict."""
     _, given = await granted_run(person, project)
     output = output_body(step_body('1', artifact_ids=['s1-1']), step_body('2'))
 
@@ -584,7 +565,6 @@ async def test_a_result_with_files_and_another_model_is_not_judged_early(
 async def test_an_end_the_pc_cannot_confirm_is_stored_and_keeps_the_slot(
     person: Person, project: UUID, isolated_db: Factory, changes: dict[str, Any]
 ) -> None:
-    """Store the end without its output or model, keeping the run, offer and slot until confirmed later."""
     _world, given = await granted_run(person, project)
     signals = await project_signals(isolated_db)
     report = ran_report(given, output={}, **changes)
@@ -623,7 +603,6 @@ _CONFIRMED_AT = '2026-12-23T01:00:59.000Z'
 async def test_a_late_confirmation_ends_an_unconfirmed_run_without_a_verdict(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """End the run with an empty seal, the cause from its report, and one answer for a resend."""
     _world, given = await granted_run(person, project)
     report = unconfirmed_report(given)
     assert (await send_control(person, 'tasks.result', report))['ok'] is True
@@ -673,7 +652,6 @@ async def test_a_late_confirmation_ends_an_unconfirmed_run_without_a_verdict(
 async def test_a_late_confirmation_must_match_the_stored_result_and_a_current_offer(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Ignore a missing result, another sequence or an unknown offer without accepting the update."""
     _world, given = await granted_run(person, project)
     update = late_confirmation(given, 4, observed_at=_CONFIRMED_AT)
 
@@ -717,7 +695,6 @@ async def test_a_late_confirmation_must_match_the_stored_result_and_a_current_of
 async def test_a_late_confirmation_for_an_offer_without_a_launch_is_ignored(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Answer an unstarted offer's confirmation without treating it as an exit."""
     _, given = await given_offer(person, project)
     answer = await send_control(
         person,
@@ -738,7 +715,6 @@ async def test_a_late_confirmation_for_an_offer_without_a_launch_is_ignored(
 async def test_a_late_confirmation_for_a_server_closed_offer_only_records_the_exit(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Record the exit time of a server-closed offer without changing its run, slot or offer."""
     _, given = await granted_run(person, project)
     assert (await send_control(person, 'tasks.result', unconfirmed_report(given)))['ok'] is True
     async with isolated_db.begin() as db:
@@ -769,14 +745,12 @@ async def test_a_late_confirmation_for_a_server_closed_offer_only_records_the_ex
     assert await run_state(isolated_db) == ('running', None, None, False)
     assert await assignment_rows(isolated_db) == [(1, 8, 'D2', False, True)]
     assert (await closure_rows(isolated_db), await seal_records(isolated_db)) == ([], [])
-    # The run no longer reads as an exit nobody confirmed.
     assert await project_signals(isolated_db) == [*signals, 'run.changed']
 
 
 async def test_a_late_confirmation_after_a_stop_ends_as_human_stop(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Use the stored stop's actor and reason when the confirmed run is stopped."""
     _, given = await granted_run(person, project)
     run_id = given['attempt_id']
     stopped = await stop_run(person.client, person.headers, run_id, 1, reason='뒤늦은 확인', key='late-stop')
@@ -808,7 +782,6 @@ async def test_a_late_confirmation_after_a_stop_ends_as_human_stop(
 async def test_a_late_confirmation_for_an_ended_assignment_is_ignored(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Leave an ended not-started run and its launch alone, and answer without accepting the update."""
     _, given = await granted_run(person, project)
     assert (await send_control(person, 'tasks.result', ended_report(given)))['ok'] is True
     signals = await project_signals(isolated_db)
@@ -855,7 +828,6 @@ async def test_a_late_confirmation_for_an_ended_assignment_is_ignored(
 async def test_a_mixed_late_confirmation_ignores_the_ended_run_and_ends_the_unconfirmed_one(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Keep the whole reconcile successful and apply the confirmation that matches an unconfirmed result."""
     await queued_world(person, project, 2)
     [first] = await claim_work(person)
     assert (await start_task(person, first))['body'] == {'granted': True}
@@ -902,7 +874,6 @@ async def test_a_mixed_late_confirmation_ignores_the_ended_run_and_ends_the_unco
 
 
 async def _counted_reconcile(person: Person, body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-    """Return the SQL statement count and answer of one reconcile request."""
     count = [0]
 
     def tick(*_: object) -> None:
@@ -919,7 +890,6 @@ async def _counted_reconcile(person: Person, body: dict[str, Any]) -> tuple[int,
 async def test_reconcile_reads_held_offers_in_the_same_queries_whatever_their_count(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Read one held offer and two hundred in one query rather than one query per offer."""
     _, given = await given_offer(person, project)
     held = held_report(given)
     extras = [
@@ -939,7 +909,6 @@ async def test_reconcile_reads_held_offers_in_the_same_queries_whatever_their_co
 async def test_reconcile_reads_any_number_of_confirmations_in_the_same_queries(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Read a few or too many distinct confirmations in the same queries without an error."""
     await given_offer(person, project)
     updates = [
         {
@@ -968,7 +937,6 @@ async def test_reconcile_reads_any_number_of_confirmations_in_the_same_queries(
 async def test_repeated_late_confirmations_keep_only_the_first(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Keep the first confirmation for an assignment before lookup, even when its sequence is wrong."""
     _, given = await granted_run(person, project)
     assert (await send_control(person, 'tasks.result', unconfirmed_report(given)))['ok'] is True
     wrong = late_confirmation(given, 5, observed_at=_CONFIRMED_AT)
@@ -1008,7 +976,6 @@ async def test_repeated_late_confirmations_keep_only_the_first(
 async def test_work_reported_as_run_without_a_grant_is_not_taken(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Judge nothing that was not allowed to start."""
     _, given = await given_offer(person, project)
 
     answer = await send_control(person, 'tasks.result', ran_report(given))
@@ -1036,7 +1003,6 @@ async def test_reports_are_replayed_as_the_table_says(
     *,
     granted: bool,
 ) -> None:
-    """Judge a second report of an offer by its sequence or by the report already taken."""
     _, given = await (granted_run if granted else given_offer)(person, project)
     first_progress = progress_report(given, state='running' if granted else 'waiting')
     result = ran_report(given) if granted else _ran_nothing(given)
@@ -1089,7 +1055,6 @@ def _ran_nothing(given: dict[str, Any]) -> dict[str, Any]:
 
 
 async def test_progress_shows_the_wait_and_then_the_start(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Change the run only when what it shows changes, and note the start the PC gives."""
     _, given = await given_offer(person, project)
     signals = await project_signals(isolated_db)
 
@@ -1112,7 +1077,6 @@ async def test_progress_shows_the_wait_and_then_the_start(person: Person, projec
     assert started.isoformat() == '2026-12-23T01:00:30+00:00'
     assert await job_rows(isolated_db) == [('running', None, 6)]
     assert (await run_rows(isolated_db)) == [('running', 6, False)]
-    # The wait appears and clears, the grant changes the round too, and the start is seen once.
     # The signals of the grant's one commit come in the order of their IDs, so only their number is fixed.
     assert sorted((await project_signals(isolated_db))[len(signals) :]) == ['round.changed', *['run.changed'] * 4]
     assert (await start_task(person, given, request_id='start'))['body'] == {
@@ -1124,7 +1088,6 @@ async def test_progress_shows_the_wait_and_then_the_start(person: Person, projec
 async def test_a_progress_report_for_a_finalized_round_changes_nothing(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Take it, so that the PC carries on to its end report."""
     _, given = await granted_run(person, project)
     await finalize_rounds(person)
 
@@ -1138,7 +1101,6 @@ async def test_a_progress_report_for_a_finalized_round_changes_nothing(
 async def test_a_report_that_waited_while_the_server_closed_the_offer_is_refused(
     person: Person, project: UUID, isolated_db: Factory, operation: str
 ) -> None:
-    """Judge the offer as it is once the round is locked."""
     world, given = await granted_run(person, project)
     body = progress_report(given) if operation == 'progress' else ran_report(given)
 
@@ -1158,7 +1120,6 @@ async def test_a_report_that_waited_while_the_server_closed_the_offer_is_refused
 async def test_a_result_that_waited_while_the_run_ended_leaves_it_as_it_was(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Keep the first recorded cause, and only close the offer."""
     world, given = await granted_run(person, project)
 
     async def report() -> Any:
@@ -1185,7 +1146,6 @@ _AFTER: dict[Any, tuple[tuple[str, bool, bool], tuple[str, bool, bool]]] = {
     disconnect_pc: (_RECORDED, ('running', True, True)),
     disable_account: (_RECORDED, ('running', True, True)),
     remove_from_project: (_RECORDED, _RECORDED),
-    # A finalized round takes the end of the process and no verdict.
     finalize_change: (_RECORDED, ('running', False, False)),
 }
 
@@ -1201,7 +1161,6 @@ async def test_a_result_and_a_change_to_the_run_take_turns(
     *,
     result_first: bool,
 ) -> None:
-    """Judge at most once, never over an ended run, and hold no slot for work that is over."""
     world, given = await granted_run(person, project)
     change = await prepare(person, project, administrator)
 
@@ -1224,7 +1183,6 @@ async def test_a_result_and_a_change_to_the_run_take_turns(
 
 
 async def test_results_sent_at_once_give_one_verdict(person: Person, project: UUID, isolated_db: Factory) -> None:
-    """Accept every copy of the report that won and refuse every copy of the other."""
     _, given = await granted_run(person, project)
     reports: Sequence[dict[str, Any]] = [ran_report(given), ran_report(given, output=output_body(verdict='FAIL'))] * 4
 
@@ -1244,7 +1202,6 @@ async def test_results_sent_at_once_give_one_verdict(person: Person, project: UU
 async def test_a_verdict_is_not_kept_without_its_first_review(
     person: Person, project: UUID, isolated_db: Factory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Roll everything back when the review cannot be recorded, and take the same report later."""
     _, given = await granted_run(person, project)
     ensure = task_launches.initial_reviews.ensure_initial_review
 
@@ -1275,7 +1232,6 @@ async def test_a_verdict_is_not_kept_without_its_first_review(
 async def test_the_next_run_is_given_once_a_result_frees_the_slot(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Carry on through the queue past the person's limit of four."""
     world = await queued_world(person, project, 6)
     recorded = 0
     held: list[dict[str, Any]] = []
@@ -1297,7 +1253,6 @@ async def test_the_next_run_is_given_once_a_result_frees_the_slot(
 async def test_the_database_keeps_one_first_review_and_known_values(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Reject unknown values, a model without a source, a second first review and a review that half ended."""
     _, given = await granted_run(person, project)
     await send_control(person, 'tasks.result', ran_report(given))
     run_id, job_id = UUID(given['attempt_id']), UUID(given['task_id'])
@@ -1368,7 +1323,6 @@ async def test_the_database_keeps_one_first_review_and_known_values(
 async def test_the_database_keeps_a_launch_exit_state_and_its_confirmed_time(
     person: Person, project: UUID, isolated_db: Factory
 ) -> None:
-    """Accept a confirmed exit with its time and reject unknown or incomplete exit records."""
     _, given = await granted_run(person, project)
     report = ran_report(given)
     assert (await send_control(person, 'tasks.result', report))['ok'] is True

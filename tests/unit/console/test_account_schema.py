@@ -34,7 +34,6 @@ _SCHEMAS = {
 
 @pytest.mark.parametrize(('schema', 'valid', 'payload'), _CONTRACT['web_cases'])
 def test_account_web_schema_vectors(schema: str, *, valid: bool, payload: object) -> None:
-    """Validate account wire shapes, including the declared author key schemas."""
     adapter = TypeAdapter(_SCHEMAS[schema])
     if valid:
         adapter.validate_python(payload, by_alias=True, by_name=False)

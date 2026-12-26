@@ -80,9 +80,9 @@ jobs:
       - run: uv run --locked python -m backend.scripts.check_baseline_revision
       - run: uv run --locked python tools/check_repository_boundaries.py
       - run: uv run --locked pytest -n0 tests/unit/author/test_package_contract.py
-      - name: Check repository file formats and test docstrings
+      - name: Check repository file formats
         run: |
-          for hook in end-of-file-fixer check-json check-yaml check-toml tombi-lint tombi-format ruff-test-docstrings; do
+          for hook in end-of-file-fixer check-json check-yaml check-toml tombi-lint tombi-format; do
             uv run --locked prek run "$hook" --all-files
           done
       - name: Report job time budget

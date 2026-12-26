@@ -27,7 +27,6 @@ async def test_browser_registration_follows_the_contract_example(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Complete prepare, authorize, approve and token exchange with the example payloads."""
     example = load_example('registration-browser.json')
     samples = example['samples']
     async with isolated_db.begin() as db:
@@ -201,7 +200,6 @@ async def test_denied_example_cancels_and_rejects_unready_or_stale_checks(
     isolated_db: async_sessionmaker[AsyncSession],
     clock: list[datetime],
 ) -> None:
-    """Follow the denied example through authorize, cancel and preflight refusals."""
     example = load_example('registration-denied.json')
     samples = example['samples']
 

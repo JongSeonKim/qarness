@@ -152,7 +152,6 @@ async def test_catalog_route(
     output: str | None,
     _conflicts: list[str],
 ) -> None:
-    """Every registered operation enforces its contract permission and emits its response shape."""
     method, url, body = setup.request(operation, input_schema)
     async with client_for_console() as client:
         async with isolated_db.begin() as db:
@@ -188,7 +187,6 @@ async def test_catalog_member_cannot_manage(
     input_schema: str | None,
     grant: str,
 ) -> None:
-    """A regular member cannot change access or promote their own account, even with an individual grant."""
     if grant == 'explicit':
         async with isolated_db.begin() as db:
             db.add(AccountPermission(account_id=setup.member_id, code=permission, effect='allow'))
@@ -203,7 +201,6 @@ async def test_catalog_member_cannot_manage(
 async def test_catalog_write_requires_account_header(
     setup: CatalogSetup, operation: str, input_schema: str, header: str
 ) -> None:
-    """Reject writes with a missing or different account header, even for a valid administrator."""
     method, url, body = setup.request(operation, input_schema)
     headers = dict(setup.admin)
     headers.pop('X-QA-User')
@@ -218,7 +215,6 @@ async def test_catalog_write_requires_account_header(
 async def test_catalog_write_requires_origin(
     setup: CatalogSetup, operation: str, input_schema: str, origin: str | None
 ) -> None:
-    """Reject foreign or missing origins on each otherwise authorized catalog write."""
     method, url, body = setup.request(operation, input_schema)
     headers = dict(setup.admin)
     if origin is None:
@@ -245,7 +241,6 @@ async def test_project_access(
     detail_status: int,
     show_managed: bool,
 ) -> None:
-    """Check existence hiding and sensitive SUT/member fields with populated management data."""
     project_id = UUID(setup.project_id)
     async with isolated_db.begin() as db:
         actor = await add_human(db, email='actor@example.org', hashed_password='fixture', role=role)
@@ -292,7 +287,6 @@ async def test_project_access(
 async def _category_rejection(
     client: httpx.AsyncClient, setup: CatalogSetup, method: str, url: str, condition: str
 ) -> tuple[str, dict]:
-    """Arrange one rejected category write or TC selection and return its request."""
     root = f'{API}/projects/{setup.project_id}'
     categories = f'{root}/tc-categories'
     if condition == 'foreign_category':
@@ -332,7 +326,6 @@ async def test_catalog_rejections(
     status: int,
     code: str,
 ) -> None:
-    """Translate project, account and catalog conflicts to their public errors."""
     async with client_for_console() as client:
         target = None
         if condition == 'non_human':
@@ -394,7 +387,6 @@ async def test_blank_tool_usage_write_is_rejected(
     isolated_db: async_sessionmaker[AsyncSession],
     method: str,
 ) -> None:
-    """Reject an empty Tool usage on create or update without changing the catalog."""
     url = f'{API}/projects/{setup.project_id}/tools'
     body = _TOOL | {'bodyMarkdown': ''}
     if method == 'POST':
@@ -415,7 +407,6 @@ async def test_blank_tool_usage_reads_and_updates(
     administrator: UUID,
     isolated_db: async_sessionmaker[AsyncSession],
 ) -> None:
-    """Read stored blank usage, reject another blank update and save the next revision when filled."""
     async with isolated_db.begin() as db:
         blank = await stored_tools.create_tool(
             db,
@@ -455,7 +446,6 @@ async def test_blank_tool_usage_reads_and_updates(
 async def test_catalog_versions(
     setup: CatalogSetup, kind: str, current: int, expected: int, *, change: bool, status: int, version: int
 ) -> None:
-    """Increment the version only on change and retain the stored version after a stale write."""
     root = f'{API}/projects/{setup.project_id}/{kind}'
     operation = 'POST' if kind == 'sut-targets' else 'PUT'
     key = 'expectedVersion' if kind == 'sut-targets' else 'expectedRevision'
@@ -495,7 +485,6 @@ async def test_catalog_versions(
 async def test_catalog_step_numbers(
     setup: CatalogSetup, existing: list[int], last: int, supplied: list[int | None], status: int, saved: list[int]
 ) -> None:
-    """Keep current step numbers on reorder and refuse deleted or unissued numbers."""
     url = f'{API}/projects/{setup.project_id}/test-cases/{setup.case_id}'
     async with client_for_console() as client:
         steps = [_STEP | {'stepNo': 1}, *(_STEP for _ in range(last - 1))]
@@ -539,7 +528,6 @@ async def test_catalog_roles(
     audits: int,
     target_kind: str,
 ) -> None:
-    """Apply role changes under the last-admin rule and audit each actual change."""
     from sqlalchemy import func, select
 
     from backend.app.system.model import Audit
@@ -603,7 +591,6 @@ async def test_write_use_cases_recheck_after_authentication(
     status: int,
     code: str,
 ) -> None:
-    """Call the use case directly after changing a previously authenticated actor's access."""
     project_id = UUID(setup.project_id)
     actor_id = setup.member_id if change == 'unassign' else administrator
     async with isolated_db.begin() as db:
@@ -697,7 +684,6 @@ async def test_write_use_cases_recheck_after_authentication(
 async def test_admin_catalog_list_rejects_missing_project(
     administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], resource: str
 ) -> None:
-    """Reject a missing project for an administrator with access to all existing projects."""
     headers = await issue_session_headers(isolated_db, administrator)
     async with client_for_console() as client:
         response = await client.get(f'{API}/projects/{uuid4()}/{resource}', headers=headers)
@@ -705,7 +691,6 @@ async def test_admin_catalog_list_rejects_missing_project(
 
 
 _QA = ('console.qa.read', 'console.qa.write')
-# Every console write with a path ID and the permissions its contract names. Personal writes need none.
 _UUID_WRITE_PATHS = [
     (row[0], row[2], (row[1],))
     for row in CASES['catalog_routes']
@@ -733,7 +718,6 @@ _OPAQUE_WRITE_PATHS = [
     ('PUT C/me/daemon/providers/{id}', 'ProviderChange', ()),
 ]
 _WRITE_PATHS = [*_UUID_WRITE_PATHS, *_OPAQUE_WRITE_PATHS]
-# Writes without a path ID have no path format to check, only a permission.
 _CREATE_PATHS = [
     ('POST C/projects', 'CreateProject', ('console.project.manage',)),
     ('POST C/users', 'CreateUser', ('console.user.manage',)),
@@ -741,7 +725,6 @@ _CREATE_PATHS = [
 
 
 def test_write_path_validation_vectors_cover_registered_routes() -> None:
-    """Require an HTTP precedence vector for every console write with path parameters."""
     app = registrar.register_app()
     paths = {
         (method.upper(), re.sub(r'{[^}]+}', '{}', path))
@@ -762,7 +745,6 @@ def test_write_path_validation_vectors_cover_registered_routes() -> None:
 async def test_write_checks_the_session_before_the_path_format(
     setup: CatalogSetup, operation: str, input_schema: str | None
 ) -> None:
-    """An invalid value in any typed path slot returns 401 without a session and 422 with one."""
     method, url, body = setup.request(operation, input_schema)
     if input_schema is None:
         body = {'expectedVersion': 1}
@@ -793,11 +775,6 @@ async def test_write_declares_and_rechecks_its_permission(
     input_schema: str | None,
     permission: str,
 ) -> None:
-    """Losing the permission stops a write both before its body is read and after the route has let it in.
-
-    An administrator write also stops a regular user who was granted the permission, before the body is read.
-    """
-
     @asynccontextmanager
     async def revoke_once_authorized(factory: async_sessionmaker[AsyncSession]) -> AsyncGenerator[AsyncSession]:
         async with open_request_session(factory) as db:
@@ -854,7 +831,6 @@ async def test_request_checks_answer_with_the_first_failure(
     status: int,
     code: str,
 ) -> None:
-    """A request that fails several checks at once is answered by the first of them in the contract's order."""
     async with isolated_db.begin() as db:
         until = datetime.now(UTC) + timedelta(hours=1) if 'restricted' in failing else None
         actor = await add_human(
@@ -886,7 +862,6 @@ async def test_request_checks_answer_with_the_first_failure(
 async def test_write_to_an_opaque_path_requires_a_session(
     setup: CatalogSetup, operation: str, input_schema: str | None
 ) -> None:
-    """Pairing request IDs and provider names have no format to check; without a session they are still refused."""
     method, url, body = setup.request(operation, input_schema)
     async with client_for_console() as client:
         refused = await client.request(method, url, headers=ORIGIN_HEADER, json=body)

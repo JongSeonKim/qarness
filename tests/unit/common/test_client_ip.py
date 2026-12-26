@@ -36,7 +36,6 @@ def _visitor(*sent: str, header: str = _HEADER, peer: str = _PEER) -> str:
     ],
 )
 def test_unusable_header_falls_back_to_the_peer(sent: tuple[str, ...]) -> None:
-    """Count a request under its connection when the header does not name exactly one address."""
     assert _visitor(*sent) == _PEER
 
 
@@ -52,6 +51,5 @@ def test_unusable_header_falls_back_to_the_peer(sent: tuple[str, ...]) -> None:
     ],
 )
 def test_one_visitor_has_one_identity(first: str, second: str, *, same: bool) -> None:
-    """Match spellings of one address and addresses in one IPv6 /64, from the header or the connection."""
     assert (_visitor(first) == _visitor(second)) is same
     assert (_visitor(header='', peer=first) == _visitor(header='', peer=second)) is same
