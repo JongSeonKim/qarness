@@ -1,5 +1,3 @@
-"""What one PC last reported, shared by the feature that stores it and the one that judges it."""
-
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 

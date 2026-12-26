@@ -31,7 +31,7 @@ async def prepare_registration(
         body = parse_prepare(await request.body())
     except InvalidMessageError:
         return plain_error('invalid_request', status=400, retryable=False)
-    # A missing or unusable credential changes nothing about the answer; it only decides whether the web asks.
+    # A resume credential affects automatic approval only. The response must not disclose its validity.
     credential = bearer_token(request.headers.get('authorization'))
     outcome = await registration_service.prepare(factory, body, ip, credential=credential)
     if isinstance(outcome, Refusal):

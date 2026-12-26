@@ -1,5 +1,3 @@
-"""Identity checks and storage operations for the dedicated preview."""
-
 import re
 import secrets
 import tomllib
@@ -50,7 +48,8 @@ TargetState = Literal['fresh', 'prepared', 'initializing', 'complete']
 
 
 class PreviewError(Exception):
-    """An operation and reason code suitable for terminal output."""
+    # Only include safe operation and reason codes because the CLI prints these errors directly.
+    pass
 
 
 @contextmanager
@@ -90,7 +89,7 @@ def command(
 
 
 class Keychain:
-    """Use macOS Security CLI access and keep the password out of argv."""
+    # Use interactive input for writes because the host exposes process arguments.
 
     def _run(self, *args: str, input_bytes: bytes = b'') -> CompletedProcess[bytes]:
         try:
@@ -231,7 +230,7 @@ def bucket_empty(client: S3Client, target: Target) -> bool:
 
 
 def clear_bucket(client: S3Client, target: Target) -> None:
-    # Restart from the first page after each deletion. Keep the marker until all other objects are gone.
+    # Deleting keys changes pagination. Keep the ownership marker until the rest of the bucket is empty.
     while True:
         page = client.list_objects_v2(Bucket=target.bucket)
         keys: list[ObjectIdentifierTypeDef] = [
@@ -326,7 +325,7 @@ async def schema_empty(connection: asyncpg.Connection) -> bool:
 async def instance_matches(connection: asyncpg.Connection, *, required: bool) -> bool:
     if await connection.fetchval('SELECT to_regclass($1)', f'{PREVIEW_SCHEMA}.instance') is None:
         return not required
-    # The relation must be the application's ordinary, non-inherited table.
+    # Read only the instance table itself so inherited rows cannot establish the identity of the deployment.
     if (
         await connection.fetchval('SELECT relkind FROM pg_class WHERE oid = $1::regclass', f'{PREVIEW_SCHEMA}.instance')
         != b'r'
@@ -448,7 +447,7 @@ async def begin_initialization(
 
 
 async def clear_schema(connection: asyncpg.Connection) -> None:
-    # Capture only the baseline's local trigger functions before dropping their tables.
+    # Dropping the tables removes the trigger metadata needed to identify their functions.
     # Unrelated overloads and external dependents must still block reset.
     functions = await connection.fetch(
         """

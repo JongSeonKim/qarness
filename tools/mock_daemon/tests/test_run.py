@@ -21,7 +21,6 @@ from qarness_mock_daemon.run import run
 from qarness_mock_daemon.state import Assignments, load_state, profile_paths, write_scene, write_state
 
 _TOKEN = 'secret-device-token'
-# The first heartbeat comes before the first claim, so that a PC just registered can be given work at once.
 _OPENING = ['session.hello', 'session.heartbeat', 'tasks.reconcile', 'tasks.claim']
 _HELLO_SAMPLES = load_fixture('registration-browser.json')['samples']
 _HEARTBEATS = {step['id']: step for step in load_fixture('session-heartbeat.json')['steps']}
@@ -43,7 +42,6 @@ _RECOVERY = {
 
 
 def _report(provider: dict[str, Any]) -> dict[str, Any]:
-    """Keep what a provider report says, apart from whose it is and when it was observed."""
     return {key: value for key, value in provider.items() if key not in ('provider', 'observed_at')}
 
 
@@ -64,7 +62,6 @@ def _held(assignment: dict[str, Any], state: str, seq: int) -> dict[str, Any]:
 
 
 def _two_steps(task_id: str) -> dict[str, Any]:
-    """An offer of the example's task with its two steps, under its own names."""
     assignment = _RECOVERY['claim-restore']['response']['body']['assignments'][0]
     return assignment | {'task_id': task_id, 'attempt_id': f'{task_id}-A'}
 
@@ -94,7 +91,6 @@ def _cancel_frame(
 def _decision(
     named: dict[str, Any], *, cancel_requested: bool, accepted_result_seq: int | None, **said: object
 ) -> dict[str, Any]:
-    """What reconcile records about one granted task, named by a held entry or a termination update."""
     return {
         'task_id': named['task_id'],
         'attempt_id': named['attempt_id'],
@@ -193,8 +189,6 @@ class _FakeWebSocketServer:
 
 
 class RunTest(unittest.TestCase):
-    """Exercise the run command against fake HTTP and WebSocket controllers."""
-
     def setUp(self) -> None:
         self._home = tempfile.TemporaryDirectory()
         self.home = Path(self._home.name)
@@ -252,7 +246,6 @@ class RunTest(unittest.TestCase):
         return assignments, tasks
 
     def test_accepted_false_keeps_the_connection_and_sends_more_heartbeats_https(self) -> None:
-        """Keep sending heartbeats and headers after an accepted false HTTP response."""
         stop = threading.Event()
         with (
             FakeController() as controller,
@@ -288,7 +281,6 @@ class RunTest(unittest.TestCase):
             self.assertEqual(hello['body']['daemon_version'], '0.1.0+mock')
 
     def test_accepted_false_keeps_the_connection_and_sends_more_heartbeats_wss(self) -> None:
-        """Keep sending heartbeats and headers after an accepted false WSS response."""
         stop = threading.Event()
         with (
             _FakeWebSocketServer() as server,
@@ -317,7 +309,6 @@ class RunTest(unittest.TestCase):
             self.assertNotIn(_TOKEN, json.dumps(requests_copy))
 
     def test_the_task_wake_example_claims_at_once_as_written(self) -> None:
-        """Negotiate wake, confirm the notice and claim without waiting for the next period."""
         claims: list[dict[str, Any]] = []
 
         def handler(payload: dict[str, Any]) -> Any:
@@ -351,7 +342,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(started['task_id'], 'T1')
 
     def test_a_wake_that_arrives_before_a_claim_is_answered_is_claimed_for_next(self) -> None:
-        """Do not sleep on a notice that was read while waiting for an answer."""
         claims: list[dict[str, Any]] = []
 
         def handler(payload: dict[str, Any]) -> Any:
@@ -371,7 +361,6 @@ class RunTest(unittest.TestCase):
             self.assertEqual(errors, [])
 
     def test_wakes_seen_during_a_claim_lead_to_one_claim_after_it(self) -> None:
-        """Each notice is confirmed, and one claim serves all of them."""
         claims: list[dict[str, Any]] = []
         replies: list[dict[str, Any]] = []
         incoming: list[dict[str, Any]] = []
@@ -393,7 +382,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual([reply['request_id'] for reply in replies], ['wake', 'again'])
 
     def test_auth_expired_stops_and_keeps_the_profile(self) -> None:
-        """Stop permanently on auth_expired without erasing the registration."""
         with FakeController() as controller, patch.object(constants, 'HEARTBEAT_INTERVAL_SECONDS', 0.05):
             controller.control_handler = lambda payload: (
                 (
@@ -436,7 +424,6 @@ class RunTest(unittest.TestCase):
         return heartbeats[0]['body']
 
     def test_heartbeats_match_the_example_in_every_scene(self) -> None:
-        """Report what the example's controller expects, changing one thing per scene."""
         example = _HEARTBEATS['beat-1']['request']['body']
         normal = self._first_heartbeat('normal')
         self.assertEqual(set(normal), set(example))
@@ -466,7 +453,6 @@ class RunTest(unittest.TestCase):
             self.assertGreaterEqual(age.total_seconds(), 60)
 
     def test_silent_scene_drops_the_connection_once_and_comes_back(self) -> None:
-        """Vanish without a close frame, return while the scene stays selected and close normally on stop."""
         stop = threading.Event()
         with (
             _FakeWebSocketServer() as server,
@@ -487,7 +473,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(server.close_codes, [1006, 1000])
 
     def test_refused_session_and_expired_credential_follow_the_example(self) -> None:
-        """Negotiate again after stale_session and stop on auth_expired."""
         refusals = [_REFUSALS['old-session']['response']['error'], _REFUSALS['expired']['response']['error']]
 
         def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -507,7 +492,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(refusals, [])
 
     def test_old_protocol_scene_fails_with_incompatible_version(self) -> None:
-        """Stop permanently when the old-protocol scene is refused."""
         with FakeController() as controller:
             self._write_profile(controller.origin, scene='old-protocol')
             with self.assertRaises(MockDaemonError) as raised:
@@ -519,7 +503,6 @@ class RunTest(unittest.TestCase):
             self.assertEqual(hello['protocol_version'], 0)
 
     def test_stale_epoch_clears_the_stored_registration(self) -> None:
-        """Clear the stored registration when the controller refuses a stale epoch."""
         with FakeController() as controller:
             controller.control_handler = lambda payload: (
                 200,
@@ -541,7 +524,6 @@ class RunTest(unittest.TestCase):
             self.assertNotIn('registration', state)
 
     def _requests(self, controller: FakeController, op: str, wanted: int) -> list[dict[str, Any]]:
-        """Run until this many requests of one kind arrived, then stop."""
         stop = threading.Event()
         thread, errors = self._run_in_thread(stop)
         deadline = time.monotonic() + 5
@@ -557,7 +539,6 @@ class RunTest(unittest.TestCase):
         return found
 
     def test_claim_lost_scene_recovers_the_assignment_and_takes_no_more(self) -> None:
-        """Ask again without new work after losing the answer, start it and report it as held, also after a restart."""
         lost, restore, start = _RECOVERY['claim-lost'], _RECOVERY['claim-restore'], _RECOVERY['start']['request']
         assignment = restore['response']['body']['assignments'][0]
 
@@ -578,7 +559,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(first['body'], lost['request']['body'])
         self.assertEqual(second['body'], restore['request']['body'])
         self.assertEqual([p['body'] for p in starts], [start['body']])
-        # A slot is still free, so new work is asked for.
         holding = {
             'limit': 1,
             'held_task_ids': [assignment['task_id']],
@@ -588,7 +568,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(restarted['body'], holding)
 
     def test_grant_lost_scene_reconnects_and_ends_the_task_without_starting(self) -> None:
-        """Lose the grant and the connection, find the grant by comparing and report that nothing was started."""
         restore, reconcile = _RECOVERY['claim-restore'], _RECOVERY['reconcile-granted']
         offered = [restore['response']['body']]
 
@@ -617,7 +596,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(ops.count('tasks.start'), 1)
 
     def test_an_unseen_start_request_is_sent_again_under_the_same_id(self) -> None:
-        """Ask again with the first request's ID when the controller never saw it."""
         assignment = _RECOVERY['claim-restore']['response']['body']['assignments'][0]
         unanswered = [True]
 
@@ -640,7 +618,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(compared[1]['body'], _RECOVERY['reconcile-not-seen']['request']['body'])
 
     def test_a_refused_start_is_reported_until_the_report_is_answered(self) -> None:
-        """End a refused task with the reason given and keep the report until the controller takes it."""
         assignment = _RECOVERY['claim-restore']['response']['body']['assignments'][0]
         unanswered = [True]
 
@@ -670,7 +647,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
 
     def test_a_start_of_a_withdrawn_offer_drops_the_task(self) -> None:
-        """Forget a task the controller no longer offers and go on."""
         assignment = _RECOVERY['claim-restore']['response']['body']['assignments'][0]
         offered = [assignment]
 
@@ -691,7 +667,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(claim['body'], {'limit': 1, 'held_task_ids': [], 'held': []})
 
     def test_assignments_of_an_earlier_registration_are_dropped(self) -> None:
-        """Report nothing held once the PC is registered anew."""
         assignment = _RECOVERY['claim-restore']['response']['body']['assignments'][0]
 
         def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -713,7 +688,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(claim['body'], {'limit': 1, 'held_task_ids': [], 'held': []})
 
     def _work(self, controller: FakeController, tasks: int, *, scene: str = 'normal') -> list[dict[str, Any]]:
-        """Hand out this many two-step tasks as they are asked for, until each is reported."""
         offered = [_two_steps(f'T{number}') for number in range(1, tasks + 1)]
 
         def handler(payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
@@ -728,7 +702,6 @@ class RunTest(unittest.TestCase):
         return list(controller.control_requests)
 
     def test_each_scene_reports_its_own_end(self) -> None:
-        """Run a task to the end its scene names, after saying that it started."""
         ends = {
             'normal': ('succeeded', 'PASS', ['passed', 'passed'], 'mock-exec'),
             'fail': ('succeeded', 'FAIL', ['passed', 'failed'], 'mock-exec'),
@@ -760,7 +733,6 @@ class RunTest(unittest.TestCase):
                 self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
 
     def test_tasks_follow_one_another_as_slots_free(self) -> None:
-        """Run one task per provider, hold one more, and take the next when one ends."""
         with FakeController() as controller, patch.object(constants, 'EXECUTE_SECONDS', 0.1):
             requests = self._work(controller, 3)
 
@@ -789,7 +761,6 @@ class RunTest(unittest.TestCase):
         self.assertIn(0, limits)
 
     def test_resend_scene_sends_the_accepted_result_again(self) -> None:
-        """Send the same end report twice."""
         with FakeController() as controller, patch.object(constants, 'EXECUTE_SECONDS', 0):
             requests = self._work(controller, 1, scene='resend')
 
@@ -797,12 +768,10 @@ class RunTest(unittest.TestCase):
         self.assertEqual(first, second)
 
     def test_run_requires_a_stored_registration(self) -> None:
-        """Refuse to run when the profile has no stored registration."""
         with self.assertRaises(MockDaemonError):
             run(profile='run', transport='https', home=self.home)
 
     def test_server_5xx_responses_reconnect_until_success(self) -> None:
-        """Reconnect after 500 and 502 responses instead of stopping permanently."""
         stop = threading.Event()
         attempts = {'hello': 0}
 
@@ -892,11 +861,9 @@ class RunTest(unittest.TestCase):
         self.assertEqual(delays, [1.0, 2.0, 4.0])
 
     def test_stale_reconcile_grows_reconnect_delays_https(self) -> None:
-        """Grow reconnect waits 1, 2, 4 seconds for repeated stale reconcile over HTTPS."""
         self._assert_stale_reconcile_delays('https')
 
     def test_stale_reconcile_grows_reconnect_delays_wss(self) -> None:
-        """Grow reconnect waits 1, 2, 4 seconds for repeated stale reconcile over WSS."""
         self._assert_stale_reconcile_delays('wss')
 
     def _wait_done(self, controller: FakeController, stop: threading.Event, *, timeout: float = 5.0) -> None:
@@ -926,7 +893,6 @@ class RunTest(unittest.TestCase):
         controller.control_handler = handler
 
     def test_a_task_makes_and_uploads_text_and_png_files_after_its_result(self) -> None:
-        """List every declared place in the result, then send its chunks and finish each file."""
         with FakeController() as controller, patch.object(constants, 'EXECUTE_SECONDS', 0):
             self._offer_one(controller)
             self._write_profile(controller.origin, scene='normal')
@@ -1110,7 +1076,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
 
     def test_a_running_cancel_replies_acknowledges_stops_and_reports_confirmed(self) -> None:
-        """Answer tasks.cancel, report stopping, and send the first step's confirmed cancel result."""
         assignment = _two_steps('T1')
         offered = [assignment]
 
@@ -1216,7 +1181,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
 
     def test_a_waiting_cancel_reports_canceled_not_started_without_stopping(self) -> None:
-        """Cancel a task that was not granted with canceled/not_started and no stopping progress."""
         offered = [_two_steps('T1'), _two_steps('T2')]
 
         def handler(
@@ -1283,7 +1247,6 @@ class RunTest(unittest.TestCase):
         )
 
     def test_stop_unconfirmed_handles_one_cancel_and_confirms_after_the_wait(self) -> None:
-        """Ignore a duplicate cancel, report canceled/unconfirmed, then send termination_updates after 60 seconds."""
         assignment = _two_steps('T1')
         offered = [assignment]
         result_seq: list[int | None] = [None]
@@ -1402,7 +1365,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
 
     def test_cancel_requested_in_reconcile_stops_a_running_task_over_https(self) -> None:
-        """Treat a missed cancel notice delivered by tasks.reconcile as the stop request."""
         assignment = _two_steps('T1')
         offered = [assignment]
         running = [False]
@@ -1476,7 +1438,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
 
     def test_slow_continues_through_silent_and_stops_confirmed_on_reconcile(self) -> None:
-        """Keep a slow task running across a silent disconnect and stop it when reconcile asks."""
         offered = [_two_steps('T1')]
         sessions = [0]
         running = [False]
@@ -1564,7 +1525,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual([step['status'] for step in result['output']['steps']], ['passed', 'not_run'])
 
     def test_crash_opens_a_new_session_and_a_cleanup_ends_after_the_wait(self) -> None:
-        """Report outcome_unknown on a new session, then keep the slot after resolved until termination_updates."""
         assignment = _two_steps('T1')
         offered = [assignment]
         cleanup = [False]
@@ -1681,7 +1641,7 @@ class RunTest(unittest.TestCase):
                 {},
             ),
         )
-        # Fails when anything is sent before the first hello: the second hello would then be the first after index 0.
+        # Searching again after index zero also checks that the first hello was the first request.
         self.assertGreater(
             next(index for index, p in enumerate(requests) if p['op'] == 'session.hello' and index > 0),
             next(index for index, p in enumerate(requests) if p['op'] == 'session.hello'),
@@ -1731,7 +1691,6 @@ class RunTest(unittest.TestCase):
     def test_a_restart_keeps_the_unsent_result_and_termination_confirmation(
         self,
     ) -> None:
-        """Reload the held task, resend its unaccepted result, and finish its pending termination confirmation."""
         assignment = _two_steps('T1')
         offered = [assignment]
         running = [False]
@@ -1859,7 +1818,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(load_state(self.paths)['assignments']['tasks'], {})
 
     def test_claim_body_has_only_claim_fields_while_reconcile_carries_termination_updates(self) -> None:
-        """Keep termination_updates out of tasks.claim and send them only in tasks.reconcile."""
         requests: list[dict[str, Any]] = []
 
         def request(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1886,7 +1844,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(set(claims[0]['body']), {'limit', 'held_task_ids', 'held'})
 
     def test_cancel_during_upload_and_after_end_is_already_terminal(self) -> None:
-        """Answer already_terminal for an ended task, and stale_dispatch only for an unseen assignment."""
         incoming: list[dict[str, Any]] = []
         replies: list[dict[str, Any]] = []
         queued = [False]
@@ -1930,7 +1887,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(replies[0]['error'], {'code': 'stale_dispatch', 'retryable': False})
 
     def test_a_never_started_task_resolved_true_is_dropped_without_slot_or_confirmation(self) -> None:
-        """Drop a waiting task resolved by the server at once so it never takes a slot or confirms termination."""
         requests: list[dict[str, Any]] = []
         offered = [_two_steps('N')]
 
@@ -1969,7 +1925,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual(tasks.running(), ['claude_code'])
 
     def test_a_resolved_task_whose_exit_was_reported_takes_no_slot_again(self) -> None:
-        """Keep the slot free when a task with files left is resolved after it reported a confirmed exit."""
         requests: list[dict[str, Any]] = []
 
         def request(payload: dict[str, Any]) -> dict[str, Any]:
@@ -2008,7 +1963,6 @@ class RunTest(unittest.TestCase):
         self.assertEqual((update['task_id'], update['result_seq'], update['termination']), ('T1', 4, 'confirmed'))
 
     def test_https_reconciles_at_the_https_poll_interval(self) -> None:
-        """Reconcile every https_poll_seconds over HTTPS while keeping the WebSocket interval separate."""
         with (
             FakeController() as controller,
             patch.object(constants, 'HTTPS_POLL_SECONDS', 0.05),

@@ -1,5 +1,3 @@
-"""Assignment state, execution and evidence uploads for the mock daemon."""
-
 import base64
 import threading
 import time
@@ -62,7 +60,6 @@ def _seconds_until(value: object, now: datetime) -> float | None:
 
 
 def _named(task_id: str, task: dict[str, Any]) -> dict[str, object]:
-    """How every request about one task names it."""
     return {'task_id': task_id, 'attempt_id': task['attempt_id'], 'dispatch_gen': task['dispatch_gen']}
 
 
@@ -71,7 +68,6 @@ def _ended(task: dict[str, Any]) -> bool:
 
 
 def _ends_at(task: dict[str, Any]) -> datetime:
-    """When a running task has run its time."""
     duration = float(task.get('execute_seconds', constants.EXECUTE_SECONDS))
     return datetime.fromisoformat(task['started_at']) + timedelta(seconds=duration)
 
@@ -79,7 +75,6 @@ def _ends_at(task: dict[str, Any]) -> datetime:
 def _end_report(
     task_id: str, task: dict[str, Any], outcome: Outcome, *, stage: str, producer: str, termination: str
 ) -> dict[str, object]:
-    """The body of one end report; work that never started reports nothing of a start."""
     spec = task['job_spec']
     started = termination != 'not_started'
     return _named(task_id, task) | {
@@ -102,8 +97,6 @@ def _end_report(
 
 @dataclass(frozen=True, slots=True)
 class _Tasks:
-    """The task requests of one session, about the work the daemon holds."""
-
     request: Callable[[dict[str, object]], dict[str, object]]
     registration: _Registration
     session_id: str
@@ -121,18 +114,16 @@ class _Tasks:
         self.claim_and_start()
 
     def handle_incoming(self) -> None:
-        """Answer cancel requests that arrived on the open WebSocket while this session was busy."""
         while frame := next((item for item in self.incoming if item.get('op') == 'tasks.cancel'), None):
             self.incoming.remove(frame)
             self._handle_cancel_request(frame)
 
     def claim_if_woken(self) -> None:
-        """Take work at once when the controller said some may be waiting."""
         if self._answer_wakes():
             self.claim_and_start()
 
     def _answer_wakes(self) -> bool:
-        """Confirm the receipt of each tasks.wake seen so far; one claim sent after this serves all of them."""
+        # One claim covers all pending wakes, but each notice needs its own acknowledgement.
         woken = [frame for frame in self.incoming if frame.get('op') == 'tasks.wake']
         self.incoming[:] = [frame for frame in self.incoming if frame.get('op') != 'tasks.wake']
         for frame in woken:
@@ -140,7 +131,6 @@ class _Tasks:
         return bool(woken)
 
     def report_restart_pending(self) -> None:
-        """After a crash restart, report the unknown outcome on the new session."""
         for task_id in list(self.assignments.ids()):
             task = self.assignments.task(task_id)
             if task.get('resolved') or not task.get('crash_pending'):
@@ -158,7 +148,6 @@ class _Tasks:
             )
 
     def claim_and_start(self) -> None:
-        """Take new work while a slot is free, and start what may be started."""
         while True:
             self._answer_wakes()
             keys = self._claim_keys()
@@ -166,7 +155,7 @@ class _Tasks:
             limit = 1 if len(keys['held']) < constants.SLOTS_PER_OS_USER else 0
             result = self._send('tasks.claim', {'limit': limit} | keys)
             if limit and read_scene(self.paths) == 'claim-lost':
-                # Throw the answer away and ask for what was assigned without asking for new work.
+                # A zero limit recovers the lost assignment without taking new work.
                 result = self._send('tasks.claim', {'limit': 0} | keys)
             offered = result.get('assignments')
             if not isinstance(offered, list):
@@ -187,7 +176,6 @@ class _Tasks:
                 return
 
     def finish_due(self) -> None:
-        """Report the end of each task that has run its time, then take the next work."""
         now = datetime.now(UTC)
         scene = read_scene(self.paths)
         crashing = self._crashing_tasks(now, scene)
@@ -272,7 +260,6 @@ class _Tasks:
         return deadlines
 
     def running(self) -> list[str]:
-        """The provider of each task that holds a slot."""
         tasks = [self.assignments.task(task_id) for task_id in self.assignments.ids()]
         return [task['job_spec']['provider'] for task in tasks if self._holds_slot(task)]
 
@@ -291,7 +278,6 @@ class _Tasks:
         return not task.get('confirmed_at')
 
     def _start_when_free(self, task_id: str) -> None:
-        """Ask to start unless the PC or the provider is full, and say which while waiting."""
         task = self.assignments.task(task_id)
         running = self.running()
         full = None
@@ -328,7 +314,6 @@ class _Tasks:
         return True
 
     def _finish(self, task_id: str) -> None:
-        """End a task that ran its time as the scene says."""
         task = self.assignments.task(task_id)
         outcome = execute(task['job_spec'], read_scene(self.paths))
         kept: dict[str, object] = {}
@@ -344,7 +329,6 @@ class _Tasks:
         )
 
     def _finish_stop(self, task_id: str) -> None:
-        """End a stopped task."""
         task = self.assignments.task(task_id)
         confirmed = not task.get('stop_unconfirmed')
         kept: dict[str, object] = {}
@@ -362,7 +346,7 @@ class _Tasks:
     def _end(
         self, task_id: str, outcome: Outcome, *, stage: str, producer: str, termination: str, **kept: object
     ) -> None:
-        """Store the one end report of a task with the files it made, then send it."""
+        # Persist the result before sending so a restart can replay the same report.
         task = self.assignments.task(task_id)
         result = _end_report(task_id, task, outcome, stage=stage, producer=producer, termination=termination)
         if outcome.files:
@@ -417,7 +401,6 @@ class _Tasks:
         return {'held_task_ids': [task['task_id'] for task in held], 'held': held}
 
     def _follow(self, answer: dict[str, object]) -> None:
-        """Act on what the controller recorded about each task the daemon holds."""
         decisions = answer.get('decisions')
         if not isinstance(decisions, list) or not all(
             isinstance(item, dict) and {'task_id', 'start_decision', 'accepted_result_seq'} <= set(item)
@@ -473,7 +456,7 @@ class _Tasks:
                 # The grant never arrived, so nothing was started.
                 self._end_unstarted(task_id, state='failed', reason='grant_lost')
             else:
-                # The same request is decided now if it was not seen, and gets the same reason if refused.
+                # Reuse the start ID to recover the original refusal if the controller already saw this request.
                 self._ask_to_start(task_id)
 
     def _resolve(self, task_id: str, decision: dict[str, object]) -> None:
@@ -495,7 +478,6 @@ class _Tasks:
         self.assignments.update(task_id, **changes)
 
     def _cancel_task(self, task_id: str) -> None:
-        """Cancel a held task that has neither ended nor begun to stop."""
         task = self.assignments.task(task_id)
         state = task['state']
         if state in ('waiting', 'start_pending'):
@@ -592,7 +574,7 @@ class _Tasks:
             self.assignments.drop(task_id)
             return
         if first and read_scene(self.paths) == 'grant-lost':
-            # Throw the answer away and lose the connection; the next session compares what it holds.
+            # Simulate a lost grant after the server decides but before the daemon records a start.
             raise _TransientError('grant lost')
         granted = answer.get('granted')
         reason = answer.get('reason')
@@ -624,16 +606,14 @@ class _Tasks:
             raise _PermanentError('invalid_response', 'the controller start response has no decision')
 
     def _end_unstarted(self, task_id: str, *, state: str, reason: str) -> None:
-        """End a task that started nothing."""
         outcome = Outcome(state, reason, None, {})
         self._end(task_id, outcome, stage='prepare', producer='daemon', termination='not_started')
 
     def _report(self, task_id: str) -> None:
-        """Send the stored end report until the controller has answered it."""
         result = self.assignments.task(task_id)['result']
         try:
             if read_scene(self.paths) == 'resend':
-                # Throw the acceptance away and send the same report again.
+                # Simulate a lost acknowledgement by replaying the accepted result unchanged.
                 self._send('tasks.result', result)
             self._send('tasks.result', result)
         except _PermanentError as exc:
@@ -679,7 +659,6 @@ class _Tasks:
         return ordered
 
     def _upload_files(self, task_id: str) -> bool:
-        """Upload the stored files in result order, keeping what is left in the profile state."""
         task = self.assignments.task(task_id)
         files = task.get('files')
         if not isinstance(files, dict):
@@ -723,7 +702,6 @@ class _Tasks:
         return True
 
     def _upload_artifact(self, task_id: str, artifact_id: str, data: bytes) -> bool:  # ruff:ignore[complex-structure]
-        """Upload one file in chunks, cutting once at the second chunk in the upload-cut scene."""
         base = _named(task_id, self.assignments.task(task_id)) | {'artifact_id': artifact_id}
         chunks = [
             data[index : index + constants.UPLOAD_CHUNK_BYTES]

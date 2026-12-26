@@ -10,8 +10,6 @@ LifespanFunc = Callable[[FastAPI], AbstractAsyncContextManager[dict[str, Any] | 
 
 
 class LifespanManager:
-    """FastAPI lifespan manager"""
-
     def __init__(self) -> None:
         self._lifespans: dict[LifespanStage, list[LifespanFunc]] = {
             LifespanStage.core: [],
@@ -31,13 +29,6 @@ class LifespanManager:
         *,
         stage: LifespanStage = LifespanStage.core,
     ) -> LifespanFunc | Callable[[LifespanFunc], LifespanFunc]:
-        """
-        Register lifespan hook
-
-        :param func: lifespan hook
-        :return:
-        """
-
         def decorator(f: LifespanFunc) -> LifespanFunc:
             for hooks in self._lifespans.values():
                 for fn in hooks:
@@ -53,12 +44,6 @@ class LifespanManager:
         return decorator
 
     def build(self) -> LifespanFunc:
-        """
-        Build combined lifespan hook
-
-        :return:
-        """
-
         @asynccontextmanager
         async def combined_lifespan(app: FastAPI):  # ruff:ignore[missing-return-type-private-function]
             state: dict[str, Any] = {}
@@ -77,5 +62,4 @@ class LifespanManager:
         return combined_lifespan
 
 
-# Create lifespan_manager singleton
 lifespan_manager = LifespanManager()

@@ -27,7 +27,6 @@ from test_connect import MOCK_ROOT, _FormParser
 _PROFILE = 'bg'
 _PAST = '2020-01-01T00:00:00.000Z'
 _FUTURE = '2099-01-01T00:00:00.000Z'
-# The command line as installed, with the HTTPS transport the fake controller speaks.
 _CLI = "from qarness_mock_daemon import background, cli; background.TRANSPORT = 'https'; raise SystemExit(cli.main())"
 
 
@@ -41,7 +40,6 @@ def _wait_until(predicate: Any, timeout: float = 10.0) -> Any:
 
 
 def _answer_approval(start_url: str, *, approve: bool) -> None:
-    """Do what the person does on the approval screen."""
     with httpx.Client(trust_env=False, timeout=5.0) as client:
         page = _FormParser()
         page.feed(client.get(start_url).text)
@@ -54,7 +52,6 @@ def _refusal(code: str) -> tuple[int, dict[str, Any]]:
 
 
 def _refuse_until_signed_in_again(controller: FakeController) -> None:
-    """The controller no longer knows the credential it issued, until it issues the next one."""
     known = len(controller.token_requests) + 1
     controller.control_handler = lambda payload: (
         (200, control_response(payload)) if len(controller.token_requests) >= known else _refusal('auth_expired')
@@ -62,8 +59,6 @@ def _refuse_until_signed_in_again(controller: FakeController) -> None:
 
 
 class BackgroundTest(unittest.TestCase):
-    """Run ``start``, ``status`` and ``stop`` as processes, with a browser that only records what it was given."""
-
     def setUp(self) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -83,7 +78,7 @@ class BackgroundTest(unittest.TestCase):
         self.addCleanup(self._end_daemon)
 
     def _end_daemon(self) -> None:
-        # Only the daemon of this test's home: the pid is read while its lock is held.
+        # Use the test profile lock to avoid signalling a stale PID that the OS has reused.
         pid = background.running_pid(self.paths)
         if pid is not None:
             os.kill(pid, signal.SIGKILL)
@@ -114,7 +109,6 @@ class BackgroundTest(unittest.TestCase):
         _wait_until(lambda: read_status(self.paths).get('phase') == phase)
 
     def _connect_first(self) -> str:
-        """Start with no registration, approve, and return what ``start`` printed."""
         process = self._spawn('start', '--server', self.controller.origin)
         _answer_approval(self._wait_for_approval_screen(1), approve=True)
         out, err = process.communicate(timeout=30)
@@ -134,7 +128,6 @@ class BackgroundTest(unittest.TestCase):
         self.assertIn('연결됨', self._connect_first())
         pid = background.running_pid(self.paths)
         self.assertIsNotNone(pid)
-        # Its own session, so closing the terminal does not reach it.
         self.assertEqual(os.getsid(pid), pid)
 
         code, output = self._cli('start')
@@ -234,7 +227,6 @@ class BackgroundTest(unittest.TestCase):
         self.assertEqual(len(self._opened()), 1)
 
     def _serve_in_process(self, daemon: background._Daemon, *, on_screen: Any = None) -> list[str]:
-        """Run the daemon here, refusing whatever approval screen it opens; return those screens."""
         screens: list[str] = []
 
         def open_screen(url: str) -> bool:
@@ -330,7 +322,7 @@ class BackgroundTest(unittest.TestCase):
             return connection.respond(HTTPStatus.UNAUTHORIZED, refusal) if len(handshakes) > 1 else None
 
         def answer_the_opening_then_close(connection: Any) -> None:
-            # Hello, heartbeat, reconcile and claim: the session is working when the next request is closed on.
+            # Complete hello, heartbeat, reconcile and claim so the close occurs after the session is established.
             for _ in range(4):
                 connection.send(json.dumps(control_response(json.loads(connection.recv()))))
             connection.recv()

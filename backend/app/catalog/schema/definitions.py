@@ -24,7 +24,6 @@ class StepInput(WireModel):
     step_no: Annotated[StrictInt, Field(ge=1)] | None = None
 
 
-# A name the server cleans before storing it, and the cleaned form it returns.
 CategoryInputName = Annotated[str, AfterValidator(clean_category_name)]
 CategoryName = Annotated[
     str,

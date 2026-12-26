@@ -1,5 +1,3 @@
-"""Fail CI when a required job is absent, skipped, cancelled, or failed."""
-
 import json
 import os
 

@@ -41,11 +41,10 @@ class DaemonOwner(Base):
     last_epoch: Mapped[int] = mapped_column(Integer, server_default='0')
     view_version: Mapped[int] = mapped_column(Integer, server_default='1')
     setup_completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # What the owner could see when the last change was recorded, so that a change is recorded once.
+    # Hash the visible state so repeated reports do not advance the view version.
     view_digest: Mapped[bytes | None] = mapped_column(LargeBinary(32))
-    # The earliest time the view can change without a new report.
+    # Silence alone can change the connection state.
     view_due_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    # The connection and session last signalled to the owner's runs.
     announced_connection: Mapped[str] = mapped_column(Text, server_default='none')
     announced_session_id: Mapped[str | None] = mapped_column(Text)
 
@@ -121,7 +120,7 @@ class DaemonPairing(Base):
     epoch: Mapped[int | None] = mapped_column(Integer)
     resume_owner_id: Mapped[UUID | None] = mapped_column(ForeignKey('account.id'))
     resume_epoch: Mapped[int | None] = mapped_column(Integer)
-    # Whether prepare carried the credential of the registration to resume. Neither it nor its digest is kept here.
+    # Store only the proof result so a pairing cannot disclose the device credential or its digest.
     device_proven: Mapped[bool] = mapped_column(Boolean, server_default=text('false'))
     redirect_uri: Mapped[str | None] = mapped_column(Text)
     state_value: Mapped[str | None] = mapped_column(Text)
@@ -205,7 +204,6 @@ class DaemonObservation(Base):
 
     owner_id: Mapped[UUID] = mapped_column(primary_key=True)
     epoch: Mapped[int] = mapped_column(Integer, primary_key=True)
-    # Zero until the current session's first heartbeat is adopted.
     heartbeat_seq: Mapped[int] = mapped_column(BigInteger)
     last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))

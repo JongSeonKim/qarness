@@ -1,4 +1,4 @@
-"""Finish one upload after its precheck: the object store is used without a transaction, then the file is registered."""
+# Release the precheck locks before S3 I/O and recheck the credential when registering the file.
 
 import asyncio
 
@@ -116,7 +116,6 @@ async def complete(
     upload_client: S3Client | None,
     bucket: str,
 ) -> task_artifacts.Outcome:
-    """Check the received file, register it under the PC's registration, and remove what nothing refers to."""
     file = await task_artifacts.finish_file(
         plan, uploads=uploads, upload_client=upload_client, bucket=bucket, now=daemon_control.now_utc()
     )

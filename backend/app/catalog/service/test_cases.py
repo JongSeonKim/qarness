@@ -208,7 +208,7 @@ async def validate_case_tools(db: AsyncSession, project_id: UUID, tool_ids: tupl
 
 
 async def case_names(db: AsyncSession, ids: set[UUID]) -> dict[UUID, tuple[str, str]]:
-    """Each TC's key and current name, of any project; the caller has checked who may read them."""
+    # Callers must check access first because this lookup spans projects.
     if not ids:
         return {}
     return await test_cases_crud.case_names(db, ids)
@@ -225,7 +225,7 @@ async def head_category_ids(db: AsyncSession, project_id: UUID) -> dict[UUID, li
 
 
 async def lock_definition(db: AsyncSession, project_id: UUID, case_id: UUID) -> Definition:
-    """Read a TC and the Tools it refers to as they stand, holding them until the transaction ends."""
+    # Lock the TC before reading its pinned tools so the head cannot move between queries.
     await test_cases_crud.lock_case(db, project_id, case_id)
     row = await test_cases_crud.case_revision(db, project_id, case_id)
     assert row is not None  # A round refers to a TC of its own project, and TCs are not removed.

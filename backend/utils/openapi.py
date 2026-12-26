@@ -8,12 +8,6 @@ if TYPE_CHECKING:
 
 
 def get_all_route_names(routes: list[BaseRoute], current_prefix: str = '') -> list[tuple[Route, str]]:
-    """Recursively walk routes to find all APIRoutes and their fully resolved paths.
-
-    Plain Starlette ``Route`` entries (``/openapi.json``, ``/docs``, …) are collected
-    too, so callers that need APIRoute-only attributes must narrow with ``isinstance``.
-    """
-
     res: list[tuple[Route, str]] = []
     for r in routes:
         if isinstance(r, APIRoute):
@@ -32,12 +26,6 @@ def get_all_route_names(routes: list[BaseRoute], current_prefix: str = '') -> li
 
 
 def simplify_operation_ids(app: FastAPI) -> None:
-    """
-    Simplify operation IDs so that generated clients have simpler API function names.
-
-    :param app: FastAPI application instance
-    :return:
-    """
     for route, _ in get_all_route_names(app.routes):
         # Plain Starlette routes have no operation_id; assigning one on them is inert
         # and preserved as-is rather than filtered out.
@@ -45,12 +33,6 @@ def simplify_operation_ids(app: FastAPI) -> None:
 
 
 def ensure_unique_route_names(app: FastAPI) -> None:
-    """
-    Check if the route name is unique
-
-    :param app: FastAPI application instance
-    :return:
-    """
     temp_routes = set()
     for route, _ in get_all_route_names(app.routes):
         if route.name in temp_routes:

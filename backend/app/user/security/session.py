@@ -35,7 +35,7 @@ def _require_tab_user(request: Request, account_id: UUID) -> None:
 
 
 def _refuse_other_tab_user(request: Request, account_id: UUID) -> None:
-    """End a read from a tab that shows another account. Evidence links and EventSource send no header."""
+    # Evidence links and EventSource cannot set the tab header, so only reject an explicit mismatch.
     values = request.headers.getlist(_USER_HEADER)
     if values and values != [str(account_id)]:
         raise ContractFailureError('SESSION_EXPIRED')
@@ -45,7 +45,7 @@ RequireOrigin = Depends(_require_origin)
 
 
 def _tab_user_check(request: Request) -> Callable[[Principal], None]:
-    """Defer the tab check of a read that authenticates inside its own transaction."""
+    # Some reads authenticate inside their own transaction and can check the tab only after that.
 
     def check(actor: Principal) -> None:
         _refuse_other_tab_user(request, actor.account.id)
@@ -59,12 +59,8 @@ TabUserCheck = Annotated['Callable[[Principal], None]', Depends(_tab_user_check)
 def requires(
     *permissions: str, admin: bool = False, restricted_ok: bool = False
 ) -> Callable[[Request, SessionFactory], Awaitable[Principal]]:
-    """Declare the permissions of a write, or of a read that must not hold the database during external I/O.
-
-    All of ``permissions`` are needed; none asks only for a session. The dependency takes nothing FastAPI validates, so
-    as the first parameter of a route it answers before the route's own path, query, header and body are checked.
-    The use case rechecks the same permissions inside its transaction.
-    """
+    # Keep this dependency first and free of validated inputs so FastAPI cannot skip authorization on invalid input.
+    # The session closes before external I/O, so writes must recheck permissions in their transaction.
 
     async def authorized_actor(request: Request, factory: CurrentSessionFactory) -> Principal:
         async with open_request_session(factory) as db:
@@ -81,7 +77,7 @@ def requires(
 
 
 def requires_read(*permissions: str, admin: bool = False) -> Callable[[Request, AsyncSession], Awaitable[Principal]]:
-    """Declare the permissions of a read, checked in the snapshot the route answers from. See ``requires``."""
+    # Authorize against the same snapshot as the response so a concurrent permission change cannot split the read.
 
     async def authorized_reader(request: Request, db: CurrentReadSession) -> Principal:
         actor = await sessions.authenticate(db, request.cookies.get(COOKIE_NAME))
@@ -104,7 +100,6 @@ def require_human_credential(request: Request) -> None:
 
 
 def require_account_owner(request: Request) -> None:
-    """Refuse a PC's or an author's credential where only the person may change their own settings."""
     if not request.cookies.get(COOKIE_NAME) and request.headers.get('authorization'):
         raise ContractFailureError('WRONG_OWNER')
 

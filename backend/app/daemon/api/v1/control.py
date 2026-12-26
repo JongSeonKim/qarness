@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 router = APIRouter()
 
-# Close codes of a peer that ended the connection on purpose: normal closure and going away.
+# Only normal closure (1000) and going away (1001) count as an intentional disconnect.
 _NORMAL_CLOSE_CODES = frozenset({1000, 1001})
 
 
@@ -115,7 +115,6 @@ async def _serve_frames(
     connections: ControlConnections,
     connection: ControlConnection,
 ) -> int | None:
-    """Answer frames until either side ends the connection, and return the code the peer closed with."""
     memory = websocket.app.state.daemon_recent_requests
     review_dispatch_enabled = websocket.app.state.review_dispatch_enabled
     while True:
@@ -146,7 +145,7 @@ async def _serve_frames(
             wake=connections.wake,
         )
         if isinstance(outcome, ControlReply):
-            # Remember the session before answering: the peer may already be closing.
+            # Record the session before sending because a closing peer can interrupt the send.
             if outcome.session_id is not None:
                 served.append(outcome.session_id)
                 del served[:-1]
@@ -168,14 +167,14 @@ async def _consume_response(
     connection: ControlConnection,
     text: str,
 ) -> bool:
-    """Take the PC's answer to what the server sent on its own, which gets no reply."""
+    # A reply to a server request must not trigger another reply.
     try:
         frame = json.loads(text)
     except ValueError, RecursionError:
         return False
     if not isinstance(frame, dict) or 'ok' not in frame:
         return False
-    # A lost or refused wake notice changes nothing: the PC claims on its own period.
+    # A lost wake needs no retry because the PC polls for work independently.
     if frame.get('op') == 'tasks.wake':
         return True
     if frame.get('op') != 'tasks.cancel':

@@ -1,5 +1,3 @@
-"""Consume unread HTTP bodies before starting a response, within bounded work."""
-
 import asyncio
 
 from typing import TYPE_CHECKING
@@ -11,13 +9,8 @@ if TYPE_CHECKING:
 
 
 class RequestBodyDrainMiddleware:
-    """Preserve upstream connections when the application responds before reading the body.
-
-    The server closes a connection whose response ended with the body unread. A proxy still writing that body gets a
-    write failure, answers 502 instead of the application's response, and takes the upstream out of rotation.
-    ``max_bytes`` is the largest body the front proxy forwards. It exceeds every route limit, so oversized refusals
-    drain too.
-    """
+    # An unread body can turn a refusal into a proxy write failure and a 502. Size the drain budget for
+    # the largest body the proxy forwards, including requests over the route limit.
 
     def __init__(self, app: ASGIApp, *, max_bytes: int = 12 * 1024 * 1024, timeout: float = 5.0) -> None:
         self.app = app
@@ -49,11 +42,10 @@ class RequestBodyDrainMiddleware:
             try:
                 remaining = self._remaining_timeout(scope)
                 async with asyncio.timeout(remaining):
-                    # Count the entire body, including chunks already consumed by the app.
+                    # Include chunks read by the app so a partial read cannot extend the drain budget.
                     while not finished and received <= self.max_bytes and remaining > 0:
                         await tracked_receive()
             except TimeoutError:
-                # A stalled sender must not indefinitely hold back the application's response.
                 pass
 
         async def draining_send(message: Message) -> None:

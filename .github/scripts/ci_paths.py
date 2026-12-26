@@ -1,5 +1,3 @@
-"""Select CI jobs by comparing the two Git trees for an Actions event."""
-
 import os
 import re
 import subprocess

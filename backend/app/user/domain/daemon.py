@@ -93,7 +93,6 @@ class ControlCredential:
     retired_at: datetime | None
 
     def fault(self, now: datetime) -> Literal['auth_expired', 'stale_epoch'] | None:
-        """Why this credential no longer authorizes anything at ``now``."""
         if now >= self.credential_expires_at:
             return 'auth_expired'
         if self.retired_at is not None:
@@ -128,7 +127,6 @@ class HeartbeatReceipt:
     stored: bool
     owner_id: UUID
     received_at: datetime
-    # What a stored report took the place of; nothing for the first one of a registration.
     replaced: ReceivedReport | None = None
 
 
@@ -149,13 +147,12 @@ class ProviderSetting:
 
     @classmethod
     def unsaved(cls, provider: str) -> ProviderSetting:
-        """A provider never saved is on at revision 0."""
         return cls(provider=provider, revision=0, enabled=True)
 
 
 @dataclass(frozen=True, slots=True)
 class Link:
-    """All that someone else may be told about a person's PC: whether it is connected and when it was last heard."""
+    # Other accounts may see connection times but must not receive the device report.
 
     connection: ConnectionState
     last_seen_at: datetime | None
@@ -178,7 +175,6 @@ class CurrentDevice:
     report_received_at: datetime | None
     report: HeartbeatReport | None
     session_id: str | None
-    # Set while the registration lives: when its credential stops working, and since when it awaits a first hello.
     credential_expires_at: datetime | None
     first_hello_pending_since: datetime | None
 
@@ -192,7 +188,6 @@ class EnvironmentFacts:
     history: tuple[DeviceRecord, ...]
     profiles: tuple[ProfileRecord, ...]
     providers: tuple[ProviderSetting, ...]
-    # The connection and session the owner's runs were last told of.
     announced_connection: str
     announced_session_id: str | None
 
@@ -390,7 +385,6 @@ def awaiting_first_hello(
     first_hello_at: datetime | None,
     now: datetime,
 ) -> bool:
-    """Whether the last sign-in of a live registration still waits for its first negotiation."""
     return (
         retired_at is None
         and update_reason is None
@@ -401,7 +395,6 @@ def awaiting_first_hello(
 
 
 def last_heard(started_at: datetime | None, last_seen_at: datetime | None) -> datetime | None:
-    """When the PC was last known to be alive: the current session's start or a later adopted heartbeat."""
     return max((time for time in (started_at, last_seen_at) if time is not None), default=None)
 
 
@@ -416,10 +409,7 @@ def registration_connection(
     closed_at: datetime | None,
     now: datetime,
 ) -> ConnectionState:
-    """Judge a registration from its sign-in, when the PC was last heard and a normally closed WebSocket.
-
-    While a sign-in waits for its first negotiation the earlier times are not looked at.
-    """
+    # A renewed registration can still carry the previous session's timestamps until the first hello.
     if retired_at is not None:
         return 'disconnected'
     if now >= credential_expires_at:
@@ -445,7 +435,6 @@ def registration_connection(
 def reconnect_reason(
     connection: ConnectionState, *, credential_expires_at: datetime, now: datetime
 ) -> ReconnectReason | None:
-    """Tell a PC that must sign in again from one that only has to be running."""
     if connection != 'reconnect_required':
         return None
     # An expired credential comes first: starting that PC would not connect it.
@@ -453,16 +442,12 @@ def reconnect_reason(
 
 
 def auto_approve_allowed(*, login_method: str, intent: str, device_proven: bool, registration_active: bool) -> bool:
-    """Whether a sign-in may be approved without asking the person.
-
-    Only a browser sign-in qualifies that renews the live registration of a PC which showed its credential.
-    Who may open the request is checked before this.
-    """
+    # The caller must check access to the pairing before considering automatic approval.
     return login_method == 'browser' and intent == 'resume' and device_proven and registration_active
 
 
 def heartbeat_verdict(*, sequence: int, stored_sequence: int, observed_at: datetime, now: datetime) -> HeartbeatVerdict:
-    """Decide what one heartbeat of the current session changes. A stored sequence of zero means none yet."""
+    # Check for a replay first because an accepted heartbeat may be stale by the time it is retried.
     if sequence == stored_sequence:
         return 'replay'
     if sequence < stored_sequence or (now - observed_at).total_seconds() >= STALE_AFTER_SECONDS:
@@ -471,7 +456,7 @@ def heartbeat_verdict(*, sequence: int, stored_sequence: int, observed_at: datet
 
 
 def decide_exchange(facts: ExchangeFacts) -> ExchangeDecision:
-    """Apply the token exchange checks in their contract order."""
+    # Reject invalid or reused codes before revealing the state of the account or registration.
     if facts.wrong_code_or_verifier or facts.code_used:
         return ExchangeDecision('invalid_grant')
     if facts.code_expired:

@@ -1,5 +1,3 @@
-"""Profile-local state, scene and lock files for the mock daemon."""
-
 import fcntl
 import json
 import os
@@ -110,7 +108,6 @@ def write_state(paths: ProfilePaths, state: dict[str, Any]) -> None:
 
 
 def read_status(paths: ProfilePaths) -> dict[str, Any]:
-    """What the background daemon last said about itself; empty when it has said nothing readable."""
     try:
         parsed = json.loads(paths.status.read_text(encoding='utf-8'))
     except (OSError, ValueError):
@@ -137,7 +134,7 @@ def persistent_device_id(paths: ProfilePaths, state: dict[str, Any]) -> str:
 
 
 class Assignments:
-    """The work one registration was given, kept across restarts until the registration changes."""
+    # Discard saved tasks on a registration change so a new owner cannot inherit them.
 
     def __init__(self, paths: ProfilePaths, state: dict[str, Any], owner: list[object]) -> None:
         self._paths = paths
@@ -151,7 +148,6 @@ class Assignments:
         self._finished: dict[str, dict[str, object]] = dict(finished) if isinstance(finished, dict) else {}
 
     def held(self) -> list[dict[str, object]]:
-        """Each task as a claim or a reconcile reports it."""
         return [
             {
                 'task_id': task_id,
@@ -176,7 +172,6 @@ class Assignments:
         return dict(entry) if isinstance(entry, dict) else None
 
     def keep(self, assignment: dict[str, Any]) -> None:
-        """Store a task that was given and has not been asked to start."""
         task = {key: assignment[key] for key in ('attempt_id', 'dispatch_gen', 'job_spec')}
         self._tasks[assignment['task_id']] = task | {'state': 'waiting', 'seq': 1}
         self._finished.pop(assignment['task_id'], None)
@@ -200,7 +195,6 @@ class Assignments:
 
 
 def spec_fingerprint(job_spec: dict[str, Any]) -> str:
-    """The contract's fingerprint of a specification, with the execution role filled in."""
     spec = {'role': 'exec'} | job_spec
     encoded = json.dumps(spec, sort_keys=True, separators=(',', ':'), ensure_ascii=False).encode()
     return sha256(encoded).hexdigest()

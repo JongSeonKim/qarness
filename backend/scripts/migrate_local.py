@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 
 class LocalDatabaseResetError(RuntimeError):
-    """The local database cannot reuse the current baseline."""
+    pass
 
 
 def needs_install(*, empty: bool, installed_digest: str | None, baseline_digest: str) -> bool:
@@ -53,7 +53,7 @@ def migrate(connection: Connection) -> None:
 
 async def migrate_local() -> None:
     try:
-        # Install the baseline and store its digest in the same transaction.
+        # Commit the baseline and its digest together so a failed install cannot leave an unmarked schema.
         async with async_engine.begin() as connection:
             await connection.run_sync(migrate)
     finally:

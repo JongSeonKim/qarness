@@ -23,8 +23,6 @@ def uses_console_contract(scope: Scope, prefixes: tuple[str, ...]) -> bool:
 
 
 class ContractCacheMiddleware:
-    """Prevent caching handled console, author and PC control responses."""
-
     def __init__(self, app: ASGIApp, *, prefixes: tuple[str, ...]) -> None:
         self.app = app
         self.prefixes = prefixes

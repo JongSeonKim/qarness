@@ -18,7 +18,7 @@ def _verify(path: Path, expected: str) -> None:
 
 
 def main() -> None:
-    """Copy and verify both artifacts before starting the package installer."""
+    # Install the verified copies so replacing either source file cannot change what the installer reads.
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--python', required=True, help='Python executable of the destination virtual environment.')
     parser.add_argument('--wheel', required=True, type=Path)

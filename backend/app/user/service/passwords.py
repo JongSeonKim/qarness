@@ -23,9 +23,9 @@ if TYPE_CHECKING:
 TEMPORARY_ALPHABET = GENERATION_ALPHABET
 TEMPORARY_TTL = timedelta(hours=24)
 _FAILURE_WINDOW = timedelta(minutes=10)
-# Use the same Argon2 path for unknown emails and passwords that cannot authenticate.
+# Skipping Argon2 for unknown or unusable accounts would make them distinguishable by timing.
 _DUMMY_HASH = password_hash.hash(secrets.token_urlsafe(32))
-# One slot caps concurrent password hashing at one Argon2 allocation.
+# Each concurrent Argon2 operation needs its own memory allocation.
 _hash_slots = CapacityLimiter(1)
 
 
@@ -39,7 +39,6 @@ async def verify_password(password: str, encoded: str | None) -> bool:
 
 
 def login_hash(account: AccountState | None) -> str | None:
-    """The hash a login may match, or None when no password can open the account."""
     if account is None or account.status != 'active' or account.temporary_password_used_at is not None:
         return None
     return account.password_hash
@@ -89,10 +88,8 @@ class FailureLimit:
         return math.ceil((unlock_at - now).total_seconds())
 
     async def reserve(self, db: AsyncSession, *, now: datetime) -> UUID:
-        """Count this attempt as a failure before its password is checked, under the lock that found room for it.
-
-        The row stays when the attempt fails or never finishes. ``release`` takes it back.
-        """
+        # Reserve under the rate-limit lock before hashing so concurrent attempts cannot all take the last slot.
+        # Interrupted checks count as failures unless the caller explicitly releases the reservation.
         return await login_failures_crud.record_failure(
             db,
             email_key=self.email_key,

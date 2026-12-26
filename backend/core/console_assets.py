@@ -1,5 +1,3 @@
-"""Serve Vite assets and their build-time Brotli representations."""
-
 import errno
 import re
 import stat
@@ -44,8 +42,6 @@ def _accepts_brotli(headers: Headers) -> bool:
 
 
 class ConsoleAssets(StaticFiles):
-    """Serve immutable build assets while keeping Brotli sidecars private."""
-
     def _lookup_file(self, path: str) -> tuple[str, stat_result | None]:
         try:
             location, metadata = self.lookup_path(path)

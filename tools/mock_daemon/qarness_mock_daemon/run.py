@@ -1,5 +1,3 @@
-"""Control run loop for the mock daemon over WSS or HTTPS."""
-
 import json
 import random
 import threading
@@ -48,7 +46,7 @@ Transport = Literal['wss', 'https']
 
 
 class _SilenceError(Exception):
-    """The scene asks to drop the connection and stay away for a while."""
+    pass
 
 
 def _load_registration(paths: ProfilePaths, state: dict[str, Any]) -> _Registration:
@@ -120,7 +118,6 @@ def _hello_body(scene: str, observed_at: str, *, wake: bool) -> dict[str, object
 
 
 def _heartbeat_body(seq: int, scene: str, observed_at: str, running: list[str]) -> dict[str, object]:
-    """One heartbeat; ``running`` names the provider of each task that holds a slot."""
     return {
         'heartbeat_seq': seq,
         'observed_at': observed_at,
@@ -227,8 +224,7 @@ def _run_session(
         )
         _perform(request, payload)
 
-    # The first heartbeat comes before the first claim: the controller judges readiness from heartbeats only. The
-    # connection counts as working once all of them are answered.
+    # Send a heartbeat before claiming work because the controller needs it to judge readiness.
     heartbeat()
     next_heartbeat = time.monotonic() + constants.HEARTBEAT_INTERVAL_SECONDS
     tasks.handle_incoming()
@@ -252,7 +248,7 @@ def _run_session(
         due = tasks.seconds_until_due()
         if due is not None:
             remaining = min(remaining, due)
-        # What arrived during the requests above is handled before waiting for more.
+        # A push may have arrived while waiting for a reply. Process it before sleeping.
         if remaining > 0 and not incoming:
             pause(remaining)
 
@@ -342,7 +338,7 @@ def _run_transport(
         report(None)
 
     def falls_silent(scene: str) -> bool:
-        # Once per selection of the scene: the daemon comes back and reports while it is still selected.
+        # Trigger silence only once per selection so the daemon can reconnect while the scene remains selected.
         nonlocal silenced
         falls = scene == 'silent' and not silenced
         silenced = scene == 'silent'
@@ -420,11 +416,7 @@ def run(
     report: Callable[[str | None], None] = lambda _reason: None,
     held: bool = False,
 ) -> None:
-    """Negotiate and keep sending control requests until stopped or refused.
-
-    ``report`` hears ``None`` each time the controller has answered and the reason each time the connection is
-    lost. ``held`` says the caller already holds the profile lock.
-    """
+    # The background daemon holds the profile lock across reconnects, so it must not acquire it again here.
     paths = profile_paths(profile, home=home)
     with nullcontext() if held else ProfileLock(paths):
         state = load_state(paths)

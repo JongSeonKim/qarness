@@ -75,10 +75,7 @@ async def revoke_session(db: AsyncSession, session_id: UUID, *, now: datetime) -
 async def read_live_sessions(
     db: AsyncSession, session_ids: list[UUID], *, permission: str, now: datetime
 ) -> list[tuple[UUID, UUID, str, bool, list[UUID]]]:
-    """Every full session still usable, with its role, whether it holds ``permission`` and its projects.
-
-    A person with several roles appears once per role, the admin role first.
-    """
+    # live_sessions keeps the first role per session, so admin must sort first.
     inherited = (
         select(RolePermission.code)
         .where(RolePermission.role == AccountRole.role, RolePermission.code == permission)

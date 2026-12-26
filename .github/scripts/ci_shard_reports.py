@@ -1,5 +1,3 @@
-"""Verify controller shards and snapshot their timings for the next CI run."""
-
 import base64
 import json
 import os
@@ -12,7 +10,6 @@ TIMINGS = Path('.ci-controller-timings.json')
 
 
 def verify_reports(directory: Path) -> None:
-    """Require disjoint completed tests whose union equals the full collection."""
     collection: set[str] | None = None
     completed: dict[str, float] = {}
     files = sorted(directory.glob('shard-*.json'))
@@ -40,7 +37,6 @@ def verify_reports(directory: Path) -> None:
 
 
 def timing_snapshot() -> str:
-    """Return one bounded, immutable timing input, or use the cold partition."""
     try:
         cache = json.loads(TIMINGS.read_text(encoding='utf-8'))
         recorded = datetime.fromisoformat(cache['recorded_at'])

@@ -1,5 +1,3 @@
-"""Provision the marker for the dedicated local or CI Compose evidence bucket."""
-
 import asyncio
 
 from botocore.exceptions import ClientError

@@ -162,7 +162,6 @@ async def all_project_assignments(db: AsyncSession) -> dict[UUID, list[UUID]]:
 
 
 async def list_live_profiles(db: AsyncSession, account_id: UUID) -> list[AgentProfile]:
-    """The execution default, the review default, then the added profiles by name."""
     rank = case((AgentProfile.kind == 'tc_default', 0), (AgentProfile.kind == 'review_default', 1), else_=2)
     return list(
         await db.scalars(

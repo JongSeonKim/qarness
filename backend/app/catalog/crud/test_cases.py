@@ -122,10 +122,6 @@ async def insert_case_revision(
 async def revision_categories(
     db: AsyncSession, project_id: UUID, case_ids: list[UUID], *, revision: int | None = None
 ) -> dict[UUID, list[CategoryRef]]:
-    """Read each TC's categories, ordered by ID.
-
-    Current revisions show live names. A numbered revision shows the names it was saved with.
-    """
     name = TcCategory.name if revision is None else TestCaseCategory.category_name_at_save
     rows = await db.execute(
         select(TestCaseCategory.tc_id, TestCaseCategory.category_id, name)
@@ -171,11 +167,6 @@ async def head_category_ids(db: AsyncSession, project_id: UUID) -> dict[UUID, li
 async def save_heads_without_category(
     db: AsyncSession, project_id: UUID, category_id: UUID, actor_id: UUID
 ) -> tuple[int, int]:
-    """Copy every current revision that has the category, without it, and advance those heads.
-
-    Steps and pinned Tool revisions are copied as saved. Returns the numbers of revisions written and heads
-    advanced.
-    """
     heads = (
         select(TestCase.id, TestCase.head_revision)
         .join(
@@ -279,7 +270,6 @@ async def case_names(db: AsyncSession, ids: set[UUID]) -> dict[UUID, tuple[str, 
 
 
 async def lock_case(db: AsyncSession, project_id: UUID, case_id: UUID) -> None:
-    """Keep the current revision of a TC from moving until the transaction ends."""
     await db.scalar(
         select(TestCase.id).where(TestCase.project_id == project_id, TestCase.id == case_id).with_for_update(read=True)
     )

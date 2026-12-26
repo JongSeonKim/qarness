@@ -1,5 +1,3 @@
-"""Temporary files of artifact uploads, kept outside PostgreSQL."""
-
 import asyncio
 import hashlib
 import os
@@ -38,8 +36,6 @@ class _Round:
 
 
 class EvidenceUploads:
-    """The server folder where unfinished artifact uploads wait, and what each round has received."""
-
     def __init__(
         self,
         root: Path,
@@ -54,7 +50,7 @@ class EvidenceUploads:
         self._max_total_bytes = max_total_bytes
         self._idle_seconds = idle_seconds
         self._max_file_bytes = max_file_bytes
-        # A finish reads the entire file and may also decode it for inspection.
+        # Serialize finishes because each may hold both the entire file and its decoded contents in memory.
         self.finish_slot = asyncio.Semaphore(1)
         self._lock = threading.Lock()
         self._rounds: dict[ArtifactKey, _Round] = {}
@@ -67,7 +63,6 @@ class EvidenceUploads:
         return cls(Path(tempfile.gettempdir()) / 'qarness-evidence-uploads' / name)
 
     def reset(self) -> None:
-        """Empty the folder and forget every round, as a fresh server start does."""
         with self._lock:
             self.root.mkdir(parents=True, exist_ok=True, mode=0o700)
             self.root.chmod(0o700)
@@ -103,7 +98,6 @@ class EvidenceUploads:
         declared: int,
         now: datetime,
     ) -> bool:
-        """Open a fresh round for one artifact, replacing its previous round when there is room."""
         with self._lock:
             old = self._rounds.get(key)
             others = {item: entry for item, entry in self._rounds.items() if item != key}

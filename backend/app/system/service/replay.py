@@ -56,7 +56,6 @@ def settings_request(owner: UUID, operation: str, key: str, body: dict[str, obje
 
 
 async def find_settings(db: AsyncSession, request: Request) -> dict[str, object] | None:
-    """The first answer to a settings write with this key, if the key was used for the same request."""
     row = await replay_crud.keyed_result(db, request.owner_id, request.key_digest)
     if row is None:
         return None
@@ -77,8 +76,6 @@ async def find_proposal(db: AsyncSession, request: Request) -> UUID | None:
 
 @dataclass(frozen=True)
 class Item:
-    """One item of a batch request; ``result`` holds its state and what that state carries."""
-
     item_id: UUID
     item_key: UUID
     tc_id: UUID
@@ -98,12 +95,11 @@ def _item(row: system_model.RequestItem) -> Item:
 
 
 async def item_keys_used(db: AsyncSession, request: Request, item_keys: list[UUID]) -> bool:
-    """Whether another request of the same person to the same operation already named one of these items."""
     return await replay_crud.item_keys_used(db, request.owner_id, request.operation, item_keys)
 
 
 async def record_items(db: AsyncSession, request: Request, items: list[NewItem]) -> None:
-    """List every item as pending, in request order, once the request itself is saved."""
+    # Flush the parent request first because the item foreign key references it and autoflush is disabled.
     await db.flush()
     await replay_crud.insert_items(
         db,

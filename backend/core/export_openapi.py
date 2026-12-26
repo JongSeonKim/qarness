@@ -1,5 +1,3 @@
-"""Print the controller's OpenAPI document to stdout without starting the server."""
-
 import json
 import sys
 

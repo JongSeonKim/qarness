@@ -1,5 +1,3 @@
-"""Report the elapsed steps of each CI job against its warning budget."""
-
 import json
 import os
 import subprocess
@@ -40,7 +38,6 @@ def _image_cache_detail() -> str:
             text=True,
             timeout=5,
         )
-        # Count completed RUN steps rather than cached metadata and base layers.
         steps = {}
         for line in result.stdout.splitlines():
             if not line.startswith('{'):
@@ -59,7 +56,6 @@ def _image_cache_detail() -> str:
 
 
 def main() -> None:
-    """Report time and optional build cache data without changing job status."""
     try:
         job = os.environ['GITHUB_JOB']
         budget = BUDGETS[job]

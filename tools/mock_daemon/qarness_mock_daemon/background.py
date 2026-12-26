@@ -1,9 +1,4 @@
-"""The daemon that ``start`` leaves running, and the ``stop`` and ``status`` commands for it.
-
-The background process holds the profile lock for its whole life, so ``run``, ``connect`` and ``reset`` are refused
-as they are beside any other command. It also holds ``daemon.lock``, which names its process: a pid is signalled
-only while that lock is held, because a pid left in a file may have passed to another process.
-"""
+# Hold the profile lock for the lifetime of the daemon. Only trust a PID from a locked file because the OS can reuse it.
 
 import fcntl
 import logging
@@ -35,13 +30,11 @@ from qarness_mock_daemon.state import (
     write_status,
 )
 
-# The transport of the daemon that ``start`` launches.
 TRANSPORT: Transport = 'wss'
-# How long ``start`` waits to hear how the first connection went, and ``stop`` for the daemon to end.
 START_WAIT_SECONDS = 15
 STOP_WAIT_SECONDS = 20
 LOG_MAX_BYTES = 256 * 1024
-# A connection that lasted this long has sent every periodic request at least once.
+# Allow time for periodic requests before treating a connection as stable.
 HELD_CONNECTION_SECONDS = 2 * RECONCILE_INTERVAL_SECONDS
 
 _RESTART_HINT = 'start를 다시 실행하세요'
@@ -58,7 +51,6 @@ _PHASE_TEXT: dict[str, str] = {
 
 
 def running_pid(paths: ProfilePaths) -> int | None:
-    """The process of the profile's background daemon, or ``None`` when none is running."""
     try:
         fd = os.open(paths.daemon, os.O_RDONLY)
     except FileNotFoundError:
@@ -74,13 +66,12 @@ def running_pid(paths: ProfilePaths) -> int | None:
 
 
 def _said_by(paths: ProfilePaths, pid: int | None) -> dict[str, Any]:
-    """The status that process ``pid`` wrote, or the last one written when no daemon is running."""
     said = read_status(paths)
     return said if pid is None or said.get('pid') == pid else {}
 
 
 def _claim_identity(paths: ProfilePaths) -> int:
-    """Publish this process in ``daemon.lock``: the file is locked and filled before it takes that name."""
+    # Lock and write the temporary file before publishing it so readers cannot see a partial PID.
     fd, temporary = tempfile.mkstemp(prefix='.tmp-', dir=paths.directory)
     fcntl.flock(fd, fcntl.LOCK_EX)
     os.write(fd, str(os.getpid()).encode())
@@ -100,8 +91,6 @@ def _logger(paths: ProfilePaths) -> logging.Logger:
 
 
 class _Daemon:
-    """Keep one profile connected, signing in again when the controller no longer knows its credential."""
-
     def __init__(self, profile: str, transport: Transport) -> None:
         self.profile = profile
         self.transport: Transport = transport
@@ -183,8 +172,7 @@ class _Daemon:
                     held=True,
                 )
             except RefusedError as exc:
-                # A controller that loses the registration during a session only closes the socket. One more
-                # connection gets the refusal that says so.
+                # A lost registration can close the socket silently. Reconnect once to get the refusal code.
                 if exc.code == 'invalid_request' and self.connected and not self.reopened_after_close:
                     self.reopened_after_close = True
                     continue
@@ -215,9 +203,8 @@ class _Daemon:
             return True
 
     def _sign_in_again(self, *, expired: bool) -> bool:
-        """Open the approval screen once; say why and what to do when it does not end in a connection."""
         self.signed_in_again = True
-        # A credential refused before its time means the controller has lost the registration.
+        # Treat an early refusal as a lost registration so a fresh sign-in can replace the missing record.
         self.say(
             'signing_in',
             '자격의 기한이 지나 다시 인증합니다' if expired else '서버에 등록이 없어 새로 연결합니다',
@@ -244,7 +231,7 @@ class _Daemon:
         except httpx.HTTPError:
             self.say('stopped', '서버에 연결할 수 없어 승인 화면을 열지 못했습니다', hint)
             return False
-        # A stop request ends the loop, which says so; an approval that made it through is already saved.
+        # An approval received before shutdown is already saved. Let the loop report the stop once.
         if self.stop_event.is_set():
             return True
         if result.outcome != 'connected':
@@ -323,7 +310,7 @@ def start(*, server: str | None, profile: str) -> int:
             raise MockDaemonError('no server is saved for this profile; run start --server URL')
         origin = normalize_origin(saved)
     if saved == origin and isinstance(state.get('registration'), dict):
-        # Refuse here, where it can be shown, when another command is using the profile.
+        # Check the lock in the foreground so the user can see why startup failed.
         with ProfileLock(paths):
             pass
     else:
@@ -380,7 +367,6 @@ def _launch(paths: ProfilePaths, profile: str) -> int:
 
 
 def command(name: str, *, profile: str, server: str | None) -> int:
-    """Run one of ``start``, ``stop`` and ``status``."""
     if name == 'start':
         return start(server=server, profile=profile)
     return stop(profile=profile) if name == 'stop' else status(profile=profile)
