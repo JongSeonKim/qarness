@@ -50,6 +50,7 @@
   --color-neutral-foreground: var(--neutral-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-control-border: var(--control-border);
   --color-ring: var(--ring);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
@@ -112,6 +113,7 @@
   --neutral-dot: #71717a;
   --border: oklch(0.92 0.004 286.32);
   --input: oklch(0.92 0.004 286.32);
+  --control-border: #8a8a94;
   --ring: #2563eb;
   --sidebar: #f3f3f4;
   --sidebar-foreground: oklch(0.141 0.005 285.823);

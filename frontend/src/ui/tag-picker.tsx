@@ -432,8 +432,8 @@ export function TagPicker({
                       <span
                         aria-hidden="true"
                         className={cn(
-                          'border-input mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-[4px] border',
-                          chosen && 'bg-primary text-primary-foreground border-primary',
+                          'mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-[4px] border',
+                          chosen ? 'bg-primary text-primary-foreground border-primary' : 'border-control-border',
                         )}
                       >
                         {chosen && <CheckIcon className="size-3.5" />}
