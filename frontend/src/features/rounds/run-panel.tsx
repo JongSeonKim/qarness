@@ -27,6 +27,7 @@ import { Button } from '@/ui/button'
 import { ClockTime } from '@/ui/clock-time'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/ui/collapsible'
 import { formatDateTime, formatMonthDayTime } from '@/ui/date-time'
+import { mainElementSelector } from '@/ui/main-scroll'
 import { Popover, PopoverContent, PopoverTrigger } from '@/ui/popover'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/ui/tooltip'
@@ -47,6 +48,7 @@ export function RunPanel({
   user,
   project,
   roundId,
+  projectSeq,
   tc,
   attemptNo,
   tab,
@@ -66,6 +68,7 @@ export function RunPanel({
   user: string
   project: string
   roundId: string
+  projectSeq: number
   tc: RoundViewCase
   attemptNo: number
   tab: RunTab
@@ -95,8 +98,14 @@ export function RunPanel({
   const data = blocked ? undefined : query.data
   const detail = data?.detail
   const accepted = useQuery(acceptedRun(user, project, roundId, listed.runId)).data
-  // 상세를 읽은 뒤에는 한 응답의 시도 목록과 상태를 쓴다.
-  const attempts = data?.round.cases?.find((item) => item.tcId === tc.tcId)?.attempts ?? tc.attempts
+  // 시도는 추가만 된다. 마지막 번호가 같으면 더 최근 스냅샷의 상태를 쓴다.
+  const detailedAttempts = data?.round.cases?.find((item) => item.tcId === tc.tcId)?.attempts
+  const listedNo = tc.attempts.at(-1)?.attemptNo ?? 0
+  const detailedNo = detailedAttempts?.at(-1)?.attemptNo ?? 0
+  const attempts =
+    data && detailedAttempts && (detailedNo > listedNo || (detailedNo === listedNo && data.projectSeq >= projectSeq))
+      ? detailedAttempts
+      : tc.attempts
   const attempt = detail?.attempt ?? listed
   const mine = attempt.requesterId === user
   const ended = attempt.status === 'recorded' || attempt.status === 'aborted'
@@ -466,7 +475,10 @@ function AttemptColumns({ attempt }: { attempt: Attempt }) {
   return (
     <>
       <span className="tabular-nums">#{attempt.attemptNo}</span>
-      <span className="@max-[21rem]:overflow-hidden" title={attemptLabel(attempt)}>
+      <span
+        className="@max-[21rem]:truncate @max-[21rem]:[&_svg]:mr-1 @max-[21rem]:[&_svg]:inline @max-[21rem]:[&>span]:inline"
+        title={attemptLabel(attempt)}
+      >
         {attempt.verdict ? <VerdictMark verdict={attempt.verdict} /> : <StatusMark attempt={attempt} />}
       </span>
       <time
@@ -504,15 +516,28 @@ function AttemptPicker({
     previousNewest.current = newest
   }, [newest])
 
+  useLayoutEffect(() => {
+    const node = list.current
+    if (!open || !node) return
+    // Popover가 배치된 뒤 높이가 줄면 초점 행을 새 높이에 맞춰 보인다.
+    let height = node.clientHeight
+    const observer = new ResizeObserver(() => {
+      const active = document.activeElement
+      if (node.clientHeight < height && active instanceof HTMLButtonElement && node.contains(active)) {
+        revealAttemptRow(node, active)
+      }
+      height = node.clientHeight
+    })
+    observer.observe(node)
+    return () => observer.disconnect()
+  }, [open])
+
   function focusRow(attemptNo: number) {
     const node = list.current
     const row = node?.querySelector<HTMLButtonElement>(`button[value="${attemptNo}"]`)
     if (!row || !node) return
     row.focus({ preventScroll: true })
-    const top = row.offsetTop
-    const bottom = top + row.offsetHeight
-    if (top < node.scrollTop) node.scrollTop = top
-    else if (bottom > node.scrollTop + node.clientHeight) node.scrollTop = bottom - node.clientHeight
+    revealAttemptRow(node, row)
   }
 
   function closeToTrigger() {
@@ -576,9 +601,18 @@ function AttemptPicker({
         tabIndex={-1}
         align="start"
         avoidCollisions={false}
-        className="relative max-h-[274px] w-(--radix-popover-trigger-width) overflow-y-auto overscroll-contain rounded-md p-0 shadow-[0_8px_24px_rgb(0_0_0/12%)] [overflow-anchor:none]"
+        className="relative max-h-[min(274px,var(--radix-popover-content-available-height,274px))] w-(--radix-popover-trigger-width) overflow-y-auto overscroll-contain rounded-md p-0 shadow-[0_8px_24px_rgb(0_0_0/12%)] [overflow-anchor:none]"
         onOpenAutoFocus={(event) => {
           event.preventDefault()
+          const anchor = trigger.current
+          if (anchor) {
+            // 낮은 창에서 세 행을 펼칠 자리가 모자라면 먼저 바깥을 넘긴다.
+            const minimum = Math.min(attempts.length, 3) * anchor.offsetHeight + 2
+            for (const scroller of [anchor.closest(mainElementSelector), anchor.closest('section')]) {
+              const remaining = document.documentElement.clientHeight - anchor.getBoundingClientRect().bottom - 4
+              if (remaining < minimum && scroller) scroller.scrollTop += minimum - remaining
+            }
+          }
           focusRow(selected.attemptNo)
         }}
         onCloseAutoFocus={(event) => event.preventDefault()}
@@ -609,6 +643,13 @@ function AttemptPicker({
       </PopoverContent>
     </Popover>
   )
+}
+
+function revealAttemptRow(list: HTMLDivElement, row: HTMLButtonElement) {
+  const top = row.offsetTop
+  const bottom = top + row.offsetHeight
+  if (top < list.scrollTop) list.scrollTop = top
+  else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight
 }
 
 /** 분 단위로 갱신한다. 다시 읽은 값이 같으면 화면을 다시 그리지 않으므로 시계를 따로 둔다. */

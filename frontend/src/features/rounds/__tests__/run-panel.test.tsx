@@ -303,6 +303,79 @@ test('「이 TC 실행」은 다음 시도를 요청하고 접수한 새 시도�
   await waitFor(() => expect(name()).toHaveFocus())
 })
 
+test('접수한 시도에서 이전 시도로 돌아가도 더 최신인 목록과 초점을 지킨다', async () => {
+  const first = aborted('timeout')
+  const state = serve([first])
+  const oldDetail = holdRequest()
+  onTestFinished(oldDetail.release)
+  let submitted = false
+  let holdOldDetail = true
+  server.use(
+    http.get(path + '/execution-view', async ({ request }) => {
+      const query = new URL(request.url).searchParams
+      if (submitted && holdOldDetail && query.get('runId') === first.runId) {
+        await oldDetail.waitForRelease()
+      }
+    }),
+    http.post(endpoint(`/rounds/${project.id}/runs`), async ({ request }) => {
+      const body = (await request.json()) as Batch
+      state.attempts = [first, second()]
+      submitted = true
+      return HttpResponse.json<BatchResult>({
+        items: body.items.map(({ tcId, itemKey }) => ({
+          tcId,
+          itemKey,
+          state: 'accepted',
+          runId: second().runId,
+          attemptNo: 2,
+        })),
+      })
+    }),
+  )
+  const page = show(address)
+  const execute = await screen.findByRole('button', { name: '이 TC 실행' })
+  await waitFor(() => expect(execute).toBeEnabled())
+  await page.input.click(execute)
+  const dialog = await screen.findByRole('dialog', { name: '선택한 TC 실행' })
+  await page.input.click(await within(dialog).findByRole('button', { name: '1개 실행' }))
+  await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/2'))
+
+  await page.input.click(attemptTrigger(2))
+  await page.input.click(attemptRow(1))
+  await oldDetail.started
+  expect(attemptTrigger(1)).toHaveFocus()
+  await page.input.keyboard('{Enter}')
+  expect(attemptRow(2)).toBeVisible()
+  await page.input.keyboard('{Escape}')
+
+  const third = attempt({ runId: 'dddddddd-0000-4000-8000-000000000003', attemptNo: 3 })
+  let staleRound = true
+  server.use(
+    http.get(path + '/execution-view', ({ request }) => {
+      if (staleRound && new URL(request.url).searchParams.get('screen') === 'S6') {
+        return HttpResponse.json<ExecutionView>({
+          ...streamPosition,
+          canWriteRounds: true,
+          screen: 'S6',
+          rounds: [round([first, second()])],
+        })
+      }
+      return undefined
+    }),
+  )
+  state.attempts = [first, second(), third]
+  holdOldDetail = false
+  oldDetail.release()
+  await page.input.keyboard('{Enter}')
+  expect(await within(screen.getByRole('group', { name: '시도' })).findByRole('button', { name: /^#3 / })).toBeVisible()
+  expect(attemptRow(1)).toHaveFocus()
+
+  staleRound = false
+  await page.input.click(attemptRow(3))
+  await waitFor(() => expect(page.router.state.location.pathname).toBe('/rounds/12/runs/QA-001/3'))
+  expect(attemptTrigger(3)).toHaveFocus()
+})
+
 const list = () => screen.getByRole('region', { name: '회차 TC' })
 
 test('목록이 상세에 덮이면 접수 결과를 상세가 보이고, 나누어 보기로 돌아오면 목록이 이어받는다', async () => {
