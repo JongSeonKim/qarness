@@ -21,6 +21,7 @@ import type { CurrentUser, LoginResult, RoundOptions } from '@/api/schema.gen'
 import {
   caseDetailResponse,
   caseEditor,
+  caseListResponse,
   caseOutput,
   endpoint,
   item,
@@ -136,20 +137,50 @@ const expectInputGone = () => {
 test.each([
   { code: 'INTERNAL', status: 500 },
   { code: 'UNAVAILABLE', status: 503 },
-] as const)('편집 중 탭에 돌아와 세션 조회가 실패해도 쓰던 입력을 유지한다 ($status)', async ({ code, status }) => {
-  useSession()
-  server.use(caseDetailResponse())
-  const { input, queryClient } = await openEditor(caseEditor)
-  const name = screen.getByLabelText('이름')
-  await input.clear(name)
-  await input.type(name, typed)
-  server.use(http.get(endpoint('/me'), () => refusal(code, status)))
-  visibilityRefetch()
-  await waitFor(() => expect(queryClient.getQueryState(['console-session'])?.status).toBe('error'))
-  expect(name).toBeVisible()
-  expect(name).toHaveValue(typed)
-  expect(queryCover()).not.toBeInTheDocument()
-})
+] as const)(
+  '편집 중 세션 조회가 실패해도 입력을 지키고 복구 후 저장하면 TC 목록을 보인다 ($status)',
+  async ({ code, status }) => {
+    useSession()
+    server.use(caseDetailResponse())
+    const { input, queryClient } = await openEditor(caseEditor)
+    const name = screen.getByLabelText('이름')
+    await input.clear(name)
+    await input.type(name, typed)
+    server.use(http.get(endpoint('/me'), () => refusal(code, status)))
+    visibilityRefetch()
+    await waitFor(() => expect(queryClient.getQueryState(['console-session'])?.status).toBe('error'))
+    expect(name).toBeVisible()
+    expect(name).toHaveValue(typed)
+    expect(queryCover()).not.toBeInTheDocument()
+
+    // 저장 후 목록에서 상세를 열 때까지 다음 세션 응답은 오지 않는다.
+    const recovery = holdRequest()
+    server.use(
+      http.get(endpoint('/me'), async () => {
+        await recovery.waitForRelease()
+        return HttpResponse.json(user)
+      }),
+      http.put(endpoint(caseEditor.detailPath), async ({ request }) => {
+        expect(await request.json()).toMatchObject({ name: typed })
+        server.use(
+          caseListResponse([{ ...item, name: typed, revision: 2 }]),
+          caseDetailResponse({ ...caseOutput, name: typed, revision: 2 }),
+        )
+        return HttpResponse.json({ ...caseOutput, name: typed, revision: 2 })
+      }),
+    )
+    await input.click(screen.getByRole('button', { name: '저장' }))
+    await recovery.started
+    const saved = await screen.findByRole('link', { name: typed })
+    expect(saved).toBeVisible()
+    await input.click(saved)
+    const detail = await screen.findByRole('heading', { name: typed })
+    expect(detail).toBeVisible()
+    recovery.release()
+    await waitFor(() => expect(queryClient.getQueryState(['console-session'])?.status).toBe('success'))
+    expect(detail).toBeVisible()
+  },
+)
 
 test('입력이 있으면 만료돼도 화면을 두고 덮으며, 같은 계정으로 로그인하면 이어 쓴다', async () => {
   const cookie = useSession()
@@ -380,6 +411,25 @@ test.each([
   expect(tabUser()).toBeNull()
 })
 
+test.each([
+  { account: '다른 계정', id: other.id, heading: '로그인' },
+  { account: '같은 계정', id: user.id, heading: '암호 변경' },
+])('다른 탭에서 $account 임시 암호로 로그인하면 입력을 버리고 $heading 화면을 유지한다', async ({ id, heading }) => {
+  const cookie = useSession()
+  const { input, queryClient } = show(`/tcs/new?project=${project.key}`)
+  await input.type(await screen.findByLabelText('이름'), typed)
+  const before = cookie.sessionReads
+  cookie.session = 'restricted'
+  signedInElsewhere(id)
+  await waitFor(() => expect(cookie.sessionReads).toBeGreaterThan(before))
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0))
+  expect(await screen.findByRole('heading', { name: heading })).toBeVisible()
+  expectInputGone()
+  await act(() => queryClient.refetchQueries({ queryKey: ['console-session'] }))
+  expect(screen.getByRole('heading', { name: heading })).toBeVisible()
+  expect(tabUser()).toBe(user.id)
+})
+
 test('다시 로그인한 세션이 암호를 바꿔야 하면 입력을 버리고 암호 변경 화면을 보인다', async () => {
   const cookie = useSession()
   const { input } = await expireWhileTyping(cookie)
@@ -481,7 +531,7 @@ test('재로그인의 답을 기다리는 동안 다른 계정으로 바꾸지 �
   expect(tabUser()).toBe(user.id)
 })
 
-test('다른 탭의 로그인으로 계정을 바꾼 뒤 늦게 온 재로그인 응답은 지금 계정과 화면을 바꾸지 않는다', async () => {
+test('늦게 온 재로그인 응답은 다른 탭에 알리고 지금 계정과 화면을 바꾸지 않는다', async ({ onTestFinished }) => {
   const cookie = useSession()
   const { input } = await expireWhileTyping(cookie)
   const late = holdOwnLogin(cookie)
@@ -493,11 +543,14 @@ test('다른 탭의 로그인으로 계정을 바꾼 뒤 늦게 온 재로그인
   const name = await screen.findByLabelText('이름')
   await input.type(name, '다른 계정의 도구')
 
+  const notice = vi.spyOn(BroadcastChannel.prototype, 'postMessage')
+  onTestFinished(() => notice.mockRestore())
   await act(async () => {
     late.release()
     await new Promise((resolve) => setTimeout(resolve, 30))
   })
   expect(tabUser()).toBe(other.id)
+  expect(notice).toHaveBeenCalledWith(user.id)
   expect(name).toBeInTheDocument()
 
   // 쿠키는 처음 계정이 됐으므로 서버가 헤더의 계정과 다른 쓰기를 거절한다.

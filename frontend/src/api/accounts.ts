@@ -360,9 +360,10 @@ export async function consoleFile(path: string, signal: AbortSignal) {
 export async function login(input: Login) {
   const sentIn = generation
   const result = await consoleRequest<LoginResult>('/login', 'POST', input)
+  // 이 탭이 늦은 답을 버려도 다른 탭과 공유하는 쿠키는 이미 바뀌었다.
+  logins.postMessage(result.userId)
   if (sentIn !== generation) return null
   setTabUser(result.userId)
-  logins.postMessage(result.userId)
   return result
 }
 
@@ -400,8 +401,10 @@ export async function me(signal: AbortSignal) {
   }
 }
 
-export function changePassword(input: ChangeOwnPassword | ChangeTemporaryPassword) {
-  return consoleRequest<void>('/me/password', 'PUT', input)
+export async function changePassword(input: ChangeOwnPassword | ChangeTemporaryPassword) {
+  const userId = tabUser()
+  await consoleRequest<void>('/me/password', 'PUT', input)
+  if (userId) logins.postMessage(userId)
 }
 
 export function users(signal: AbortSignal) {

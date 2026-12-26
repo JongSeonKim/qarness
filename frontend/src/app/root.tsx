@@ -4,8 +4,6 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import {
-  AccountError,
-  hasProtectedInput,
   isUnreachable,
   mayRestoreSession,
   onLogin,
@@ -18,7 +16,7 @@ import {
 } from '@/api/accounts'
 import { useBrowserTitle } from '@/app/browser-title'
 import { HelpPage, HelpProvider } from '@/app/help'
-import { clearAccountCaches, isScreenAccess, isSessionKey, useSession } from '@/app/session'
+import { clearAccountCaches, isScreenAccess, isSessionKey, SessionErrorDuringEdit, useSession } from '@/app/session'
 import { Shell } from '@/app/shell'
 import { PasswordForm } from '@/features/accounts/password-form'
 import { Relogin } from '@/features/accounts/relogin'
@@ -116,10 +114,9 @@ export function Root() {
   }, [help, refresh, session.data, skipSession])
 
   // 덮은 화면은 그대로 둔다. 편집 중에는 서버가 5xx로 답해도 쓰던 입력을 지킨다.
-  const serverFailed = session.error instanceof AccountError && session.error.status >= 500
   const keepScreen =
     session.data?.state === 'full' &&
-    (!!session.data.ended || isUnreachable(session.error) || (serverFailed && hasProtectedInput(session.data.user.id)))
+    (!!session.data.ended || isUnreachable(session.error) || session.error instanceof SessionErrorDuringEdit)
   const current = !session.isPending && (!session.isError || keepScreen) ? session.data : undefined
   // 세션의 계정이 이 탭의 계정과 다르면 비공개 화면을 열지 않는다.
   const cover = current?.state === 'full' ? current.ended : undefined
@@ -206,7 +203,7 @@ export function Root() {
     )
   }
 
-  if (current.state === 'anonymous') return <SignIn refresh={refresh} />
+  if (current.state === 'anonymous' || current.state === 'switched') return <SignIn refresh={refresh} />
   if (current.state === 'expired') {
     return (
       <EntryCard>

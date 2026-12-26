@@ -12,6 +12,7 @@ import { decidesAccess } from '@/api/access-blocked'
 import {
   AccountError,
   currentCover,
+  hasProtectedInput,
   isAccessDenied,
   isCovered,
   isInputHeld,
@@ -36,6 +37,7 @@ type SessionData =
   | { state: 'full'; user: CurrentUser; ended?: 'expired' | 'confirming' }
   | { state: 'restricted' }
   | { state: 'anonymous' }
+  | { state: 'switched' }
   | { state: 'expired' }
 
 export function currentSessionUserId(client: QueryClient) {
@@ -63,6 +65,9 @@ const confirmTimeout = 10_000
 /** 다시 로그인한 뒤의 권한 확인은 이 시간 안에 끝나지 않으면 읽지 못한 것으로 본다. */
 const accessTimeout = 15_000
 
+/** 저장이나 이동으로 입력 보호가 풀려도 이 응답을 받았을 때의 판단을 유지한다. */
+export class SessionErrorDuringEdit extends AccountError {}
+
 async function readSession({ signal, client }: { signal: AbortSignal; client: QueryClient }): Promise<SessionData> {
   const previous = client.getQueryData<SessionData>(sessionKey)
   try {
@@ -84,7 +89,12 @@ async function readSession({ signal, client }: { signal: AbortSignal; client: Qu
       }
       if (error.code === 'PASSWORD_CHANGE_REQUIRED') {
         if (!signal.aborted) settleHold(null)
+        // 제한 세션 응답에는 계정 ID가 없다. 다른 계정의 로그인이라면 이 탭에서 암호를 바꿀 수 없다.
+        if (previous?.state === 'switched') return previous
         return { state: previous?.state === 'expired' ? 'expired' : 'restricted' }
+      }
+      if (error.status >= 500 && previous?.state === 'full' && hasProtectedInput(previous.user.id)) {
+        throw new SessionErrorDuringEdit(error.code, error.retryAfter, error.status, error.answered)
       }
     }
     throw error
@@ -162,7 +172,7 @@ export function useSession(enabled = true) {
       },
     })
   }
-  async function end(state: 'anonymous' | 'expired') {
+  async function end(state: 'anonymous' | 'expired' | 'switched') {
     settleHold(null)
     const cancelled = client.cancelQueries()
     clearAccountCaches(client)
@@ -173,8 +183,10 @@ export function useSession(enabled = true) {
   /** 알림으로는 이전 화면만 닫는다. 새 계정과 접근 권한은 서버에 확인한다. */
   async function recheckLogin(userId: string) {
     const shown = client.getQueryData<SessionData>(sessionKey)
-    const displayed = shown?.state === 'full' ? shown.user.id : tabUser()
+    const displayed = tabUser() ?? (shown?.state === 'full' ? shown.user.id : null)
     if (displayed && displayed !== userId) {
+      await end('switched')
+    } else if (shown?.state === 'switched') {
       await end('anonymous')
     } else if (!shown || isCovered()) {
       // 첫 조회와 덮은 화면은 읽지 못했을 때 다시 시도할 수 있어야 한다.
