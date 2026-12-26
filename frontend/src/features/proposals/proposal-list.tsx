@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Clock, InboxIcon, TriangleAlert } from 'lucide-react'
+import { Clock, InboxIcon, TriangleAlert, X } from 'lucide-react'
 import { type MouseEvent, useEffect, useRef } from 'react'
 
 import { proposalList } from '@/api/proposals'
@@ -211,19 +211,28 @@ export function ProposalsPage({
             </Select>
           </SelectField>
           {targetId && (
-            <div className="flex flex-wrap items-center gap-2">
-              {targetName && <span className="muted min-w-0 text-xs leading-4 break-words">{targetName}</span>}
-              <Button
-                variant="outline"
-                type="button"
-                onClick={() => {
-                  restoreKindFocus.current = true
-                  change({ ...search, targetId: undefined })
-                }}
-              >
-                대상 필터 지우기
-              </Button>
-            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              type="button"
+              className="w-fit max-w-full"
+              aria-label={targetName ? `${targetName} 대상 필터 지우기` : undefined}
+              onClick={() => {
+                restoreKindFocus.current = true
+                change({ ...search, targetId: undefined })
+              }}
+            >
+              {targetName ? (
+                <>
+                  <span className="truncate" title={targetName}>
+                    {targetName}
+                  </span>
+                  <X aria-hidden="true" data-icon="inline-end" className="size-3" />
+                </>
+              ) : (
+                '대상 필터 지우기'
+              )}
+            </Button>
           )}
           {loading && <LoadingNotice />}
           {!loading && error && <FailureNotice message={proposalError(error)} onRetry={retry} />}

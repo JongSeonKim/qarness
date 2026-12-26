@@ -11,6 +11,9 @@ type IconButtonProps = Omit<ComponentProps<'button'>, 'aria-label' | 'type'> & {
   variant?: 'ghost' | 'outline'
   size?: 'icon' | 'icon-sm'
   blocked?: boolean
+  asChild?: boolean
+  tooltipOpen?: boolean
+  onTooltipOpenChange?: (open: boolean) => void
 }
 
 export function IconButton({
@@ -19,6 +22,9 @@ export function IconButton({
   variant = 'ghost',
   size = 'icon-sm',
   blocked = false,
+  asChild = false,
+  tooltipOpen,
+  onTooltipOpenChange,
   className,
   onClick,
   ...props
@@ -26,7 +32,8 @@ export function IconButton({
   const button = (
     <Button
       {...props}
-      type="button"
+      asChild={asChild}
+      type={asChild ? undefined : 'button'}
       variant={variant}
       size={size}
       aria-label={label}
@@ -39,12 +46,10 @@ export function IconButton({
     />
   )
 
-  if (tooltip === false) return button
-
   return (
-    <Tooltip>
+    <Tooltip open={tooltipOpen} onOpenChange={onTooltipOpenChange}>
       <TooltipTrigger asChild>{button}</TooltipTrigger>
-      <TooltipContent side="bottom">{tooltip}</TooltipContent>
+      {tooltip !== false && <TooltipContent side="bottom">{tooltip}</TooltipContent>}
     </Tooltip>
   )
 }

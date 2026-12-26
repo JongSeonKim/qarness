@@ -1,6 +1,6 @@
 import { onlineManager, useQueryClient } from '@tanstack/react-query'
 import { useLocation } from '@tanstack/react-router'
-import { PencilIcon, Trash2Icon } from 'lucide-react'
+import { PencilIcon, Plus, Trash2Icon } from 'lucide-react'
 import {
   type KeyboardEvent,
   type ReactNode,
@@ -543,13 +543,15 @@ export function CategoryCard({
       {!list.blocked && (
         <Button
           ref={addButton}
+          aria-label="분류 추가"
           type="button"
           aria-disabled={locked || undefined}
           className={`self-start ${lockedButtonClass}`}
           onClick={() => startEdit({ expectedName: '', value: '' })}
           {...(!locked ? offlineButton('default', undefined, 'self-start') : undefined)}
         >
-          분류 추가
+          <Plus aria-hidden="true" data-icon="inline-start" />
+          분류
         </Button>
       )}
       {draft && !draft.id && (

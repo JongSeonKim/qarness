@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { Pencil } from 'lucide-react'
+import { type MouseEvent, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 
 import { AccountError, tabUser } from '@/api/accounts'
@@ -13,6 +14,7 @@ import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
 import { lockedButtonClass } from '@/ui/form'
+import { IconButton } from '@/ui/icon-button'
 
 import { Picker } from './picker'
 import { Loading, Refusal, type Scope } from './screen'
@@ -43,9 +45,8 @@ export function RoundAction(props: Props) {
   const trigger = useRef<HTMLButtonElement>(null)
   const id = useId()
   const lock = reason(props.frozen ? { ...row, phase: 'finalized' } : row)
-  const { offlineButton } = useServerConnection()
+  const { offlineButton, disconnected } = useServerConnection()
   const heading = useRef<HTMLElement | null>(null)
-  const variant = kind === 'cases' ? 'outline' : 'ghost'
   const resultToasts = useRef(new Set<string | number>())
   useEffect(() => {
     const ids = resultToasts.current
@@ -62,23 +63,38 @@ export function RoundAction(props: Props) {
     }
     ids.add(toast(message, { onDismiss: forget, onAutoClose: forget }))
   }
+  function openEditor(event: MouseEvent<HTMLButtonElement>) {
+    heading.current = event.currentTarget.closest('header')?.querySelector('h1,h2') ?? null
+    setOpen(true)
+  }
   return (
     <div className={`flex min-w-0 flex-wrap items-center gap-2 ${kind === 'cases' ? 'ml-auto justify-end' : ''}`}>
-      <Button
-        type="button"
-        variant={variant}
-        size="sm"
-        ref={trigger}
-        disabled={!!lock}
-        aria-describedby={lock ? id : undefined}
-        onClick={(e) => {
-          heading.current = e.currentTarget.closest('header')?.querySelector('h1,h2') ?? null
-          setOpen(true)
-        }}
-        {...(!lock ? offlineButton(variant) : undefined)}
-      >
-        {kind === 'cases' ? 'TC 추가' : '담당자 변경'}
-      </Button>
+      {kind === 'cases' ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          ref={trigger}
+          disabled={!!lock}
+          aria-describedby={lock ? id : undefined}
+          onClick={openEditor}
+          {...(!lock ? offlineButton('outline') : undefined)}
+        >
+          TC 추가
+        </Button>
+      ) : (
+        <IconButton
+          label="담당자 변경"
+          tooltip={disconnected && !lock ? false : undefined}
+          ref={trigger}
+          blocked={!!lock}
+          aria-describedby={lock ? id : undefined}
+          onClick={openEditor}
+          {...(!lock ? offlineButton('ghost') : undefined)}
+        >
+          <Pencil aria-hidden="true" />
+        </IconButton>
+      )}
       {lock && (
         <span id={id} className="muted">
           {lock}
@@ -90,7 +106,7 @@ export function RoundAction(props: Props) {
           showResult={showResult}
           restore={() => {
             const el = trigger.current
-            ;(el && !el.disabled ? el : heading.current)?.focus()
+            ;(el && !el.disabled && el.getAttribute('aria-describedby') !== id ? el : heading.current)?.focus()
           }}
           close={(freeze = false) => {
             if (freeze) props.freeze()
