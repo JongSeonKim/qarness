@@ -847,6 +847,25 @@ function answer(status: number, body: object) {
   return HttpResponse.json({ code, retryable: false }, { status })
 }
 
+test.each([403, 404])('Tool 편집 중 상세 조회가 %s이면 폼을 감추고 다시 읽으면 입력을 되살린다', async (refusal) => {
+  let status = 200
+  server.use(http.get(endpoint(toolEditor.detailPath), () => answer(status, toolDetailOutput)))
+  const { input } = await openEditor(toolEditor)
+  const name = screen.getByLabelText('이름')
+  await input.clear(name)
+  await input.type(name, '입력하던 이름')
+
+  status = refusal
+  visibilityRefetch()
+  const notice = refusal === 404 ? '프로젝트 또는 항목을 찾을 수 없습니다.' : '접근 권한이 없습니다.'
+  expect(await screen.findByText(notice)).toBeVisible()
+  expect(screen.queryByRole('button', { name: '저장' })).not.toBeInTheDocument()
+
+  status = 200
+  visibilityRefetch()
+  expect(await screen.findByRole('textbox', { name: '이름' })).toHaveValue('입력하던 이름')
+})
+
 /** 감춘 폼의 입력과 태그는 보이지도, 조작되지도 않는다. */
 function expectFormWithheld() {
   for (const field of screen.queryAllByLabelText('이름')) expect(field).not.toBeVisible()

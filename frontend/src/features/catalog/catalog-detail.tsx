@@ -28,7 +28,7 @@ import {
   useDetailNavigation,
   useRevisionTransition,
 } from './revision-navigation'
-import { revisionSearch } from './revision-search'
+import { revisionSearch, toolListSearch } from './revision-search'
 
 interface DetailPageProps extends CatalogProjectProps {
   revision: number | undefined
@@ -250,7 +250,11 @@ function DetailHeader({ kind, project, itemId }: { kind: CatalogKind; project: P
         </Button>
       ) : (
         <Button asChild>
-          <Link to="/tools/$toolId/edit" params={{ toolId: itemId }} search={{ project: project.key }}>
+          <Link
+            to="/tools/$toolId/edit"
+            params={{ toolId: itemId }}
+            search={(prev) => ({ ...toolListSearch(prev), project: project.key })}
+          >
             편집
           </Link>
         </Button>
