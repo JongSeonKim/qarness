@@ -2,7 +2,6 @@ import { Link } from '@tanstack/react-router'
 import { Clock, InboxIcon, TriangleAlert } from 'lucide-react'
 import type { MouseEvent } from 'react'
 
-import { AccountError } from '@/api/accounts'
 import { catalogError } from '@/api/catalog'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { noProject } from '@/domain/project-messages'
@@ -10,7 +9,7 @@ import { WriteLink } from '@/domain/write-link'
 import { Button } from '@/ui/button'
 import { EmptyNotice } from '@/ui/empty-notice'
 
-import { refusalNotice } from './catalog-refusal'
+import { catalogRefusalCode, catalogRefusals } from './catalog-refusal'
 import { revisionSearch, toolListSearch } from './revision-search'
 
 export type CatalogKind = 'tc' | 'tool'
@@ -55,17 +54,8 @@ export function CatalogFailureNotice({
 }
 
 export function CatalogRefusalNotice({ error }: { error: unknown }) {
-  const refusal = refusalNotice(error)
-  if (!refusal) return null
-  return (
-    <EmptyNotice
-      icon={refusal.icon}
-      title={refusal.title}
-      description={refusal.description}
-      role="alert"
-      bordered={!(error instanceof AccountError && error.code === 'NOT_FOUND')}
-    />
-  )
+  const code = catalogRefusalCode(error)
+  return code ? <EmptyNotice {...catalogRefusals[code]} /> : null
 }
 
 export function CatalogListLink({
@@ -120,15 +110,7 @@ export function CatalogMissingDetailNotice({
 }
 
 export function CatalogMissingItemNotice() {
-  return (
-    <EmptyNotice
-      icon={InboxIcon}
-      title="프로젝트 또는 항목을 찾을 수 없습니다."
-      bordered={false}
-      description="접근이 필요하면 관리자에게 문의하세요."
-      role="alert"
-    />
-  )
+  return <EmptyNotice {...catalogRefusals.NOT_FOUND} />
 }
 
 export function CatalogProjectNotices({

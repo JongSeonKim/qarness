@@ -401,7 +401,6 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
 
   const invalidate = () => Promise.all(refresh.map((queryKey) => client.invalidateQueries({ queryKey })))
 
-  /** 저장한 뒤의 이동은 `ignoreBlocker`로 확인 창 없이 보낸다. */
   function goToList(ignoreBlocker = false) {
     const state = { catalogFocus: itemId }
     if (kind === 'tc')
@@ -477,23 +476,7 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (blockWrite() || submitting.current || pending || saveDisabled || withheld || conflict) return
-    setActionError(null)
-    if (validate && !validate()) return
-    const form = new FormData(event.currentTarget)
-    submitting.current = true
-    setPending(true)
-    try {
-      const detail = await save(form)
-      unsent.dismiss()
-      if (mounted.current) setSaved(true)
-      await invalidate()
-      if (mounted.current && !onSaved?.(detail)) goToList(true)
-    } catch (error) {
-      await handleSaveFailure(error)
-    } finally {
-      submitting.current = false
-      if (mounted.current) setPending(false)
-    }
+    return saveForm(event.currentTarget)
   }
 
   async function overwrite() {
@@ -501,18 +484,21 @@ export function CatalogForm<TDetail extends CatalogSavedDetail = CatalogSavedDet
     if (blockWrite() || submitting.current || pending || saveDisabled || withheld) return
     const formElement = formRef.current
     if (!formElement) return
+    return saveForm(formElement, conflict.current)
+  }
+
+  async function saveForm(formElement: HTMLFormElement, latest?: TDetail) {
     setActionError(null)
     if (validate && !validate()) return
-    const latest = conflict.current
     const form = new FormData(formElement)
     submitting.current = true
     setPending(true)
     try {
-      await save(form, latest)
+      const detail = latest ? await save(form, latest) : await save(form)
       unsent.dismiss()
       if (mounted.current) setSaved(true)
       await invalidate()
-      if (mounted.current) goToList(true)
+      if (mounted.current && (latest || !onSaved?.(detail))) goToList(true)
     } catch (error) {
       await handleSaveFailure(error)
     } finally {

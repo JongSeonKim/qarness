@@ -133,7 +133,7 @@ function RevisionLink({ proposal, applied }: { proposal: Proposal; applied: Appl
 function StateBadge({ state }: { state: Proposal['state'] }) {
   if (state === 'pending') {
     return (
-      <Badge variant="outline" className="gap-1 border-[#fed7aa] bg-[#ffedd5] text-[#9a3412]">
+      <Badge variant="outline" className="border-human-border bg-human text-human-foreground gap-1">
         <User aria-hidden="true" className="size-3" />
         {stateLabels.pending}
       </Badge>
@@ -569,7 +569,7 @@ function RejectDialog({
               </p>
               {error && <p role="alert">{error}</p>}
             </div>
-            <div className="bg-background flex min-h-16 items-center justify-end gap-2 border-t border-zinc-200 px-4 py-3">
+            <div className="bg-background border-border flex min-h-16 items-center justify-end gap-2 border-t px-4 py-3">
               <Dialog.Close asChild>
                 <Button variant="outline" disabled={pending}>
                   취소

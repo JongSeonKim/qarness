@@ -32,7 +32,7 @@ import { offlineButton } from '@/domain/offline-button'
 import { useTcCategories } from '@/domain/tc-categories'
 import { useUnsent } from '@/domain/unsent'
 import { CatalogRefusalNotice } from '@/features/catalog/catalog-notice'
-import { refusalNotice } from '@/features/catalog/catalog-refusal'
+import { isCatalogAccessDenied } from '@/features/catalog/catalog-refusal'
 import { Button } from '@/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/ui/dialog'
 import { lockedButtonClass } from '@/ui/form'
@@ -148,7 +148,7 @@ export function CategoryCard({
   const [deleting, setDeleting] = useState(false)
   const [refusal, setRefusal] = useState<unknown>(null)
   const locked = saving || deleting
-  const listRefused = !!refusalNotice(list.error)
+  const listRefused = isCatalogAccessDenied(list.error)
   const busy = useRef(false)
   const card = useRef<HTMLElement>(null)
   const input = useRef<HTMLInputElement>(null)
