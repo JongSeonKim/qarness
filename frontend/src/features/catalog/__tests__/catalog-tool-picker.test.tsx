@@ -118,7 +118,7 @@ test('TC 폼이 참조 Tool 목록을 처음 읽지 못하면 참조 Tool 자리
   await waitFor(() => expect(router.state.location.pathname).toBe('/tcs'))
 })
 
-test('TC 폼 참조 Tool 다시 시도가 빈 목록으로 성공하면 영역이 사라지고 초점이 폼 안에 남는다', async () => {
+test('TC 폼 참조 Tool 다시 시도가 빈 목록으로 성공하면 빈 상태를 보이고 초점이 폼 안에 남는다', async () => {
   let phase: 'fail' | 'empty' | 'other-empty' = 'fail'
   const held = holdRequest()
   server.use(
@@ -138,7 +138,8 @@ test('TC 폼 참조 Tool 다시 시도가 빈 목록으로 성공하면 영역�
   const retry = screen.getByRole('button', { name: '다시 시도' })
   retry.focus()
   await first.input.keyboard('{Enter}')
-  await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
+  expect(await screen.findByText('이 프로젝트에 Tool이 없습니다.')).toBeVisible()
+  await waitFor(() => expect(screen.queryByRole('combobox', { name: '참조 Tool' })).not.toBeInTheDocument())
   const form = screen.getByRole('button', { name: '만들기' }).closest('form')
   expect(form).not.toBeNull()
   expect(screen.getByLabelText('이름')).toHaveFocus()
@@ -161,12 +162,12 @@ test('TC 폼 참조 Tool 다시 시도가 빈 목록으로 성공하면 영역�
   await second.input.click(outline)
   await second.input.type(outline, '작성 중')
   held.release()
-  await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByRole('status')).not.toBeInTheDocument())
   expect(outline).toHaveFocus()
   expect(outline).toHaveValue('작성 중')
 })
 
-test('첫 조회 실패 뒤 다시 시도가 빈 목록이면 지워진 카드의 초점을 이름 입력으로 옮긴다', async () => {
+test('첫 조회 실패 뒤 다시 시도가 빈 목록이면 다시 시도에서 초점을 이름 입력으로 옮긴다', async () => {
   let calls = 0
   const held = holdRequest()
   server.use(
@@ -190,8 +191,7 @@ test('첫 조회 실패 뒤 다시 시도가 빈 목록이면 지워진 카드�
   expect(area).toHaveFocus()
   captureFocusoutOnRemoval()
   held.release()
-  await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
-  expect(screen.getByLabelText('이름')).toHaveFocus()
+  await waitFor(() => expect(screen.getByLabelText('이름')).toHaveFocus())
 })
 
 test('TC 폼은 참조 Tool 목록을 한 번 읽었으면 뒤의 재조회 실패에도 저장을 막지 않는다', async () => {
@@ -575,7 +575,7 @@ test('다시 읽은 Tool 목록이 비어도 고른 ID가 있으면 카드와 �
   act(() => {
     fireEvent.click(chip)
   })
-  await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByRole('combobox', { name: '참조 Tool' })).not.toBeInTheDocument())
   expect(screen.queryByRole('button', { name: `${savedId} 빼기` })).not.toBeInTheDocument()
   const form = screen.getByRole('button', { name: '저장' }).closest('form')
   expect(form?.contains(document.activeElement)).toBe(true)
@@ -615,7 +615,7 @@ test('열려 있던 참조 Tool 목록이 목록 비움으로 사라져도 초�
   captureFocusoutOnRemoval()
   rows = []
   visibilityRefetch()
-  await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByRole('combobox', { name: '참조 Tool' })).not.toBeInTheDocument())
   expect(screen.queryByRole('listbox', { name: '참조 Tool 후보' })).not.toBeInTheDocument()
   expect(screen.getByLabelText('이름')).toHaveFocus()
   expect(document.activeElement).not.toBe(document.body)
@@ -660,7 +660,7 @@ test('고른 Tool이 있는 채로 목록이 비었다가 다시 채워지면 �
   expect((saved as { toolIds: string[] }).toolIds).toEqual([savedTool.id])
 })
 
-test('초점이 없던 채로 Tool 카드가 사라지면 이름 입력으로 초점을 옮기지 않는다', async () => {
+test('초점이 없던 채로 Tool 후보가 사라지면 이름 입력으로 초점을 옮기지 않는다', async () => {
   let phase: 'initial' | 'empty' = 'initial'
   server.use(
     http.get(endpoint(toolEditor.listPath), () => HttpResponse.json(phase === 'initial' ? [tool] : [])),
@@ -672,12 +672,12 @@ test('초점이 없던 채로 Tool 카드가 사라지면 이름 입력으로 �
 
   phase = 'empty'
   visibilityRefetch()
-  await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByRole('combobox', { name: '참조 Tool' })).not.toBeInTheDocument())
   expect(document.activeElement).toBe(document.body)
   expect(screen.getByLabelText('이름')).not.toHaveFocus()
 })
 
-test('카드 안을 눌렀다가 빈 곳으로 초점을 뺀 뒤 Tool 카드가 사라지면 초점을 옮기지 않는다', async () => {
+test('카드 안을 눌렀다가 빈 곳으로 초점을 뺀 뒤 Tool 후보가 사라지면 초점을 옮기지 않는다', async () => {
   let rows = [tool]
   server.use(
     http.get(endpoint(toolEditor.listPath), () => HttpResponse.json(rows)),
@@ -692,7 +692,7 @@ test('카드 안을 눌렀다가 빈 곳으로 초점을 뺀 뒤 Tool 카드가 
   })
   rows = []
   visibilityRefetch()
-  await waitFor(() => expect(screen.queryByText('참조 Tool')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByRole('combobox', { name: '참조 Tool' })).not.toBeInTheDocument())
   expect(document.activeElement).toBe(document.body)
   expect(screen.getByLabelText('이름')).not.toHaveFocus()
 })

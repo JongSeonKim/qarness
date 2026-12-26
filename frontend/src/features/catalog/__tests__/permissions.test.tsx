@@ -189,9 +189,13 @@ test('권한 목록은 본인 표시, 프로젝트 목록 순서의 접근 프�
   expect(dialog.getByRole('button', { name: '닫기' })).toBeVisible()
 })
 
-test('사용자 대상 창은 프로젝트가 없으면 안내 문구를 보이고 저장 동작을 노출한다', async () => {
+test('사용자 대상 창은 변경이 없으면 접근 범위를 저장하지 않는다', async () => {
+  const writeAccess = vi.fn(() => new HttpResponse(null, { status: 204 }))
   server.use(
-    http.get(endpoint('/permissions'), () => HttpResponse.json<UserAccess[]>([selfAccess, secondAccess])),
+    http.put(endpoint(`/users/${secondId}/projects`), writeAccess),
+    http.get(endpoint('/permissions'), () =>
+      HttpResponse.json<UserAccess[]>([selfAccess, { ...secondAccess, projectIds: [] }]),
+    ),
     http.get(endpoint('/projects'), () => HttpResponse.json<ProjectView[]>([])),
   )
   const { input } = show()
@@ -200,7 +204,11 @@ test('사용자 대상 창은 프로젝트가 없으면 안내 문구를 보이�
   expect(dialog.getByRole('combobox', { name: '역할' })).toHaveTextContent('사용자')
   expect(dialog.getByRole('group', { name: '접근할 프로젝트' })).toBeVisible()
   expect(dialog.getByText('프로젝트가 아직 없습니다.')).toBeVisible()
-  expect(dialog.getByRole('button', { name: '접근 범위 저장' })).toHaveAttribute('aria-disabled', 'false')
+  const save = dialog.getByRole('button', { name: '접근 범위 저장' })
+  save.focus()
+  await input.keyboard('{Enter}')
+  expect(save).toHaveAttribute('aria-disabled', 'true')
+  expect(writeAccess).not.toHaveBeenCalled()
 })
 
 test('두 번째 행에서 역할과 접근 범위를 따로 저장하면 그 계정 ID로만 한 번씩 요청한다', async () => {
@@ -775,6 +783,7 @@ test('저장이 FORBIDDEN이고 계정 목록도 거절되면 권한 안내로 �
   )
   const { input } = show()
   const dialog = await openMemberDialog(input, secondAccess.email)
+  await input.click(dialog.getByRole('checkbox', { name: '프로젝트 B' }))
   await input.click(dialog.getByRole('button', { name: '접근 범위 저장' }))
   expect(await screen.findByText('접근 권한이 없습니다.')).toBeVisible()
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '권한 설정' })).toBeNull())
@@ -846,7 +855,7 @@ test('저장 중과 저장 뒤에도 누른 저장 버튼에 초점이 남는다
   })
   expect(await dialog.findByText('프로젝트 접근 범위를 저장했습니다.')).toBeVisible()
   expect(save).toHaveFocus()
-  expect(save).toHaveAttribute('aria-disabled', 'false')
+  expect(save).toHaveAttribute('aria-disabled', 'true')
   expect(dialogElement).toContainElement(document.activeElement as HTMLElement)
 })
 
@@ -1231,6 +1240,7 @@ test.each(['409', '권한 목록만 갱신'] as const)(
     }
 
     expect(await dialog.findByRole('checkbox', { name: newProject.name })).toBeChecked()
+    expect(dialog.getByRole('alert')).toBeVisible()
     expect(mine).toBeChecked()
     await waitFor(() => expect(save).toHaveAttribute('aria-disabled', 'false'))
     await input.click(save)

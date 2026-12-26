@@ -409,6 +409,22 @@ test.each([1, 160, 161, 1000])('거절 사유가 %i자면 한 번 전송하고 �
   expect(requests).toBe(1)
 })
 
+test('제안 상세의 첫 조회가 실패하면 다시 시도해 제안을 열 수 있다', async () => {
+  let failed = true
+  server.use(
+    http.get(endpoint('/proposals/' + proposalId), () =>
+      failed
+        ? HttpResponse.json({ code: 'UNAVAILABLE', retryable: true }, { status: 503 })
+        : HttpResponse.json(proposal),
+    ),
+  )
+  const { input } = show('/proposals/' + proposalId)
+  await screen.findByRole('alert')
+  failed = false
+  await input.click(screen.getByRole('button', { name: '다시 시도' }))
+  expect(await screen.findByRole('heading', { name: '제안 ' + proposal.proposalKey })).toBeVisible()
+})
+
 test('상세를 본 뒤 다시 읽기가 403이면 재시도 없이 이메일과 내용을 숨긴다', async () => {
   let denied = false
   let requests = 0

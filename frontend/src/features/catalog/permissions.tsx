@@ -39,6 +39,8 @@ function ProjectNames({ member, projects }: { member: UserAccess; projects: Proj
   return <>{names.join(', ')}</>
 }
 
+const accessConflict = '다른 관리자가 먼저 바꿔서 저장하지 않았습니다. 체크를 확인하고 다시 저장하세요.'
+
 function hasUnknownProjects(projects: ProjectView[], ids: Iterable<string>) {
   const known = new Set(projects.map(({ id }) => id))
   return [...ids].some((id) => !known.has(id))
@@ -86,6 +88,8 @@ function PermissionEditor({
   }
 
   const addedProjectIds = [...projectChanges].filter(([, checked]) => checked).map(([id]) => id)
+  const accessChanged = selected.size !== member.projectIds.length || member.projectIds.some((id) => !selected.has(id))
+  const accessUnavailable = !accessChanged || !!accessReadError
   const unknownProjects = hasUnknownProjects(projects, [...member.projectIds, ...addedProjectIds])
 
   async function refreshAccess() {
@@ -148,7 +152,7 @@ function PermissionEditor({
   }
 
   async function submitAccess(retryRead = false) {
-    if ((!retryRead && blockWrite()) || savingRef.current || (!retryRead && accessReadError)) return
+    if (savingRef.current || (!retryRead && (accessUnavailable || blockWrite()))) return
     savingRef.current = true
     setSavingType('access')
     if (!retryRead) setAccessError('')
@@ -156,6 +160,7 @@ function PermissionEditor({
     try {
       // 체크 목록에 아직 보이지 않는 권한이 있다면 목록만 갱신하고 다시 확인할 기회를 준다.
       if (retryRead || unknownProjects) {
+        if (!retryRead) setAccessError(accessConflict)
         await refreshAccess()
         return
       }
@@ -167,7 +172,7 @@ function PermissionEditor({
       await reflectSaved({ projectIds: nextProjectIds })
     } catch (error) {
       if (error instanceof AccountError && error.code === 'STALE_REVISION') {
-        setAccessError('다른 관리자가 먼저 바꿔서 저장하지 않았습니다. 체크를 확인하고 다시 저장하세요.')
+        setAccessError(accessConflict)
         await refreshAccess()
       } else {
         await handleSaveFailure(error, setAccessError)
@@ -279,10 +284,10 @@ function PermissionEditor({
               <Button
                 variant="outline"
                 type="button"
-                aria-disabled={saving || !!accessReadError}
+                aria-disabled={saving || accessUnavailable}
                 className={lockedButtonClass}
                 onClick={() => void submitAccess()}
-                {...(writeBlocked && !saving && !accessReadError ? offlineButton('outline', noticeId) : undefined)}
+                {...(writeBlocked && !saving && !accessUnavailable ? offlineButton('outline', noticeId) : undefined)}
               >
                 접근 범위 저장
               </Button>

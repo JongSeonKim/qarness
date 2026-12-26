@@ -284,6 +284,7 @@ export function NewProject({ userId }: { userId: string }) {
             .finally(unsubscribe)
             .catch(projectFailure(userId, reloadSession))
         ).id
+        if (mounted.current && keepsAccount(userId)) unsent.dismiss()
         setCreated(id)
         sending.current = 'save'
         void client.invalidateQueries({ queryKey: projectList(userId).queryKey })
