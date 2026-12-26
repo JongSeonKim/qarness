@@ -699,6 +699,51 @@ test('사용자 만들기가 10초 뒤 응답을 잃으면 입력을 남기고 �
   expect(await screen.findByRole('button', { name: `${email} 암호 재설정` })).toBeVisible()
 })
 
+test('사용자 쓰기 응답 전에 세션이 끝나면 뒤늦은 실패가 로그인 입력을 지우지 않는다', async () => {
+  const started = holdResponse()
+  const response = holdResponse()
+  let expired = false
+  sessionStorage.setItem('qarness-web:tab-user', adminId)
+  server.use(
+    http.get(endpoint('/me'), () => (expired ? refusal('SESSION_EXPIRED', 401) : HttpResponse.json(fullAdmin))),
+    http.get(endpoint('/users'), () => HttpResponse.json(roster)),
+    http.post(endpoint('/users'), async () => {
+      started.release()
+      await response.pending
+      return refusal('UNAVAILABLE', 503)
+    }),
+  )
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const staleReads: unknown[] = []
+  const unsubscribe = client.getQueryCache().subscribe((event) => {
+    const key = event.query.queryKey as readonly unknown[]
+    if (event.type === 'updated' && event.action.type === 'fetch' && key[0] === 'users' && !tabUser()) {
+      staleReads.push(key)
+    }
+  })
+  const input = showRoute('/admin/users', client)
+  await input.click(await screen.findByRole('button', { name: '사용자 만들기' }))
+  const dialog = within(await screen.findByRole('dialog', { name: '사용자 만들기' }))
+  await input.type(dialog.getByLabelText('이메일'), 'created@example.org')
+  await input.click(dialog.getByRole('button', { name: '만들기' }))
+  await started.pending
+  try {
+    expired = true
+    await act(() => client.invalidateQueries({ queryKey: ['console-session'] }))
+    await screen.findByRole('heading', { name: '로그인' })
+    await input.type(screen.getByLabelText('이메일'), 'next@example.org')
+    staleReads.length = 0
+  } finally {
+    await act(async () => {
+      response.release()
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    })
+    unsubscribe()
+  }
+  expect(staleReads).toEqual([])
+  expect(screen.getByLabelText('이메일')).toHaveValue('next@example.org')
+})
+
 test('사용자 만들기 요청은 이메일과 고른 프로젝트를 보내고 중복 오류를 입력에 연결한다', async () => {
   const issued: TemporaryPassword = {
     userId: memberId,
