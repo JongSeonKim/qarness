@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
 import { cn } from 'cn'
+import { Check, Copy } from 'lucide-react'
 import {
   createContext,
   Fragment,
@@ -18,9 +19,11 @@ import {
 } from 'react'
 
 import { Button } from '@/ui/button'
+import { IconButton } from '@/ui/icon-button'
 import { Input } from '@/ui/input'
 import { mainElementSelector } from '@/ui/main-scroll'
 import { Select, SelectContent, SelectField, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
+import { TooltipProvider } from '@/ui/tooltip'
 
 import { type HelpDocument, type HelpSymptom, type HelpTopic, parseHelpHtml, readStandaloneHelp } from './help-document'
 
@@ -730,26 +733,36 @@ function InstallTopic({ topic }: { topic: Extract<HelpTopic, { kind: 'install' }
 function CommandTopic({ topic }: { topic: Extract<HelpTopic, { kind: 'commands' }> }) {
   const { topicHeadingRef } = useHelp()
   const [copyStatus, setCopyStatus] = useState('')
+  const [tooltipOpen, setTooltipOpen] = useState(false)
   const copyIdRef = useRef(0)
+  const timer = useRef<number | undefined>(undefined)
+  const copied = copyStatus === '복사됨'
+
   useEffect(
     () => () => {
       copyIdRef.current += 1
+      window.clearTimeout(timer.current)
     },
     [],
   )
-  const copyCommand = () => {
+  const copyCommand = (event: MouseEvent<HTMLButtonElement>) => {
+    const button = event.currentTarget
     const id = ++copyIdRef.current
+    window.clearTimeout(timer.current)
+    setCopyStatus('')
     void (async () => {
       let message: string
       try {
         if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable')
         await navigator.clipboard.writeText(topic.command)
-        message = '명령을 복사했습니다.'
+        message = '복사됨'
       } catch {
         message = '명령을 선택해 직접 복사하세요.'
       }
       if (id !== copyIdRef.current) return
       setCopyStatus(message)
+      if (button.matches(':focus, :hover')) setTooltipOpen(true)
+      if (message === '복사됨') timer.current = window.setTimeout(() => setCopyStatus(''), 1500)
     })()
   }
   return (
@@ -764,20 +777,25 @@ function CommandTopic({ topic }: { topic: Extract<HelpTopic, { kind: 'commands' 
         </div>
       ))}
       <p className="help-command-intro">{topic.intro}</p>
-      <pre className="help-single-command">
-        <code>{topic.command}</code>
-      </pre>
-      <div className="flex flex-col items-start">
-        <Button
-          variant="outline"
-          type="button"
-          data-help-focus={`copy:${topic.id}`}
-          aria-label={`명령 복사, ${topic.title}`}
-          onClick={copyCommand}
-        >
-          명령 복사
-        </Button>
-        <p role="status" className={cn(copyStatus && 'mt-2')}>
+      <div className="help-command-box help-command-copy">
+        <pre className="help-single-command min-w-0">
+          <code>{topic.command}</code>
+        </pre>
+        <TooltipProvider>
+          <IconButton
+            label={`명령 복사, ${topic.title}`}
+            tooltip={copyStatus || '명령 복사'}
+            tooltipOpen={tooltipOpen}
+            onTooltipOpenChange={setTooltipOpen}
+            variant="outline"
+            size="icon"
+            data-help-focus={`copy:${topic.id}`}
+            onClick={copyCommand}
+          >
+            {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+          </IconButton>
+        </TooltipProvider>
+        <p role="status" className="sr-only">
           {copyStatus}
         </p>
       </div>

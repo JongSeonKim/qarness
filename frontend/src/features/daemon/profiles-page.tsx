@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { ChevronRightIcon } from 'lucide-react'
+import { ChevronRightIcon, Plus } from 'lucide-react'
 import { type MouseEvent, useRef, useState } from 'react'
 
 import type { EnvironmentView, SavedProfile, UnsetProfile } from '@/api/schema.gen'
@@ -139,7 +139,7 @@ function Profiles({ view, selected }: { view: EnvironmentView; selected?: string
       <div>
         <Button asChild variant="ghost" className="text-foreground no-underline hover:no-underline">
           <Link id="profile-new" to="/environment/profiles" search={{ profile: 'new' }} {...locked}>
-            + 새 프로필
+            <Plus aria-hidden="true" data-icon="inline-start" />새 프로필
           </Link>
         </Button>
       </div>

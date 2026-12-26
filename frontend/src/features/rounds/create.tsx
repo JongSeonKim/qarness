@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
+import { Plus, Trash2 } from 'lucide-react'
 import { type FormEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react'
 
 import { AccountError, keepsAccount, tabUser } from '@/api/accounts'
@@ -15,6 +16,7 @@ import { useUnsent } from '@/domain/unsent'
 import { Button } from '@/ui/button'
 import { Checkbox } from '@/ui/checkbox'
 import { lockedButtonClass } from '@/ui/form'
+import { IconButton } from '@/ui/icon-button'
 import { Input } from '@/ui/input'
 import { revealErrorInMain, revealInMain } from '@/ui/main-scroll'
 import { SectionCard } from '@/ui/section-card'
@@ -534,8 +536,11 @@ function RoundForm({
           ) : (
             <>
               {targets.map((t, i) => (
-                <div key={t.id} className="grid min-w-0 items-end gap-2 sm:grid-cols-[1fr_2fr_auto]">
-                  <label>
+                <div
+                  key={t.id}
+                  className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2 sm:grid-cols-[1fr_2fr_auto]"
+                >
+                  <label className="col-span-2 sm:col-span-1">
                     SUT 이름
                     <Input
                       ref={(node) => {
@@ -558,10 +563,10 @@ function RoundForm({
                       onChange={(e) => updateTarget(t.id, 'url', e.target.value)}
                     />
                   </label>
-                  <Button
+                  <IconButton
                     variant="outline"
-                    type="button"
-                    aria-label={`SUT ${i + 1} 삭제`}
+                    label={`SUT ${i + 1} 삭제`}
+                    className="mb-0.5"
                     onClick={() => {
                       edit()
                       const neighbor = targets[i + 1] ?? targets[i - 1]
@@ -570,14 +575,15 @@ function RoundForm({
                       setCustomTargets(targets.filter((other) => other.id !== t.id))
                     }}
                   >
-                    삭제
-                  </Button>
+                    <Trash2 aria-hidden="true" />
+                  </IconButton>
                 </div>
               ))}
               <Button
                 variant="outline"
                 type="button"
                 ref={addTarget}
+                aria-label="SUT 추가"
                 data-focus-error={invalidTargets && !targets.length ? '' : undefined}
                 aria-describedby={invalidTargets && !targets.length ? 'sut-target-error' : undefined}
                 className="justify-self-start"
@@ -586,7 +592,8 @@ function RoundForm({
                   setCustomTargets([...targets, { id: nextId.current--, key: '', url: '' }])
                 }}
               >
-                SUT 추가
+                <Plus aria-hidden="true" data-icon="inline-start" />
+                SUT
               </Button>
             </>
           )}

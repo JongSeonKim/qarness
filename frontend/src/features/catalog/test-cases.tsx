@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
+import { ExternalLink } from 'lucide-react'
 import {
   type MouseEvent,
   type ReactNode,
@@ -148,9 +149,11 @@ function CategoryField({
               target="_blank"
               // 새 탭이 로그인한 탭의 정보를 이어받아야 거기서 분류를 추가할 수 있다.
               rel="opener"
-              className="text-link underline underline-offset-4"
+              aria-label="프로젝트 설정(새 탭)"
+              className="text-link inline-flex items-center gap-1 align-baseline underline underline-offset-4"
             >
-              프로젝트 설정(새 탭)
+              프로젝트 설정
+              <ExternalLink aria-hidden="true" className="size-3.5" />
             </WriteLink>
             에서 추가하세요.
           </>

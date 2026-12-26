@@ -12,6 +12,7 @@ import { afterAll, afterEach, assert, beforeAll, expect, test, vi } from 'vitest
 import type { ContractError, CurrentUser, DatabaseStatus, EvidenceStorageStatus, SystemInfo } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { environmentHandler, workloadHandler } from '@/test/environment'
+import { holdRequest } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 
 const endpoint = (path: string) => `*/api/v1/console${path}`
@@ -158,12 +159,15 @@ test('시스템 조회 권한이 사라지면 열린 카드의 정보를 지운�
   expect(await screen.findByRole('heading', { name: '서버 상태' })).toBeVisible()
 })
 
-test('열린 시스템 정보 화면은 30초마다 다시 조회한다', async () => {
+test('열린 시스템 정보는 30초마다 다시 조회하며 불러오는 중을 다시 알리지 않는다', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   const fetched = vi.fn()
+  const refresh = holdRequest()
   server.use(
-    http.get(endpoint('/system'), () => {
+    http.get(endpoint('/projects'), () => HttpResponse.json([])),
+    http.get(endpoint('/system'), async () => {
       fetched()
+      if (fetched.mock.calls.length === 2) await refresh.waitForRelease()
       return HttpResponse.json(info)
     }),
   )
@@ -174,8 +178,13 @@ test('열린 시스템 정보 화면은 30초마다 다시 조회한다', async 
     await act(() => vi.advanceTimersByTimeAsync(29_999))
     expect(fetched).toHaveBeenCalledTimes(1)
     await act(() => vi.advanceTimersByTimeAsync(1))
-    await waitFor(() => expect(fetched).toHaveBeenCalledTimes(2))
+    await refresh.started
+    const button = screen.getByRole('button', { name: '새로고침' })
+    await waitFor(() => expect(button).toHaveAttribute('aria-disabled', 'true'))
+    expect(screen.queryByText('시스템 정보를 불러오는 중')).not.toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: '서버 상태' })).toBeVisible()
   } finally {
+    refresh.release()
     cleanup()
     vi.useRealTimers()
   }

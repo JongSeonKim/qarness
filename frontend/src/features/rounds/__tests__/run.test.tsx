@@ -809,7 +809,12 @@ test.each([
   ['전체 선택', async (page: ReturnType<typeof show>) => page.input.dblClick(selectAll())],
   [
     '「선택 해제」',
-    async (page: ReturnType<typeof show>) => page.input.click(screen.getByRole('button', { name: '선택 해제' })),
+    async (page: ReturnType<typeof show>) => {
+      const clear = screen.getByRole('button', { name: '선택 해제' })
+      clear.focus()
+      await page.input.keyboard('{Enter}')
+      expect(screen.getByRole('heading', { level: 1 })).toHaveFocus()
+    },
   ],
   [
     '실행 접수',

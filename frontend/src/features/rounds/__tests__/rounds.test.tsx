@@ -1111,7 +1111,8 @@ test('확정된 회차는 쓰기 권한보다 확정 사유를 먼저 설명한�
   await screen.findByText(/비활성화되어/)
   for (const name of ['TC 추가', '담당자 변경']) {
     const button = screen.getByRole('button', { name })
-    expect(button).toBeDisabled()
+    if (name === '담당자 변경') expect(button).toHaveAttribute('aria-disabled', 'true')
+    else expect(button).toBeDisabled()
     expect(button).toHaveAccessibleDescription(/확정/)
   }
 })
@@ -1161,7 +1162,8 @@ test('저장 중에는 닫히지 않고 확정 거절 뒤에는 두 버튼에 �
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   for (const name of ['TC 추가', '담당자 변경']) {
     const button = screen.getByRole('button', { name })
-    expect(button).toBeDisabled()
+    if (name === '담당자 변경') expect(button).toHaveAttribute('aria-disabled', 'true')
+    else expect(button).toBeDisabled()
     expect(button).toHaveAccessibleDescription(/확정/)
   }
   await waitFor(() => expect(screen.getByRole('heading', { name: 'TC 목록' })).toHaveFocus())

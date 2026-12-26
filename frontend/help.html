@@ -606,10 +606,12 @@
             ><code>docker compose -f deploy/compose.local.yml exec controller qarness users create --role admin --email owner@example.org</code></pre>
           </div>
           <p class="help-command-intro" data-command-intro>서버의 컨트롤러 컨테이너에서 다음 명령을 실행하세요.</p>
-          <pre
-            class="help-single-command"
-            data-help-command
-          ><code>qarness users create --role admin --email owner@example.org</code></pre>
+          <div class="help-command-box">
+            <pre
+              class="help-single-command"
+              data-help-command
+            ><code>qarness users create --role admin --email owner@example.org</code></pre>
+          </div>
           <div class="help-content help-guidance" data-command-guidance>
             <p>컨트롤러가 실행되는 서버에서 명령을 실행한 뒤, 표시되지 않는 프롬프트에 암호를 입력하세요.</p>
           </div>
@@ -629,10 +631,12 @@
             ><code>docker compose -f deploy/compose.local.yml exec controller qarness users reset-password --email owner@example.org</code></pre>
           </div>
           <p class="help-command-intro" data-command-intro>서버의 컨트롤러 컨테이너에서 다음 명령을 실행하세요.</p>
-          <pre
-            class="help-single-command"
-            data-help-command
-          ><code>qarness users reset-password --email owner@example.org</code></pre>
+          <div class="help-command-box">
+            <pre
+              class="help-single-command"
+              data-help-command
+            ><code>qarness users reset-password --email owner@example.org</code></pre>
+          </div>
           <div class="help-content help-guidance" data-command-guidance>
             <p>발급된 임시 암호로 로그인하면 암호를 바꿔야 합니다.</p>
             <p>출력이 기록되지 않는 개인 터미널에서 암호를 재설정하세요. 기존 세션은 종료됩니다.</p>

@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
+import { RefreshCw } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { AccountError } from '@/api/accounts'
@@ -8,6 +9,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/ui/alert'
 import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
 import { formatDateTime } from '@/ui/date-time'
+import { IconButton } from '@/ui/icon-button'
 import { PageHeader } from '@/ui/page-header'
 
 type Check = DatabaseStatus | EvidenceStorageStatus
@@ -210,9 +212,15 @@ export function System({ userId }: { userId: string }) {
       <PageHeader>
         <h1>시스템 정보</h1>
         {!query.isError && (
-          <Button variant="outline" type="button" disabled={query.isFetching} onClick={() => void query.refetch()}>
-            새로고침
-          </Button>
+          <IconButton
+            label="새로고침"
+            variant="outline"
+            size="icon"
+            blocked={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            <RefreshCw aria-hidden="true" />
+          </IconButton>
         )}
       </PageHeader>
       {query.isPending && <p role="status">시스템 정보를 불러오는 중</p>}
