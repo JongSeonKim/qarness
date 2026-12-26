@@ -143,10 +143,15 @@ export function CatalogProjectNotices({
 }) {
   return (
     <>
-      {!!projectsError && <p role="alert">{catalogError(projectsError)}</p>}
+      {!!projectsError && (
+        <p role="alert" data-screen-message="">
+          {catalogError(projectsError)}
+        </p>
+      )}
       {projects?.length === 0 ? (
         <p>
-          {noProject(user.isAdmin)} {user.isAdmin && <Link to="/admin/projects/new">프로젝트 만들기</Link>}
+          <span data-screen-message="">{noProject(user.isAdmin)}</span>{' '}
+          {user.isAdmin && <Link to="/admin/projects/new">프로젝트 만들기</Link>}
         </p>
       ) : missingProject ? (
         <EmptyNotice

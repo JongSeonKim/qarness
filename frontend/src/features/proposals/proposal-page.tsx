@@ -20,6 +20,7 @@ import { Badge } from '@/ui/badge'
 import { Button } from '@/ui/button'
 import { formatDateTime, formatShortDateTime } from '@/ui/date-time'
 import { EmptyNotice } from '@/ui/empty-notice'
+import { lockedButtonClass } from '@/ui/form'
 import { mainScrollSelector, revealInMain } from '@/ui/main-scroll'
 import { SectionCard } from '@/ui/section-card'
 import { Textarea } from '@/ui/textarea'
@@ -541,7 +542,7 @@ function RejectDialog({
                 aria-describedby="proposal-rejection-limit proposal-rejection-length"
                 aria-invalid={length > 1000}
                 value={draft}
-                disabled={pending}
+                readOnly={pending}
                 onChange={(event) => setDraft(event.target.value)}
               />
               <p className="text-muted-foreground flex flex-wrap justify-between gap-x-2 text-xs">
@@ -556,7 +557,13 @@ function RejectDialog({
                   취소
                 </Button>
               </Dialog.Close>
-              <Button type="submit" variant="destructive" disabled={!valid || pending || !decidable}>
+              <Button
+                type="submit"
+                variant="destructive"
+                disabled={!valid}
+                aria-disabled={pending || !decidable || undefined}
+                className={lockedButtonClass}
+              >
                 거절
               </Button>
             </div>
@@ -587,6 +594,7 @@ export function ProposalPage({
   const [permissionLostAfterForbidden, setPermissionLostAfterForbidden] = useState(false)
   const [focusRequest, setFocusRequest] = useState<'result' | 'conflict' | null>(null)
   const attempt = useRef<{ body: string; key: string } | null>(null)
+  const submitting = useRef(false)
   const resultRef = useRef<HTMLDivElement>(null)
   const permissionRef = useRef<HTMLParagraphElement>(null)
   const errorRef = useRef<HTMLParagraphElement>(null)
@@ -680,6 +688,9 @@ export function ProposalPage({
         setPermissionLostAfterForbidden(true)
       }
       if (refreshed && refreshed.state !== 'pending') setRejecting(false)
+    },
+    onSettled: () => {
+      submitting.current = false
     },
   })
   const row = blocked ? undefined : proposal.data
@@ -873,7 +884,8 @@ export function ProposalPage({
               error={error}
               close={() => setRejecting(false)}
               reject={(reason) => {
-                if (canDecide) {
+                if (canDecide && !submitting.current && !decision.isPending) {
+                  submitting.current = true
                   setPermissionLostAfterForbidden(false)
                   setConflictError(null)
                   decision.mutate({ decision: 'reject', reason })

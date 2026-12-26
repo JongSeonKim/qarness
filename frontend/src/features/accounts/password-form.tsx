@@ -44,7 +44,7 @@ export function PasswordForm({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!restricted && pendingRef.current) return
+    if (pendingRef.current) return
     const userId = tabUser()
     const form = event.currentTarget
     const data = new FormData(form)
@@ -66,9 +66,7 @@ export function PasswordForm({
       confirmInput.current?.focus()
       return
     }
-    if (!restricted) {
-      pendingRef.current = true
-    }
+    pendingRef.current = true
     setPending(true)
     try {
       await changePassword(restricted ? { newPassword } : { newPassword, currentPassword })
@@ -121,18 +119,21 @@ export function PasswordForm({
         setFeedback('암호를 바꾸지 못했습니다. 연결 상태를 확인한 뒤 다시 시도하세요.')
       }
     } finally {
-      if (!restricted) pendingRef.current = false
+      pendingRef.current = false
       setPending(false)
     }
   }
 
   async function exit() {
+    if (pendingRef.current) return
+    pendingRef.current = true
     setPending(true)
     try {
       await signOut()
     } catch {
       setFeedback('로그아웃하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도하세요.')
     } finally {
+      pendingRef.current = false
       setPending(false)
     }
   }
@@ -224,7 +225,9 @@ export function PasswordForm({
         </div>
       </div>
       {restricted ? (
-        <Button disabled={pending}>저장</Button>
+        <Button aria-disabled={pending || undefined} className={lockedButtonClass}>
+          저장
+        </Button>
       ) : (
         <>
           <Button
@@ -241,7 +244,13 @@ export function PasswordForm({
       )}
       {restricted && feedback && success && <p role="status">{feedback}</p>}
       {restricted && (
-        <Button variant="outline" type="button" onClick={() => void exit()} disabled={pending}>
+        <Button
+          variant="outline"
+          type="button"
+          onClick={() => void exit()}
+          aria-disabled={pending || undefined}
+          className={lockedButtonClass}
+        >
           로그아웃
         </Button>
       )}

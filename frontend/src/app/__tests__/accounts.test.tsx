@@ -1935,7 +1935,8 @@ for (const code of ['SESSION_EXPIRED', 'TEMPORARY_PASSWORD_EXPIRED'] as const) {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('암호 변경 시간이 끝났습니다. 관리자에게 새 임시 암호를 요청하세요.')
     expect(alert).toHaveFocus()
-    expect(screen.getByRole('heading', { name: '암호 바꾸기' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: '암호 변경' })).toBeVisible()
+    expect(document.title).toBe('암호 변경 | qarness')
     expect(screen.queryByLabelText('새 암호', { exact: true })).toBeNull()
     expect(screen.queryByLabelText('새 암호 확인')).toBeNull()
     expect(screen.queryByRole('button', { name: '저장' })).toBeNull()
@@ -2023,7 +2024,8 @@ test('만료 화면의 로그인으로가 실패하면 안내 상자 아래에 �
   const back = screen.getByRole('button', { name: '로그인으로' })
   await input.click(back)
   expect(await screen.findByText('로그아웃하지 못했습니다. 연결 상태를 확인한 뒤 다시 시도하세요.')).toBeVisible()
-  expect(screen.getByRole('heading', { name: '암호 바꾸기' })).toBeVisible()
+  expect(screen.getByRole('heading', { name: '암호 변경' })).toBeVisible()
+  expect(document.title).toBe('암호 변경 | qarness')
   const callsBefore = meCalls
   await act(async () => {
     document.dispatchEvent(new Event('visibilitychange', { bubbles: true }))
@@ -2340,7 +2342,7 @@ test('/account에서 일반 세션이 만료되면 로그인 화면이 나오고
   expect(tabUser()).toBeNull()
 })
 
-test('로그인 요청 중에는 로그인 버튼이 비활성이다', async () => {
+test('로그인 요청 중에는 버튼에 초점을 남기고 다시 보내지 않는다', async () => {
   const held = holdResponse()
   let logins = 0
   server.use(
@@ -2357,17 +2359,25 @@ test('로그인 요청 중에는 로그인 버튼이 비활성이다', async () 
   const input = showRoute('/')
   await input.type(await screen.findByLabelText('이메일'), fullAdmin.email)
   await input.type(screen.getByLabelText('암호', { exact: true }), 'wrong-pass')
-  await input.click(screen.getByRole('button', { name: '로그인' }))
+  const submit = screen.getByRole('button', { name: '로그인' })
+  submit.focus()
+  await input.keyboard('{Enter}')
   await waitFor(() => expect(logins).toBe(1))
-  expect(screen.getByRole('button', { name: '로그인' })).toBeDisabled()
-  expect(screen.getByLabelText('암호', { exact: true })).toHaveAttribute('readonly')
-  expect(screen.getByRole('button', { name: '암호 보기' })).toHaveAttribute('aria-disabled', 'true')
-  held.release()
+  try {
+    expect(submit).toHaveFocus()
+    expect(submit).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByLabelText('암호', { exact: true })).toHaveAttribute('readonly')
+    expect(screen.getByRole('button', { name: '암호 보기' })).toHaveAttribute('aria-disabled', 'true')
+    await input.keyboard('{Enter}')
+  } finally {
+    held.release()
+  }
   expect(await screen.findByRole('alert')).toHaveTextContent('이메일 또는 암호가 올바르지 않습니다.')
-  expect(screen.getByRole('button', { name: '로그인' })).toBeEnabled()
+  expect(submit).not.toHaveAttribute('aria-disabled')
+  expect(logins).toBe(1)
 })
 
-test('암호 저장 요청 중에는 저장과 로그아웃 버튼이 비활성이다', async () => {
+test('암호 저장 요청 중에는 버튼에 초점을 남기고 저장과 로그아웃을 막는다', async () => {
   const held = holdResponse()
   let full = false
   let changes = 0
@@ -2393,12 +2403,20 @@ test('암호 저장 요청 중에는 저장과 로그아웃 버튼이 비활성�
   await screen.findByRole('heading', { name: '암호 변경' })
   await input.type(screen.getByLabelText('새 암호', { exact: true }), 'abcd1234')
   await input.type(screen.getByLabelText('새 암호 확인'), 'abcd1234')
-  await input.click(screen.getByRole('button', { name: '저장' }))
+  const save = screen.getByRole('button', { name: '저장' })
+  save.focus()
+  await input.keyboard('{Enter}')
   await waitFor(() => expect(changes).toBe(1))
-  expect(screen.getByRole('button', { name: '저장' })).toBeDisabled()
-  expect(screen.getByRole('button', { name: '로그아웃' })).toBeDisabled()
-  held.release()
+  try {
+    expect(save).toHaveFocus()
+    expect(save).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('button', { name: '로그아웃' })).toHaveAttribute('aria-disabled', 'true')
+    await input.keyboard('{Enter}')
+  } finally {
+    held.release()
+  }
   expect(await screen.findByRole('heading', { name: '홈' })).toBeVisible()
+  expect(changes).toBe(1)
 })
 
 function accountFixtures() {
