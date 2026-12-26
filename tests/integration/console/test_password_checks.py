@@ -4,11 +4,13 @@ import asyncio
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from threading import Event
 from typing import TYPE_CHECKING
 from uuid import UUID
 
 import pytest
 
+from anyio import from_thread
 from sqlalchemy import event, func, select
 
 from backend.app.console.service import account_sessions
@@ -119,6 +121,38 @@ async def test_hashing_holds_no_database_connection(
             f'{API}/me/password', headers=actor_headers(issued['userId']), json={'newPassword': NEW_PASSWORD}
         )
         assert await hashes(first_change, 204) == 2
+
+
+async def test_cancelled_login_leaves_the_hash_queue_without_holding_a_connection(
+    administrator: UUID, isolated_db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Wait outside the database pool and let a later login use the released hash slot."""
+    started = asyncio.Event()
+    release = Event()
+    verify = passwords.password_hash.verify
+
+    def hold_hash(password: str, encoded: str) -> bool:
+        from_thread.run_sync(started.set)
+        assert release.wait(10)
+        return verify(password, encoded)
+
+    monkeypatch.setattr(passwords.password_hash, 'verify', hold_hash)
+    async with client_for_console() as client, asyncio.timeout(10), asyncio.TaskGroup() as requests:
+        first = requests.create_task(log_in(client, ADMIN_EMAIL, PASSWORD))
+        try:
+            await started.wait()
+            waiting = requests.create_task(log_in(client, ADMIN_EMAIL, PASSWORD))
+            while not passwords._hash_slots.statistics().tasks_waiting:
+                assert not waiting.done()
+                await asyncio.sleep(0.001)
+            assert isolated_db.kw['bind'].pool.checkedout() == 0
+            waiting.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await waiting
+        finally:
+            release.set()
+        assert (await first).status_code == 200
+        assert (await log_in(client, ADMIN_EMAIL, PASSWORD)).status_code == 200
 
 
 @pytest.mark.parametrize(('shared', 'limit'), [('email', 5), ('ip', 30)])

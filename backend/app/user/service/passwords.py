@@ -25,8 +25,8 @@ TEMPORARY_TTL = timedelta(hours=24)
 _FAILURE_WINDOW = timedelta(minutes=10)
 # Use the same Argon2 path for unknown emails and passwords that cannot authenticate.
 _DUMMY_HASH = password_hash.hash(secrets.token_urlsafe(32))
-# Two slots keep concurrent hashing memory under about 40MiB.
-_hash_slots = CapacityLimiter(2)
+# One slot caps concurrent password hashing at one Argon2 allocation.
+_hash_slots = CapacityLimiter(1)
 
 
 async def hash_password(password: str) -> str:
