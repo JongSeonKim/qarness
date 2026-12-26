@@ -101,17 +101,9 @@ export function RunPanel({
   const accepted = useQuery(acceptedRun(user, project, roundId, listed.runId)).data
   const attempts = tc.attempts
   const attempt = data && data.projectSeq >= projectSeq ? data.detail.attempt : listed
-  // 다른 화면의 변경으로 순번만 앞선 경우에는 안내를 그대로 보여 준다.
-  const hideStatus =
-    !!detail &&
-    attempt !== detail.attempt &&
-    (attemptState(attempt) !== attemptState(detail.attempt) ||
-      attempt.exitUnconfirmed !== detail.attempt.exitUnconfirmed ||
-      attempt.verdict !== detail.attempt.verdict ||
-      attempt.abortCause !== detail.attempt.abortCause ||
-      attempt.waitReason !== detail.attempt.waitReason)
   const mine = attempt.requesterId === user
   const ended = attempt.status === 'recorded' || attempt.status === 'aborted'
+  const hideStatus = ended && (detail?.attempt.status === 'waiting' || detail?.attempt.status === 'running')
   // 접수한 요청이 읽은 내용에 아직 없다. 접수 전에 보낸 조회는 늦게 와도 옛 내용이라 시각으로 가르지 않는다.
   const unread =
     (accepted === 'cancel' && attempt.status === 'waiting') ||
@@ -202,6 +194,7 @@ export function RunPanel({
         variant="outline"
         size="sm"
         disabled={cleanupHeld}
+        className={hideStatus ? 'transition-none' : undefined}
         aria-describedby={!detail.cleanupAllowed ? cleanupWhyId : undefined}
         onClick={(event) => openHalt('cleanup', event.currentTarget)}
         {...(!cleanupHeld ? offlineButton('outline') : undefined)}

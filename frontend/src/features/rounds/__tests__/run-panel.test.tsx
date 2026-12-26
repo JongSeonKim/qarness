@@ -1417,14 +1417,16 @@ test('기록만 중단으로 바꾸면 확인 창을 거쳐 남긴 증거를 알
   expect(box).not.toHaveTextContent('아직 돌고 있을 수 있습니다')
 })
 
-test('정리 접수 뒤 회차가 먼저 끝나도 옛 상세의 정리 버튼은 잠겨 있다', async () => {
+test('회차의 중단 단계가 먼저 바뀌어도 정리를 할 수 있고, 접수 뒤 회차가 끝나면 잠긴다', async () => {
+  const requested = { ...cutRun, stop: stopView('requested') }
+  const terminating = { ...cutRun, stop: stopView('terminating') }
   const ended = aborted('cleanup', { startedAt })
   const details = { ...cutDetail, daemonConnection: 'connected' } satisfies Partial<RunDetail>
-  serve([cutRun], details)
+  serve([requested], details)
   const read = holdRequest()
   onTestFinished(read.release)
   let accepted = false
-  let roundEnded = false
+  let roundAttempt: Attempt | undefined
   server.use(
     http.post(cleanupUrl, () => {
       accepted = true
@@ -1436,20 +1438,20 @@ test('정리 접수 뒤 회차가 먼저 끝나도 옛 상세의 정리 버튼�
         await read.waitForRelease()
         return HttpResponse.json<ExecutionView>({
           ...streamPosition,
-          projectSeq: streamPosition.projectSeq + 1,
+          projectSeq: streamPosition.projectSeq + 2,
           canWriteRounds: true,
           screen,
           rounds: [round([ended])],
           detail: detailOf(ended, { cleanup: cleaned }),
         })
       }
-      if (roundEnded && screen === 'S6') {
+      if (roundAttempt && screen === 'S6') {
         return HttpResponse.json<ExecutionView>({
           ...streamPosition,
-          projectSeq: streamPosition.projectSeq + 1,
+          projectSeq: streamPosition.projectSeq + (roundAttempt === ended ? 2 : 1),
           canWriteRounds: true,
           screen,
-          rounds: [round([ended])],
+          rounds: [round([roundAttempt])],
         })
       }
       return undefined
@@ -1462,13 +1464,22 @@ test('정리 접수 뒤 회차가 먼저 끝나도 옛 상세의 정리 버튼�
   const warning = within(region).getByText('실행이 끝났는지 확인하지 못했습니다')
   const stepTitle = within(region).getByText('첫 단계')
   expect(button).toBeEnabled()
+  expect(within(region).getByText('중단 요청됨', { exact: true })).toBeVisible()
+  button.focus()
+
+  roundAttempt = terminating
+  changed()
+  expect(await within(region).findByText('중단하는 중', { exact: true })).toBeVisible()
+  expect(warning).toBeVisible()
+  expect(button).toBeEnabled()
+  expect(button).toHaveFocus()
 
   await requestHalt(page, '기록만 중단으로 바꾸기')
   await read.started
   await dialogClosed()
   expect(button).toBeDisabled()
 
-  roundEnded = true
+  roundAttempt = ended
   changed()
   expect(await within(region).findByText('중단', { exact: true })).toBeVisible()
   expect(button).toBeDisabled()
