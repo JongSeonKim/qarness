@@ -29,8 +29,12 @@ export function mayRestoreSession() {
 }
 
 function noteSession(userId: string | null) {
-  if (userId) localStorage.setItem(knownSessionKey, userId)
-  else localStorage.removeItem(knownSessionKey)
+  try {
+    if (userId) return localStorage.setItem(knownSessionKey, userId)
+  } catch {
+    // 저장 공간이 없으면 남기지 않는다. 이전 계정이 남지 않게 아래에서 지운다.
+  }
+  localStorage.removeItem(knownSessionKey)
 }
 
 let lateLogin: ((userId: string) => void) | null = null

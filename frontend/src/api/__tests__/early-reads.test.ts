@@ -45,6 +45,7 @@ beforeEach(() => {
   )
 })
 afterEach(() => {
+  vi.restoreAllMocks()
   delete window.earlyReads
   sessionStorage.clear()
   localStorage.clear()
@@ -148,6 +149,27 @@ test('로그인하면 세션을 읽기 전에도 다른 탭이 바뀐 계정을 
   session = other
   await login({ email: other.email, password: 'fixture-pass' })
   expect(localStorage.getItem('qarness-web:session-user')).toBe(other.id)
+})
+
+test('저장 공간이 없어 계정을 남기지 못해도 로그인을 마치고 다른 탭에 알리며, 이전 계정은 지운다', async () => {
+  await readMe()
+  session = other
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- 아래에서 원래 저장소를 `this`로 넘겨 부른다.
+  const setItem = Storage.prototype.setItem
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+    if (this === localStorage) throw new DOMException('', 'QuotaExceededError')
+    setItem.call(this, key, value)
+  })
+  const otherTab = new BroadcastChannel('qarness-web:login')
+  const notified = new Promise((resolve) => (otherTab.onmessage = (event) => resolve(event.data)))
+  try {
+    expect(await login({ email: other.email, password: 'fixture-pass' })).toMatchObject({ userId: other.id })
+    expect(await notified).toBe(other.id)
+    expect(tabUser()).toBe(other.id)
+    expect(localStorage.getItem('qarness-web:session-user')).toBeNull()
+  } finally {
+    otherTab.close()
+  }
 })
 
 test('먼저 보낸 세션 조회가 서버에 닿지 않았으면 먼저 읽은 프로젝트도 버리고 둘 다 새로 읽는다', async () => {
