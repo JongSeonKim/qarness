@@ -217,6 +217,9 @@ async def test_the_view_query_table(
         run_id = str(await db.scalar(select(run_model.Run.id)))
     real = {'roundId': world.round_id, 'runId': run_id}
     params = {name: real.get(name, value) for name, value in query.items()}
+    if valid and 'roundNo' in params:
+        # The table's number stands for a round that exists; this project has only its first.
+        params['roundNo'] = '1'
 
     response = await person.client.get(
         f'{API}/projects/{project}/execution-view', params=params, headers=person.headers
@@ -238,6 +241,8 @@ async def test_more_rounds_take_no_more_queries(person: Person, project: UUID, i
         for params in ({}, {'filter': 'in_progress'}):
             with statements_sent(isolated_db, starting=('SELECT', 'WITH')) as sent:
                 await _view(person, project, screen='S4', **params)
+            # The route check and canWriteRounds use the same permission read.
+            assert sum('role_permission' in query or 'account_permission' in query for query in sent) == 1
             counts.append(len(sent))
         return counts
 

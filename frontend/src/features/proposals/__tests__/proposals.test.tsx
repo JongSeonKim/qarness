@@ -1528,6 +1528,40 @@ test('분류가 없는 TC 제안은 분류를 읽지 못해도 승인할 수 있
   expect(within(decisionCard()).queryByRole('alert')).not.toBeInTheDocument()
 })
 
+test('새 TC 제안을 승인하면 TC 수를 담은 프로젝트 목록을 다시 읽는다', async () => {
+  let projectRequests = 0
+  let decided = false
+  const created = { ...tcCreate, replacement: { ...tcReplacement, categories: [], categoryIds: [] } }
+  const approved: DecisionResult = {
+    proposalId,
+    state: 'approved',
+    decidedBy: user.id,
+    decidedAt: localDateTime(currentYear, 12, 15, 14, 20),
+    rejectionReason: null,
+    applied,
+  }
+  server.use(
+    http.get(endpoint('/projects'), () => {
+      projectRequests += 1
+      return HttpResponse.json([project, otherProject])
+    }),
+    http.get(endpoint(`/projects/${project.id}/tools`), () => HttpResponse.json([])),
+    http.get(endpoint(`/proposals/${proposalId}`), () =>
+      HttpResponse.json<Proposal>(decided ? { ...created, ...approved, canDecide: false } : created),
+    ),
+    http.post(endpoint(`/proposals/${proposalId}/decision`), () => {
+      decided = true
+      return HttpResponse.json(approved)
+    }),
+  )
+  const { queryClient, input } = show(`/proposals/${proposalId}`)
+  await waitForProjects(queryClient, user.id)
+  const approve = await screen.findByRole('button', { name: '승인' })
+  await waitFor(() => expect(approve).toBeEnabled())
+  await input.click(approve)
+  await waitFor(() => expect(projectRequests).toBe(2))
+})
+
 test('참조 Tool 목록을 읽지 못해도 새 TC 제안과 참조 ID를 보여 준다', async () => {
   server.use(
     http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(tcCreate)),

@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import literal, select
 
 from backend.app.user.model import AccountPermission, AccountProject, Permission, Role, RolePermission
 
@@ -17,15 +17,12 @@ async def read_seed_grants(db: AsyncSession) -> tuple[set[str], set[str], set[tu
     return roles, permissions, grants
 
 
-async def permissions_for_role(db: AsyncSession, role: str) -> set[str]:
-    return set(await db.scalars(select(RolePermission.code).where(RolePermission.role == role)))
-
-
-async def permission_overrides(db: AsyncSession, account_id: UUID) -> dict[str, str]:
-    rows = await db.execute(
-        select(AccountPermission.code, AccountPermission.effect).where(AccountPermission.account_id == account_id)
+async def permission_effects(db: AsyncSession, account_id: UUID, role: str) -> list[tuple[str, str]]:
+    inherited = select(RolePermission.code, literal('allow')).where(RolePermission.role == role)
+    overrides = select(AccountPermission.code, AccountPermission.effect).where(
+        AccountPermission.account_id == account_id
     )
-    return dict(rows.all())
+    return [(code, effect) for code, effect in await db.execute(inherited.union_all(overrides))]
 
 
 async def assigned_projects(db: AsyncSession, account_id: UUID) -> list[UUID]:

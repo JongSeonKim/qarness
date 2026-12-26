@@ -4,6 +4,30 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>qarness</title>
+    <script>
+      // 세션과 프로젝트를 앱의 JS보다 먼저 읽는다. 답은 src/api/early-reads.ts가 한 번만 쓴다.
+      ;(function () {
+        const reads = (window.earlyReads = {})
+        const known = localStorage.getItem('qarness-web:session-user')
+        function send(path, user) {
+          const cancel = new AbortController()
+          const response = fetch(location.origin + '/api/v1/console' + path, {
+            credentials: 'same-origin',
+            headers: user ? { 'X-QA-User': user } : {},
+            signal: cancel.signal,
+          }).then(async (answer) => new Response(await answer.arrayBuffer(), answer))
+          // 앱이 늦게 시작해도 보낸 때부터 10초만 기다리고, 그보다 오래된 답은 쓰지 않는다.
+          setTimeout(() => cancel.abort(), 10_000)
+          // 쓰지 않은 조회의 실패는 알리지 않는다.
+          response.catch(() => {})
+          reads[path] = { user, known, response, cancel }
+        }
+        send('/me', null)
+        // 서버가 다른 계정의 세션을 거절하도록 계정을 아는 브라우저에서만 보낸다. PC 연결 화면은 프로젝트를 읽지 않는다.
+        const user = sessionStorage.getItem('qarness-web:tab-user') || known
+        if (user && !location.pathname.startsWith('/daemon/connect')) send('/projects', user)
+      })()
+    </script>
   </head>
   <body>
     <div id="root"></div>

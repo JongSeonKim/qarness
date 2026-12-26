@@ -1,7 +1,7 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Check, Circle } from 'lucide-react'
-import { type ReactElement, type ReactNode, useRef, useState } from 'react'
+import { type ReactElement, type ReactNode, useEffect, useRef, useState } from 'react'
 
 import { isUnreachable } from '@/api/accounts'
 import { catalogError, projectList } from '@/api/catalog'
@@ -110,10 +110,13 @@ export function StartChecklist({
   user,
   selectedProjectId,
   home,
+  onIncomplete,
 }: {
   user: CurrentUser
   selectedProjectId: string | undefined
   home: ReactNode
+  /** 이번에는 홈 대신 체크리스트를 보이기로 정했다. */
+  onIncomplete: () => void
 }) {
   const options = projectList(user.id)
   const query = useQuery(options)
@@ -137,6 +140,9 @@ export function StartChecklist({
   // 이전에 읽어 둔 값으로 미완료를 정하지 않도록 다시 읽기가 끝나기를 기다린다.
   if (done === undefined && (complete || (query.isSuccess && !query.isFetching && !!view && rounds.read)))
     setDone(complete)
+  useEffect(() => {
+    if (done === false) onIncomplete()
+  }, [done, onIncomplete])
   if (done && projects.length > 0 && !denied) return home
   const header = (
     <>

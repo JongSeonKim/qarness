@@ -5,7 +5,7 @@ import { Inbox, User, X } from 'lucide-react'
 import { Fragment, type RefObject, useEffect, useId, useRef, useState } from 'react'
 
 import { AccountError, tabUser } from '@/api/accounts'
-import { tools } from '@/api/catalog'
+import { projectList, tools } from '@/api/catalog'
 import { decideProposal, type Decision, proposalDetail } from '@/api/proposals'
 import type { AppliedRevision, Proposal } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
@@ -659,6 +659,10 @@ export function ProposalPage({
           // 승인하면 분류별 사용 수와 회차 선택지도 바뀐다.
           client.invalidateQueries({ queryKey: ['tc-categories', userId, projectId] }),
           client.invalidateQueries({ queryKey: ['round-options', userId, projectId] }),
+          // 프로젝트 목록에는 TC 수가 있어 새 TC를 승인하면 바뀐다.
+          ...(proposal.data.entity === 'tc' && data.state === 'approved'
+            ? [client.invalidateQueries({ queryKey: projectList(userId).queryKey, exact: true })]
+            : []),
         ]).catch(() => undefined)
       }
     },
@@ -768,15 +772,17 @@ export function ProposalPage({
 
   useEffect(() => {
     if (!focusRequest) return
+    // 그사이 새로 들어온 요청은 지우지 않는다.
+    const done = () => setFocusRequest((current) => (current === focusRequest ? null : current))
     if (focusRequest === 'result') {
       if (!row || row.state === 'pending') return
       const target = resultRef.current
       if (!target) return
       if (focusMoved(focusOrigin.current)) {
-        setFocusRequest(null)
+        done()
         return
       }
-      setFocusRequest(null)
+      done()
       target.focus({ preventScroll: true })
       revealInMain(target)
       focusOrigin.current = target
@@ -791,14 +797,14 @@ export function ProposalPage({
     if (!target) return
     if (document.activeElement === target) {
       focusOrigin.current = target
-      setFocusRequest(null)
+      done()
       return
     }
     if (focusMoved(focusOrigin.current)) {
-      setFocusRequest(null)
+      done()
       return
     }
-    setFocusRequest(null)
+    done()
     target.focus({ preventScroll: true })
     revealInMain(target)
     focusOrigin.current = target

@@ -35,9 +35,10 @@ export interface LiveState {
 
 export interface Followed {
   project: string
-  /** 조회가 준 이어받을 위치와 그 프로젝트 순번이다. 없으면 지금부터 받는다. */
+  /** 조회가 준 이어받을 위치와 그 프로젝트·개인 순번이다. 없으면 지금부터 받는다. */
   cursor?: string
   seq?: number
+  self?: number
   /** 화면이 처음 읽기를 마쳤다. 그 전에는 새 연결을 열지 않는다. */
   settled: boolean
 }
@@ -210,13 +211,13 @@ export function createLiveConnection(client: QueryClient, user: string) {
           fromHead = false
           phase = 'live'
           publish({ reconnecting: false, quiet: false })
-          // 지금부터 받으면 먼저 읽은 값 뒤의 변경을 모른다. 이어받아도 개인 신호는 다른 조회의 위치에서 시작한다.
-          if (after && follow?.seq !== undefined) catchUp(follow.project, follow.seq)
+          // 지금부터 받으면 먼저 읽은 값 뒤의 변경을 모른다. 이어받으면 그 위치까지 읽었다고 순번으로 알 수 있는 값만 둔다.
+          if (after && follow) catchUp(follow)
           void client.invalidateQueries({
             predicate: (query) =>
               (query.state.data !== undefined || query.state.fetchStatus !== 'idle') &&
               isLive(query) &&
-              (!after || query.queryKey[0] !== 'rounds'),
+              !(after && follow && resumes(query, follow)),
           })
           pump()
         }),
@@ -284,16 +285,35 @@ export function createLiveConnection(client: QueryClient, user: string) {
     return results.every(Boolean)
   }
 
+  /** 이어받은 연결에서 순번으로 가리는 조회인지다. 나머지는 연결을 열 때 모두 다시 읽는다. */
+  function resumes(query: Query, { self }: Followed) {
+    const [kind] = query.queryKey
+    if (kind === 'rounds') return true
+    // `/me/daemon`에는 순번이 없다. 보이지 않는 조회는 이미 반영했을 때만 그대로 둔다.
+    if (self === undefined || (kind !== 'inbox' && kind !== 'workload')) return false
+    return query.isActive() || covers(query, { self })
+  }
+
   /** 함께 연 다른 조회가 이어받는 위치보다 앞서 읽었으면 그 사이의 신호는 오지 않는다. */
-  function catchUp(followed: string, seq: number) {
+  function catchUp({ project: followed, seq, self }: Followed) {
     const current = generation
-    const need = { project: seq }
-    const behind = client.getQueryCache().findAll({ type: 'active', queryKey: ['rounds', user, followed] })
-    void reachedAll(behind.filter((query) => !covers(query, need)).map((query) => reread(query, need))).then(
-      (reached) => {
-        if (!reached && current === generation) drop()
-      },
-    )
+    const work = client
+      .getQueryCache()
+      .findAll({ type: 'active', predicate: isLive })
+      .flatMap((query) => {
+        const [kind, , owner] = query.queryKey
+        if (kind === 'rounds') {
+          const need = { project: seq }
+          return owner !== followed || seq === undefined || covers(query, need) ? [] : [reread(query, need)]
+        }
+        const need = { self }
+        if (self === undefined || (kind !== 'inbox' && kind !== 'workload')) return []
+        const settled = query.state.fetchStatus === 'idle' && query.state.status === 'success'
+        return settled && !query.state.isInvalidated && covers(query, need) ? [] : [reread(query, need)]
+      })
+    void reachedAll(work).then((reached) => {
+      if (!reached && current === generation) drop()
+    })
   }
 
   function lastApplied() {

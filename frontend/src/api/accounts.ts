@@ -1,3 +1,4 @@
+import { dropEarlyRead, knownSessionKey, takeEarlyRead } from './early-reads'
 import type {
   ChangeOwnPassword,
   ChangeTemporaryPassword,
@@ -14,7 +15,6 @@ import type {
 } from './schema.gen'
 
 const tabUserKey = 'qarness-web:tab-user'
-const knownSessionKey = 'qarness-web:session-reviewed'
 const logins = new BroadcastChannel('qarness-web:login')
 /**
  * 이 페이지에서 저장한 ID를 지웠는지다.
@@ -25,12 +25,16 @@ let cleared: false | 'announced' | 'unannounced' = false
 let generation = 0
 
 export function mayRestoreSession() {
-  return !!tabUser() || localStorage.getItem(knownSessionKey) === 'true'
+  return !!tabUser() || !!localStorage.getItem(knownSessionKey)
 }
 
-function noteSession(full: boolean) {
-  if (full) localStorage.setItem(knownSessionKey, 'true')
-  else localStorage.removeItem(knownSessionKey)
+function noteSession(userId: string | null) {
+  try {
+    if (userId) return localStorage.setItem(knownSessionKey, userId)
+  } catch {
+    // 저장 공간이 없으면 남기지 않는다. 이전 계정이 남지 않게 아래에서 지운다.
+  }
+  localStorage.removeItem(knownSessionKey)
 }
 
 let lateLogin: ((userId: string) => void) | null = null
@@ -197,7 +201,7 @@ function setTabUser(userId: string) {
 function forgetTabUser(mark: typeof cleared) {
   sessionStorage.removeItem(tabUserKey)
   if (mark) cleared = mark
-  noteSession(false)
+  noteSession(null)
 }
 
 function adoptTabUser(userId: string) {
@@ -303,14 +307,18 @@ async function send<T>(
   /** 화면을 덮으면 끊는다. */
   const covering = new AbortController()
   if (read && user) openReads.set(covering, user)
+  const stop = read ? AbortSignal.any([covering.signal, ...(signal ? [signal] : [])]) : signal
   try {
-    const response = await fetch(new URL('/api/v1/console' + path, window.location.origin), {
-      credentials: 'same-origin',
-      method,
-      headers,
-      body: body ? JSON.stringify(body) : undefined,
-      signal: read ? AbortSignal.any([covering.signal, ...(signal ? [signal] : [])]) : signal,
-    })
+    const early = method === 'GET' ? takeEarlyRead(path, identify ? null : user, stop) : null
+    const response =
+      (early && (await early)) ??
+      (await fetch(new URL('/api/v1/console' + path, window.location.origin), {
+        credentials: 'same-origin',
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+        signal: stop,
+      }))
     if (response.ok) return await parse(response)
 
     const error = (await response.json().catch(() => null)) as ContractError | null
@@ -382,7 +390,8 @@ export async function consoleFile(path: string, signal: AbortSignal) {
 export async function login(input: Login) {
   const sentIn = generation
   const result = await consoleRequest<LoginResult>('/login', 'POST', input)
-  // 이 탭이 늦은 답을 버려도 다른 탭과 공유하는 쿠키는 이미 바뀌었다.
+  // 이 탭이 늦은 답을 버려도 다른 탭과 공유하는 쿠키는 이미 바뀌었다. 막 여는 탭은 알림을 받지 못해 저장한 계정으로 안다.
+  noteSession(result.mustChangePassword ? null : result.userId)
   logins.postMessage(result.userId)
   if (sentIn !== generation) {
     lateLogin?.(result.userId)
@@ -415,12 +424,15 @@ export async function me(signal: AbortSignal) {
     const current = await consoleRequest<CurrentUser>('/me', 'GET', undefined, signal)
     if (!signal.aborted) {
       adoptTabUser(current.id)
-      noteSession(true)
+      noteSession(current.id)
     }
+    // 이 탭의 계정이 아니면 그 계정으로 먼저 읽은 프로젝트를 쓰지 않는다.
+    if (signal.aborted || tabUser() !== current.id) dropEarlyRead('/projects')
     return current
   } catch (error) {
+    dropEarlyRead('/projects')
     if (!signal.aborted && error instanceof AccountError && error.code === 'PASSWORD_CHANGE_REQUIRED') {
-      noteSession(false)
+      noteSession(null)
     }
     throw error
   }

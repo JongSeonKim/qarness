@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom/vitest'
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { focusManager, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
@@ -21,8 +21,9 @@ import type {
 } from '@/api/schema.gen'
 import { makeRouter } from '@/app/router'
 import { caseRunHandlers } from '@/test/case-runs'
-import { environmentHandler, workloadHandler } from '@/test/environment'
+import { connectedEnvironment, environmentHandler, noWorkload, workloadHandler } from '@/test/environment'
 import { helpHtml } from '@/test/help-html'
+import { holdRequest } from '@/test/hold-response'
 import { inboxHandler } from '@/test/inbox'
 import { setViewportWidth } from '@/test/setup'
 import { waitForProjects } from '@/test/wait-for-projects'
@@ -146,6 +147,7 @@ beforeAll(() => {
 })
 afterEach(() => {
   cleanup()
+  vi.restoreAllMocks()
   server.resetHandlers()
   sessionStorage.clear()
   localStorage.clear()
@@ -179,6 +181,15 @@ async function chooseProject(input: ReturnType<typeof userEvent.setup>, currentL
   const menu = await screen.findByRole('menu')
   await input.click(within(menu).getByRole('menuitemradio', { name: next.name }))
 }
+
+/** 읽어 둔 값이 1분 넘게 지난 것으로 본다. */
+function passOneMinute() {
+  const later = Date.now() + 60_000
+  vi.spyOn(Date, 'now').mockReturnValue(later)
+}
+
+const openMenu = (input: ReturnType<typeof userEvent.setup>, name: string) =>
+  input.click(within(screen.getByRole('navigation', { name: '사이드바' })).getByRole('link', { name }))
 
 function storageKey(userId: string) {
   return `qarness-web:project:${userId}`
@@ -751,7 +762,7 @@ test('상세 주소는 project가 있으면 그 프로젝트를, 없으면 proje
   }
 })
 
-test('프로젝트가 목록에서 빠지거나 늘어난 뒤 목록 화면에 들어가면 메뉴에 반영된다', async () => {
+test('목록을 읽은 지 1분이 지난 뒤 목록 화면에 들어가면 빠지거나 늘어난 프로젝트가 메뉴에 반영된다', async () => {
   const projectC: ProjectView = {
     id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
     key: 'QC',
@@ -773,7 +784,8 @@ test('프로젝트가 목록에서 빠지거나 늘어난 뒤 목록 화면에 �
   expect(projectRequests).toBe(1)
 
   listed = [projectA, projectC]
-  await input.click(within(screen.getByRole('navigation', { name: '사이드바' })).getByRole('link', { name: 'TC' }))
+  passOneMinute()
+  await openMenu(input, 'TC')
   await waitFor(() => expect(projectRequests).toBe(2))
   const button = await screen.findByRole('button', { name: `${projectA.name} · 프로젝트 선택` })
   await input.click(button)
@@ -783,10 +795,121 @@ test('프로젝트가 목록에서 빠지거나 늘어난 뒤 목록 화면에 �
       .getAllByRole('menuitemradio')
       .map((item) => item.textContent?.trim()),
   ).toEqual([projectA.name, projectC.name])
-  await input.keyboard('{Escape}')
+})
 
-  await input.click(within(screen.getByRole('navigation', { name: '사이드바' })).getByRole('link', { name: '제안' }))
-  await waitFor(() => expect(projectRequests).toBe(3))
+test('방금 읽은 세션과 프로젝트 목록은 화면을 옮길 때 다시 읽지 않고 창으로 돌아오면 바로 읽는다', async () => {
+  const reads = { me: 0, projects: 0 }
+  server.use(
+    http.get(endpoint('/me'), () => {
+      reads.me += 1
+      return HttpResponse.json(member)
+    }),
+    http.get(endpoint('/projects'), () => {
+      reads.projects += 1
+      return HttpResponse.json([projectA, projectB])
+    }),
+  )
+  const { queryClient, input } = show('/tcs', new QueryClient())
+  await waitForProjects(queryClient, member.id)
+  expect(await screen.findByRole('heading', { name: '이 프로젝트에 TC가 없습니다.' })).toBeVisible()
+  const first = { ...reads }
+  expect(first.projects).toBe(1)
+
+  await openMenu(input, 'Tool')
+  expect(await screen.findByRole('heading', { name: '등록된 Tool이 없습니다' })).toBeVisible()
+  await openMenu(input, 'TC')
+  expect(await screen.findByRole('heading', { name: '이 프로젝트에 TC가 없습니다.' })).toBeVisible()
+  expect(reads).toEqual(first)
+
+  act(() => {
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+  })
+  focusManager.setFocused(undefined)
+  await waitFor(() => expect(reads).toEqual({ me: first.me + 1, projects: first.projects + 1 }))
+})
+
+test('화면을 옮겨 조회가 권한으로 거절되면 바로 세션을 다시 읽어 관리자 메뉴를 거둔다', async () => {
+  let current = admin
+  server.use(
+    http.get(endpoint('/me'), () => HttpResponse.json(current)),
+    http.get(endpoint('/users'), () =>
+      HttpResponse.json<ContractError>({ code: 'FORBIDDEN', reason: 'Forbidden', retryable: false }, { status: 403 }),
+    ),
+  )
+  const { queryClient, input } = show('/tcs', undefined, admin.id)
+  await waitForProjects(queryClient, admin.id)
+  current = { ...admin, role: 'user', isAdmin: false, adminCounts: null }
+  await openMenu(input, '사용자')
+  const nav = screen.getByRole('navigation', { name: '사이드바' })
+  await waitFor(() => expect(within(nav).queryByRole('link', { name: '감사 기록' })).not.toBeInTheDocument())
+})
+
+test('접근을 잃은 프로젝트의 조회가 거절되면 바로 프로젝트 목록과 작업 합계, 세션을 다시 읽는다', async () => {
+  let listed = [projectA, projectB]
+  const held = holdRequest()
+  server.use(
+    http.get(endpoint('/projects'), () => HttpResponse.json(listed)),
+    http.get(endpoint('/me'), () => HttpResponse.json({ ...member, accessibleProjects: listed })),
+    http.get(endpoint('/me/daemon'), () => HttpResponse.json(connectedEnvironment)),
+    // 접근 범위가 바뀌어도 개인 순번과 작업 버전은 그대로다.
+    http.get(endpoint('/me/workload'), () =>
+      HttpResponse.json({ ...noWorkload, connection: 'connected', running: listed.includes(projectA) ? 1 : 0 }),
+    ),
+    http.get(endpoint('/me/author-key'), () => HttpResponse.json(null)),
+  )
+  const { queryClient, input } = show('/tools')
+  await waitForProjects(queryClient, member.id)
+  expect(await screen.findByRole('button', { name: `${projectA.name} · 프로젝트 선택` })).toBeVisible()
+  expect(await screen.findByRole('button', { name: /^실행 환경 · .*실행 중 1$/ })).toBeVisible()
+
+  // 탭으로 돌아오며 보낸 세션 조회는 회수되기 전의 답을 늦게 받는다.
+  const before = { ...member, accessibleProjects: listed }
+  server.use(
+    http.get(
+      endpoint('/me'),
+      async () => {
+        await held.waitForRelease()
+        return HttpResponse.json(before)
+      },
+      { once: true },
+    ),
+  )
+  act(() => {
+    focusManager.setFocused(false)
+    focusManager.setFocused(true)
+  })
+  focusManager.setFocused(undefined)
+  await held.started
+
+  listed = [projectB]
+  server.use(
+    http.get(endpoint(`/projects/${projectA.id}/test-cases`), () =>
+      HttpResponse.json<ContractError>({ code: 'NOT_FOUND', reason: 'Not found', retryable: false }, { status: 404 }),
+    ),
+  )
+  await openMenu(input, 'TC')
+  expect(await screen.findByRole('button', { name: `${projectB.name} · 프로젝트 선택` })).toBeVisible()
+  expect(await screen.findByRole('heading', { name: '이 프로젝트에 TC가 없습니다.' })).toBeVisible()
+  await waitFor(() => expect(screen.queryByRole('button', { name: /실행 중 1/ })).not.toBeInTheDocument())
+  await act(async () => {
+    held.release()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  })
+  await openMenu(input, '계정 설정')
+  expect(await screen.findByText(projectB.name, { selector: 'main *' })).toBeVisible()
+})
+
+test('방금 접근을 받은 프로젝트의 주소로 옮기면 목록을 다시 읽어 그 프로젝트를 연다', async () => {
+  let listed = [projectA]
+  server.use(http.get(endpoint('/projects'), () => HttpResponse.json(listed)))
+  const { queryClient, router } = show('/inbox')
+  await waitForProjects(queryClient, member.id)
+  expect(await screen.findByRole('button', { name: `${projectA.name} · 프로젝트 선택` })).toBeVisible()
+
+  listed = [projectA, projectB]
+  await act(() => router.navigate({ to: '/tcs', search: { project: projectB.key } }))
+  expect(await screen.findByRole('button', { name: `${projectB.name} · 프로젝트 선택` })).toBeVisible()
 })
 
 test('기본 QueryClient에서 다시 시도는 목록 요청을 한 번만 보내고 읽은 목록이 있으면 재조회 실패 뒤에도 프로젝트를 고를 수 있다', async () => {
@@ -832,7 +955,8 @@ test('기본 QueryClient에서 다시 시도는 목록 요청을 한 번만 보�
   await waitForProjects(queryClient, member.id)
   expect(await screen.findByRole('button', { name: `${projectA.name} · 프로젝트 선택` })).toBeVisible()
   failing = true
-  await input.click(within(screen.getByRole('navigation', { name: '사이드바' })).getByRole('link', { name: 'TC' }))
+  passOneMinute()
+  await openMenu(input, 'TC')
   await waitFor(() => expect(refetchRequests).toBe(2))
   await input.click(await screen.findByRole('button', { name: `${projectA.name} · 프로젝트 선택` }))
   const menu = await screen.findByRole('menu')

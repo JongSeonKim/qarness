@@ -19,19 +19,24 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from backend.database import AsyncSession
+    from backend.database.query import Predicate
 
 
 async def has_humans(db: AsyncSession) -> bool:
     return bool(await db.scalar(select(select(Account.id).where(Account.kind == 'human').exists())))
 
 
-async def has_active_admin(db: AsyncSession) -> bool:
+def active_admin_exists() -> Predicate:
     admins = (
         select(Account.id)
         .join(AccountRole)
         .where(Account.kind == 'human', Account.status == 'active', AccountRole.role == 'admin')
     )
-    return bool(await db.scalar(select(admins.exists())))
+    return admins.exists()
+
+
+async def has_active_admin(db: AsyncSession) -> bool:
+    return bool(await db.scalar(select(active_admin_exists())))
 
 
 async def insert_human(

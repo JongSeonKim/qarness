@@ -104,6 +104,9 @@ const position = ({ cursor, projectSeq, selfSeq }: ExecutionView): Position => (
 
 export type RoundDetailRow = RoundView & Position & { canWriteRounds: boolean }
 
+/** 서버가 받는 가장 큰 회차 번호다. */
+const maxRoundNo = 2_147_483_647
+
 export function detail(user: string, project: string, no: string, id?: string) {
   return queryOptions<RoundDetailRow>({
     queryKey: [...roundKey(user, project), 'detail', no, id],
@@ -111,14 +114,9 @@ export function detail(user: string, project: string, no: string, id?: string) {
     refetchOnWindowFocus: false,
     queryFn: withAccessBlocked(
       discardingOnDenial(user, project, async ({ signal }) => {
-        if (!/^[1-9]\d*$/.test(no)) throw new AccountError('NOT_FOUND', 0)
-        const key = id ?? (await list(project, no, signal)).rounds.find((row) => String(row.roundNo) === no)?.roundId
-        if (!key) throw new AccountError('NOT_FOUND', 0)
-        const data = await read<ExecutionView>(
-          project,
-          'execution-view?screen=S6&roundId=' + encodeURIComponent(key),
-          signal,
-        )
+        if (!/^[1-9]\d*$/.test(no) || Number(no) > maxRoundNo) throw new AccountError('NOT_FOUND', 0)
+        const target = id ? 'roundId=' + encodeURIComponent(id) : 'roundNo=' + no
+        const data = await read<ExecutionView>(project, 'execution-view?screen=S6&' + target, signal)
         const row = data.rounds[0]
         if (!row || String(row.roundNo) !== no) throw new AccountError('NOT_FOUND', 0)
         return { ...row, ...position(data), canWriteRounds: data.canWriteRounds }
@@ -207,7 +205,7 @@ export function caseRuns(user: string, project: string) {
 const historyPage = 50
 
 /** 읽어 둔 TC 한 건의 실행 이력이다. */
-type CaseHistory = RunHistory & {
+export type CaseHistory = RunHistory & {
   /** 처음 읽었을 때 맨 위였던 실행이다. 그 위에 새로 생긴 만큼 더 보인다. */
   anchor: string | null
   /** 「더 보기」로 고른 데까지의 쪽 수다. */

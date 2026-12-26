@@ -1,11 +1,14 @@
-import { useQuery } from '@tanstack/react-query'
+import { hashKey, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRouter, useRouterState } from '@tanstack/react-router'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 
+import { AccountError, isCovered } from '@/api/accounts'
 import { projectList } from '@/api/catalog'
 import { proposalDetail } from '@/api/proposals'
+import { needsReread } from '@/api/recent-read'
 import type { CurrentUser, ProjectView } from '@/api/schema.gen'
 import { ProjectContext } from '@/app/project-context'
+import { recheckSession } from '@/app/session'
 import { proposalSearch } from '@/features/proposals/proposal-search'
 
 const storagePrefix = 'qarness-web:project:'
@@ -91,6 +94,7 @@ interface SavedProject {
 
 export function ProjectProvider({ user, children }: { user: CurrentUser; children: ReactNode }) {
   const router = useRouter()
+  const client = useQueryClient()
   const match = useRouterState({ select: (state) => state.matches.at(-1) })
   const routeId = match?.routeId ?? null
   const search = (match?.search ?? {}) as Record<string, unknown>
@@ -148,10 +152,41 @@ export function ProjectProvider({ user, children }: { user: CurrentUser; childre
   const previousListRoute = useRef(listRoute)
   useEffect(() => {
     if (listRoute && previousListRoute.current !== listRoute) {
-      void refetch({ cancelRefetch: false })
+      const state = client.getQueryState(projectList(user.id).queryKey)
+      // 주소의 프로젝트가 목록에 없으면 방금 접근을 받았을 수 있다.
+      if (missingProject || !state || needsReread(state)) void refetch({ cancelRefetch: false })
     }
     previousListRoute.current = listRoute
-  }, [listRoute, refetch])
+  }, [client, listRoute, missingProject, refetch, user.id])
+
+  // 권한이나 프로젝트 접근이 바뀐 것을 거절된 조회로 알게 되면 세션과 프로젝트 목록도 바로 다시 읽는다.
+  useEffect(
+    () =>
+      client.getQueryCache().subscribe((event) => {
+        if (event.type !== 'updated' || event.action.type !== 'error') return
+        const error: unknown = event.action.error
+        // 덮은 화면은 다시 로그인한 뒤 권한을 모두 확인한다.
+        if (!(error instanceof AccountError) || isCovered()) return
+        if (error.code !== 'FORBIDDEN' && error.code !== 'NOT_FOUND') return
+        if (error.code === 'FORBIDDEN') recheckSession(client)
+        const { queryKey } = projectList(user.id)
+        if (event.query.queryHash !== hashKey(queryKey))
+          void client.refetchQueries({ queryKey, exact: true }, { cancelRefetch: false })
+      }),
+    [client, user.id],
+  )
+
+  // 접근 범위가 줄어도 개인 순번은 늘지 않는다. 빠진 프로젝트가 있으면 그 작업을 센 합계를 지우고 세션도 다시 읽는다.
+  const listed = useRef(projects)
+  useEffect(() => {
+    if (!projects) return
+    const lost = listed.current?.some((before) => !projects.some((item) => item.id === before.id))
+    listed.current = projects
+    if (!lost) return
+    // 접근이 빠지기 전에 보낸 세션 조회의 답은 쓰지 않는다.
+    recheckSession(client, { cancelRefetch: true })
+    void client.resetQueries({ queryKey: ['workload', user.id] })
+  }, [client, projects, user.id])
 
   function refetchProjects() {
     void refetch({ cancelRefetch: false })

@@ -1,10 +1,8 @@
 // 시작 체크리스트를 마친 뒤의 홈이다. 카드 셋을 한 번의 읽기로 채운다.
-import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { TriangleAlert } from 'lucide-react'
 import { type ReactNode, useId, useRef } from 'react'
 
-import { homeView } from '@/api/rounds'
 import type { InboxSummary, Kind, ProjectView, RoundView } from '@/api/schema.gen'
 import { useAccessBlocked } from '@/domain/access-blocked'
 import { verdictLabels } from '@/domain/attempt-state'
@@ -20,6 +18,7 @@ import { RetryError } from '@/ui/retry-error'
 import { countLine, nonZero, noVerdictLabel, progressItems, verdictItems } from './round-counts'
 import { roundTitle } from './round-title'
 import { Refusal, type Scope } from './screen'
+import type { useHomeView } from './use-home-view'
 import { useLockFocus } from './use-lock-focus'
 
 /** 미리보기 한 줄에 적는 종류의 이름이다. 적는 순서이기도 하다. */
@@ -226,9 +225,11 @@ function RecentRounds({ rows, project, focus }: { rows: RoundView[]; project: Pr
   )
 }
 
-export function HomeDashboard({ user, project }: Scope) {
-  const config = homeView(user, project.id)
-  const query = useQuery(config)
+export function HomeDashboard({
+  user,
+  project,
+  home: { config, query },
+}: Scope & { home: ReturnType<typeof useHomeView> }) {
   const { blocked, refusal } = useAccessBlocked(config.queryKey, query)
   const { disconnected } = useEnvironment()
   useFollowProject(blocked ? null : project.id, query.data, query.isFetchedAfterMount)

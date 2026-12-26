@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from backend.database import AsyncSession
+    from backend.database.query import Predicate
 
 # OWASP minimum for Argon2id (memory in KiB): 64MiB per hash made the 256MB server swap and stall.
 password_hash = PasswordHash((Argon2Hasher(memory_cost=19456, time_cost=2, parallelism=1),))
@@ -45,6 +46,11 @@ async def has_humans(db: AsyncSession) -> bool:
 
 async def has_active_admin(db: AsyncSession) -> bool:
     return await accounts_crud.has_active_admin(db)
+
+
+def active_admin_exists() -> Predicate:
+    """Supply the same administrator check for the entry gate's combined read."""
+    return accounts_crud.active_admin_exists()
 
 
 async def has_rbac_seed(db: AsyncSession) -> bool:

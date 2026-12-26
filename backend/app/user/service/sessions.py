@@ -167,20 +167,34 @@ def _active_principal(
     )
 
 
-async def require_permission(db: AsyncSession, actor: Principal, *codes: str, admin: bool = False) -> None:
-    if (admin and actor.role != 'admin') or not await effective_permissions(db, actor) >= set(codes):
+_READ_PERMISSIONS = 'user.read_permissions'
+
+
+async def require_permission(
+    db: AsyncSession, actor: Principal, *codes: str, admin: bool = False, read_snapshot: bool = False
+) -> None:
+    if admin and actor.role != 'admin':
         raise ContractFailureError('FORBIDDEN')
+    permissions = await account_permissions(db, actor.account.id, actor.role)
+    if not permissions.issuperset(codes):
+        raise ContractFailureError('FORBIDDEN')
+    if read_snapshot:
+        # Only the read dependency shares its check with the screen it authorized.
+        db.info[_READ_PERMISSIONS] = (db.get_transaction(), actor, permissions)
 
 
 async def effective_permissions(db: AsyncSession, principal: Principal) -> set[str]:
+    if cached := db.info.get(_READ_PERMISSIONS):
+        transaction, actor, permissions = cached
+        if actor is principal and transaction is not None and transaction is db.get_transaction():
+            return set(permissions)
     return await account_permissions(db, principal.account.id, principal.role)
 
 
 async def account_permissions(db: AsyncSession, account_id: UUID, role: str) -> set[str]:
-    inherited = await rbac_crud.permissions_for_role(db, role)
-    overrides = await rbac_crud.permission_overrides(db, account_id)
-    return (inherited | {code for code, effect in overrides.items() if effect == 'allow'}) - {
-        code for code, effect in overrides.items() if effect == 'deny'
+    effects = await rbac_crud.permission_effects(db, account_id, role)
+    return {code for code, effect in effects if effect == 'allow'} - {
+        code for code, effect in effects if effect == 'deny'
     }
 
 

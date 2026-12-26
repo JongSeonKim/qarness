@@ -21,6 +21,7 @@ from backend.app.user.model import Account, AccountPermission, AccountProject
 from backend.app.user.model.accounts import WebSession
 from backend.app.user.service import accounts, add_human
 from tests.support.console_accounts import API, assert_contract_error, client_for_console, issue_session_headers
+from tests.support.project_locks import until_blocked_by
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -142,6 +143,24 @@ async def test_create_and_read(project: UUID, administrator: UUID, isolated_db: 
             await client.get(f'{API}/projects/{other.id}/execution-view', params=params, headers=headers),
             404,
             'NOT_FOUND',
+        )
+        async with isolated_db.begin() as db:
+            mine = await db.get_one(Round, UUID(key))
+            columns = {column.key: getattr(mine, column.key) for column in Round.__table__.columns}
+            for no in (1, 2):
+                copy = Round(**columns | {'id': uuid4(), 'project_id': other.id, 'no': no})
+                db.add(copy)
+                await db.flush()
+                db.add(
+                    RoundAssignee(
+                        round_id=copy.id, user_id=user, assigned_at=copy.created_at, assigned_by=administrator
+                    )
+                )
+        numbered = await client.get(path + '/execution-view?screen=S6&roundNo=1', headers=headers)
+        assert numbered.json() == detail.json()
+        # The second number is missing here, though another project has it.
+        assert_contract_error(
+            await client.get(path + '/execution-view?screen=S6&roundNo=2', headers=headers), 404, 'NOT_FOUND'
         )
         async with isolated_db.begin() as db:
             assert (await db.get_one(Round, UUID(key))).account_snapshot_ref == {'web': str(ref)}
@@ -615,6 +634,34 @@ async def test_round_reads_require_permission(project: UUID, administrator: UUID
             db.add(AccountPermission(account_id=administrator, code='console.qa.read', effect='deny'))
         for route in ['round-options', 'execution-view?screen=S4', f'execution-view?screen=S6&roundId={key}']:
             assert_contract_error(await client.get(f'{path}/{route}', headers=headers), 403, 'FORBIDDEN')
+
+
+@pytest.mark.parametrize('writing', [False, True])
+async def test_permission_change_during_request(
+    project: UUID, administrator: UUID, isolated_db: Factory, *, writing: bool
+) -> None:
+    """Keep an in-flight screen consistent, but recheck a write after the account lock."""
+    headers = await issue_session_headers(isolated_db, administrator) | {'Idempotency-Key': 'permission'}
+    path = f'{API}/projects/{project}'
+    listing = f'{path}/execution-view?screen=S4'
+    async with client_for_console() as client, asyncio.timeout(15):
+        async with isolated_db.begin() as db:
+            pid = await db.scalar(text('SELECT pg_backend_pid()'))
+            await accounts.lock_accounts(db, [administrator])
+            if writing:
+                pending = asyncio.create_task(client.post(f'{path}/rounds', headers=headers, json=BODY))
+            else:
+                await db.execute(text('LOCK TABLE qa_round IN ACCESS EXCLUSIVE MODE'))
+                pending = asyncio.create_task(client.get(listing, headers=headers))
+            await until_blocked_by(isolated_db, pid, pending)
+            db.add(AccountPermission(account_id=administrator, code='console.qa.write', effect='deny'))
+        if writing:
+            assert_contract_error(await pending, 403, 'FORBIDDEN')
+        else:
+            assert (await pending).json()['canWriteRounds'] is True
+        current = await client.get(listing, headers=headers)
+        assert current.json()['canWriteRounds'] is False
+        assert current.json()['rounds'] == []
 
 
 async def test_detail_writes(project: UUID, administrator: UUID, isolated_db: Factory) -> None:
