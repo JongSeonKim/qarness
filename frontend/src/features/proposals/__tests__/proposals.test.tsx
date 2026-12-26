@@ -318,7 +318,7 @@ test('승인 뒤 결과 링크로 나갔다가 다시 읽기 전에 돌아와도
 test('거절 창은 결정 영향을 알리고 범위를 벗어난 사유를 차단하며 취소 뒤 초점을 돌려준다', async () => {
   const decide = vi.fn()
   server.use(
-    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json(proposal)),
+    http.get(endpoint(`/proposals/${proposalId}`), () => HttpResponse.json({ ...proposal, proposalKey: 'P-22' })),
     http.post(endpoint(`/proposals/${proposalId}/decision`), () => {
       decide()
       return HttpResponse.json({ code: 'UNAVAILABLE' }, { status: 503 })
@@ -327,7 +327,7 @@ test('거절 창은 결정 영향을 알리고 범위를 벗어난 사유를 차
   const { input } = show(`/proposals/${proposalId}`)
   const trigger = await screen.findByRole('button', { name: '거절' })
   await input.click(trigger)
-  const dialog = await screen.findByRole('dialog', { name: '제안 P-18을 거절할까요?' })
+  const dialog = await screen.findByRole('dialog', { name: '제안 P-22를 거절할까요?' })
   expect(dialog).toHaveAccessibleDescription('거절한 제안은 사유와 함께 남고 다시 승인할 수 없습니다.')
   const controls = within(dialog)
   const reason = controls.getByRole('textbox', { name: '거절 사유' })
@@ -652,7 +652,7 @@ test.each([
       }),
     )
     await showList(`/proposals?project=${otherProject.id}${entity ? `&entity=${entity}` : ''}`)
-    expect(await screen.findByRole('heading', { name: '대기 중인 Agent 제안이 없습니다.' })).toBeVisible()
+    expect(await screen.findByRole('heading', { name: '대기 중인 제안이 없습니다.' })).toBeVisible()
     expect(screen.getByText(description)).toBeVisible()
     expect(screen.getByRole('link', { name: label })).toHaveAttribute('href', `${path}?project=${otherProject.key}`)
     expect(requests).toEqual(entity ? [{ tab: 'pending', entity }, { tab: 'pending' }] : [{ tab: 'pending' }])
@@ -2916,7 +2916,7 @@ test('다른 제안으로 바로 바뀌면 거절 창과 쓰던 사유를 남기
     })
   })
   expect(await screen.findByRole('heading', { name: '제안 P-19' })).toBeVisible()
-  expect(screen.queryByRole('dialog', { name: '제안 P-19을 거절할까요?' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog', { name: '제안 P-19를 거절할까요?' })).not.toBeInTheDocument()
   expect(screen.queryByDisplayValue('쓰던 사유')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: '승인' })).toBeVisible()
   expect(screen.getByRole('button', { name: '거절' })).toBeVisible()

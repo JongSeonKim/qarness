@@ -58,11 +58,3 @@ export function proposalTargetId(item: TargetItem) {
   if (item.operation === 'create') return item.state === 'approved' ? (item.applied?.id ?? null) : null
   return item.targetId ?? item.applied?.id ?? null
 }
-
-export function objectParticle(name: string) {
-  const last = Array.from(name.trim()).at(-1)
-  if (!last) return '을'
-  const code = last.codePointAt(0) ?? 0
-  if (code < 0xac00 || code > 0xd7a3) return '을'
-  return (code - 0xac00) % 28 === 0 ? '를' : '을'
-}

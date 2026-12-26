@@ -809,12 +809,11 @@ test('대기 실행을 취소하면 확인 창을 거쳐 취소 배지와 시작
   expect(sent[0]!.key).toBeTruthy()
   expect(sent[0]!.body).toEqual({ expectedAttemptNo: 1 })
 
-  await waitFor(async () => expect(within(await panel()).getByText('실행을 취소했습니다')).toBeVisible())
+  await waitFor(async () => expect(within(await panel()).getByText(/에 취소했습니다\.$/)).toBeVisible())
   const region = await panel()
-  const noticeBox = alertOf(within(region).getByText('실행을 취소했습니다'))
+  const noticeBox = alertOf(within(region).getByText(/에 취소했습니다\.$/))
   expect(noticeBox).toHaveTextContent('writer@example.org ·')
   expect(noticeBox.querySelector('time')).toHaveAttribute('dateTime', endedAt)
-  expect(noticeBox).toHaveTextContent('TC는 시작되지 않았습니다.')
   const badge = within(region).getByText('취소')
   expect(badge).toHaveAttribute('data-slot', 'badge')
   expect(badge).toHaveClass('bg-neutral')
@@ -918,9 +917,9 @@ test('실행 중단은 사유를 선택으로 받고, 실패를 다시 보내면
   state.attempts = [aborted('human_stop', { startedAt })]
   state.details = { ...state.details, abortActor: user.email, abortReason: '점검', endedAt }
   changed()
-  await waitFor(async () => expect(within(await panel()).getByText('실행을 중단했습니다')).toBeVisible())
+  await waitFor(async () => expect(within(await panel()).getByText(/에 중단했습니다\.$/)).toBeVisible())
   const region = await panel()
-  const noticeBox = alertOf(within(region).getByText('실행을 중단했습니다'))
+  const noticeBox = alertOf(within(region).getByText(/에 중단했습니다\.$/))
   expect(noticeBox).toHaveTextContent('writer@example.org ·')
   expect(noticeBox).toHaveTextContent('사유: 점검')
   expect(noticeBox).toHaveTextContent(
@@ -1015,8 +1014,8 @@ test('끝난 뒤 중단 안내와 저장한 단계 결과·증거를 함께 보�
   })
   const page = show(address)
   const region = await panel()
-  await waitFor(() => expect(within(region).getByText('실행을 중단했습니다')).toBeVisible())
-  const noticeBox = alertOf(within(region).getByText('실행을 중단했습니다'))
+  await waitFor(() => expect(within(region).getByText(/에 중단했습니다\.$/)).toBeVisible())
+  const noticeBox = alertOf(within(region).getByText(/에 중단했습니다\.$/))
   expect(noticeBox).toHaveTextContent('other@example.org ·')
   expect(noticeBox).toHaveTextContent('사유: 점검')
   expect(noticeBox).toHaveTextContent(

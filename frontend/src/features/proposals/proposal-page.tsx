@@ -12,6 +12,7 @@ import { useAccessBlocked } from '@/domain/access-blocked'
 import { categoryLabel } from '@/domain/category'
 import { CategoryBadges } from '@/domain/category-tags'
 import { DefinitionDiff } from '@/domain/definition-diff'
+import { objectParticle } from '@/domain/korean-particle'
 import { useTcCategories } from '@/domain/tc-categories'
 import { AgentMarkdown } from '@/ui/agent-markdown'
 import { Badge } from '@/ui/badge'
@@ -24,7 +25,6 @@ import { Textarea } from '@/ui/textarea'
 import { comparisonCategories, hasToolReferences, proposalComparison } from './proposal-compare'
 import {
   entityLabels,
-  objectParticle,
   proposalError,
   proposalTargetId,
   proposalTargetText,
@@ -515,7 +515,10 @@ function RejectDialog({
           }}
         >
           <div className="space-y-1.5 px-4 pt-4">
-            <Dialog.Title className="text-base leading-5 font-semibold">제안 {proposalKey}을 거절할까요?</Dialog.Title>
+            <Dialog.Title className="text-base leading-5 font-semibold">
+              제안 {proposalKey}
+              {objectParticle(proposalKey)} 거절할까요?
+            </Dialog.Title>
             <Dialog.Description className="text-muted-foreground">
               거절한 제안은 사유와 함께 남고 다시 승인할 수 없습니다.
             </Dialog.Description>

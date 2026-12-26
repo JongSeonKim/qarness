@@ -682,7 +682,7 @@ test('더 보기 뒤 다음 쪽이 남아 있으면 더 보기 버튼에 초점�
 
 test.each([
   { code: 'SESSION_EXPIRED', status: 401, heading: '로그인' },
-  { code: 'PASSWORD_CHANGE_REQUIRED', status: 403, heading: '암호 바꾸기' },
+  { code: 'PASSWORD_CHANGE_REQUIRED', status: 403, heading: '암호 변경' },
 ] as const)(
   '더 보기가 세션 만료나 암호 변경 요구면 읽은 기록을 내리고 세션 흐름을 따른다',
   async ({ code, status, heading }) => {

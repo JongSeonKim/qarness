@@ -25,14 +25,30 @@ export function Reason({ text, link }: { text: string; link: EnvironmentLink | n
 }
 
 /** 시도를 끝낸 사람과 시각, 적은 사유다. */
-export function EndedBy({ actor, at, reason }: { actor?: string | null; at?: string | null; reason?: string | null }) {
+export function EndedBy({
+  actor,
+  at,
+  reason,
+  action,
+}: {
+  actor?: string | null
+  at?: string | null
+  reason?: string | null
+  action?: string
+}) {
   return (
     <>
-      {(actor != null || at != null) && (
+      {(actor != null || at != null || action) && (
         <p>
           {actor}
           {actor != null && at != null && ' · '}
           {at && <ClockTime value={at} />}
+          {action && (
+            <>
+              {at ? '에 ' : actor ? ' · ' : ''}
+              {action}
+            </>
+          )}
         </p>
       )}
       {reason?.trim() && <p>사유: {reason}</p>}
